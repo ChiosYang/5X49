@@ -9,11 +9,12 @@ import sqlite3
 import statistics
 import sys
 from collections import Counter
-from contextlib import closing
+from contextlib import ExitStack, closing
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
+from openai import OpenAI
 from pydantic import ValidationError
 from sqlalchemy import text
 from sqlmodel import Session, create_engine, select
@@ -702,11 +703,17 @@ def run_live(
     database_path = run_dir / "work" / "gate-b.db"
     database_path.parent.mkdir(parents=True)
     engine = _create_isolated_database(database_path)
-    try:
+    with ExitStack() as resources:
+        resources.callback(engine.dispose)
         _seed_dataset(engine, dataset)
+        client = resources.enter_context(OpenAI(
+            base_url=OPENROUTER_URL, api_key=os.environ["OPENROUTER_API_KEY"],
+            **({"max_retries": 0, "timeout": 180.0} if model.endswith(":free") else {}),
+        ))
         historian = _PinnedHistorian(
             provider,
             model,
+            client=client,
             reasoning_effort=reasoning_effort,
             max_output_tokens=max_output_tokens,
         )
@@ -721,14 +728,12 @@ def run_live(
             try:
                 execute_analysis_workflow(service, case.input.film_id)
                 result = _collect_live_case_result(engine, case, historian, pricing, policy)
-            except AnalysisExecutionError:
-                result = _failed_case_result(case, "analysis_failed")
+            except AnalysisExecutionError as exc:
+                result = _failed_case_result(case, exc.error_code)
             case_results.append(result)
             if isinstance(result.get("cost_usd"), (int, float)):
                 total_cost += float(result["cost_usd"])
         operational = _live_operational_checks(engine, dataset, service)
-    finally:
-        engine.dispose()
 
     backup = create_verified_backup(
         database_path,
@@ -1413,6 +1418,7 @@ def _collect_live_case_result(engine, case, historian, pricing, policy) -> dict[
             "input_tokens": run.input_tokens,
             "output_tokens": run.output_tokens,
             "generation_attempts": generation.generation_attempts,
+            "connection_retries": generation.connection_retries,
             "cost_usd": cost,
         }
 
@@ -1597,6 +1603,7 @@ class _PinnedHistorian:
         provider: str,
         model: str,
         *,
+        client: OpenAI,
         reasoning_effort: str | None = None,
         max_output_tokens: int | None = None,
     ) -> None:
@@ -1604,7 +1611,7 @@ class _PinnedHistorian:
         self.model = model
         self.reasoning_effort = reasoning_effort
         self.max_output_tokens = max_output_tokens
-        self.delegate = FilmHistorian()
+        self.delegate = FilmHistorian(client_factory=lambda: client)
         self.generations: dict[str, AnalysisGenerationResult] = {}
 
     def analysis_configuration(self) -> AnalysisModelConfiguration:

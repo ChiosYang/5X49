@@ -4,6 +4,8 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import requests
+import httpx
+from openai import APIConnectionError
 
 from app.contracts.analysis_v2 import AnalysisV2Input, AnalysisV2Output
 from app.services.historian import DEFAULT_FREE_ANALYSIS_MODEL, OPENROUTER_URL, FilmHistorian
@@ -60,6 +62,28 @@ class FreeGenealogyTests(unittest.TestCase):
     def test_catalog_outage_preserves_explicit_free_selection(self):
         with patch("app.services.historian.requests.get", side_effect=requests.Timeout()):
             self.assertEqual(self.configuration("fixture/selected:free").model, "fixture/selected:free")
+
+    def test_reconnects_before_dispatch_and_accounts_for_real_completions(self):
+        create = self.client.chat.completions.create
+        good = create.return_value
+        request = httpx.Request("POST", "https://fixture.example/v1")
+        error = APIConnectionError(request=request)
+        error.__cause__ = httpx.ConnectError("synthetic connect failure", request=request)
+        create.side_effect = [error, good]
+        with patch("app.services.historian.time.sleep"), patch.dict(os.environ, OPENROUTER_API_KEY="fixture"):
+            result = self.historian.analyze_v2(self.sample, configuration=self.configuration(DEFAULT_FREE_ANALYSIS_MODEL))
+        self.assertEqual((result.generation_attempts, result.connection_retries, result.input_tokens), (1, 1, 100))
+        for cause, route, attempts in ((httpx.ReadTimeout, DEFAULT_FREE_ANALYSIS_MODEL, 1),
+                                       (httpx.ConnectTimeout, DEFAULT_FREE_ANALYSIS_MODEL, 3),
+                                       (httpx.ConnectError, "custom", 1)):
+            error.__cause__ = cause("synthetic", request=request)
+            create.reset_mock()
+            create.side_effect = error
+            base = OPENROUTER_URL if route.endswith(":free") else "https://custom.example/v1"
+            with (patch("app.services.historian.time.sleep"), patch.dict(os.environ, OPENROUTER_API_KEY="fixture"),
+                  self.assertRaises(APIConnectionError)):
+                self.historian.analyze_v2(self.sample, configuration=self.configuration(route, base))
+            self.assertEqual(create.call_count, attempts)
 
     def test_reasoning_models_leave_room_for_structured_output(self):
         with patch("app.services.historian.requests.get") as fetch:

@@ -118,6 +118,11 @@ its failed status. Future runs use prompt `genealogy-v2.v4`; free routes may
 retry completed invalid output up to twice and count all response usage. The
 NVIDIA low-reasoning profile allows 10,000 output tokens. The scorer records
 the prompt snapshot and the number of generation attempts for successful cases.
+The next independent strict run recovered all required relationships and
+produced 35/36 valid results; one provider connection failed. A strict run now
+shares one provider client across cases. Free routes may reconnect twice when
+the transport confirms the request was not sent. These reconnects are counted
+separately from model responses and format corrections.
 
 `gate-b-policy.v2` requires, among other frozen thresholds:
 

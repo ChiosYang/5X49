@@ -1,14 +1,16 @@
 import json
 import math
 import os
+import time
 from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import Literal
 from urllib.parse import quote, urlsplit
 
 import requests
+import httpx
 from dotenv import load_dotenv
-from openai import OpenAI
+from openai import APIConnectionError, OpenAI
 from pydantic import ValidationError
 
 from app.contracts.analysis_v2 import (
@@ -72,6 +74,19 @@ class AnalysisGenerationResult:
     estimated_cost: float | None = None
     currency: str | None = None
     generation_attempts: int = 1
+    connection_retries: int = 0
+
+
+def _request_completion(client, request, *, free_route):
+    """Reconnect before dispatch only. Never replay an ambiguous write or response."""
+    for retry in range(3):
+        try:
+            return client.chat.completions.create(**request), retry
+        except APIConnectionError as exc:
+            before_dispatch = isinstance(exc.__cause__, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout))
+            if not free_route or not before_dispatch or retry == 2:
+                raise
+            time.sleep(0.5 * (2 ** retry))
 
 
 class FilmHistorian:
@@ -154,12 +169,14 @@ class FilmHistorian:
             **({"max_retries": 0, "timeout": 180.0} if free_route else {}),
         ))
         receipts = []
+        connection_retries = 0
         # Only a completed, unusable output on an explicitly zero-priced route can retry.
         # Transport/authentication/limit errors propagate; no raw failed output is echoed.
         max_attempts = 3 if free_route else 1
         with client_context as client:
             for attempt in range(1, max_attempts + 1):
-                response = client.chat.completions.create(**request)
+                response, reconnects = _request_completion(client, request, free_route=free_route)
+                connection_retries += reconnects
                 receipts.append(getattr(response, "usage", None))
                 choice = response.choices[0] if response.choices else None
                 if choice and (getattr(choice.message, "refusal", None)
@@ -203,4 +220,5 @@ class FilmHistorian:
             estimated_cost=estimated_cost,
             currency="USD" if estimated_cost is not None else None,
             generation_attempts=len(receipts),
+            connection_retries=connection_retries,
         )

@@ -999,6 +999,10 @@ film analysis uses `particle-ai/particle-1:free`. A temporary endpoint lookup
 failure preserves the selected free ID. OpenRouter requests cap input, output and
 per-request prices at zero. The returned workflow ID tracks the request from
 queueing through completion. A provider rate limit has code `analysis_rate_limited`.
+On a named free route, a completed empty or invalid generation can be retried
+twice within that workflow. Successful run usage includes all returned attempts.
+Connection establishment can retry twice before a request is sent. An ambiguous
+write/read failure, a rate limit or a provider refusal ends the generation.
 
 ### `GET /films/{film_id}/analysis`
 
