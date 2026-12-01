@@ -907,7 +907,7 @@ class LibraryManager:
         latest_run = session.exec(
             select(AnalysisRun)
             .where(AnalysisRun.film_id == film_id)
-            .order_by(AnalysisRun.created_at.desc(), AnalysisRun.id.desc())
+            .order_by(AnalysisRun.updated_at.desc(), AnalysisRun.id.desc())
         ).first()
         resolved_metadata = provenance_resolver.resolve_film(session, film_id)
         genre_names = list(resolved_metadata.genres.value)

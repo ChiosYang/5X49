@@ -154,6 +154,11 @@ def control(payload: dict, x_e2e_token: str = Header(default='')):
         })
         analysis_service.historian = _FixtureHistorian('performance-fixture', output)
         return {'configured': True}
+    if action == 'restore_analysis_provider':
+        from app.services.analysis import analysis_service
+        from app.services.historian import FilmHistorian
+        analysis_service.historian = FilmHistorian()
+        return {'restored': True}
     if action == 'semantic_evaluation':
         from app.database import engine
         return semantic_fixture.configure(root, engine, payload)

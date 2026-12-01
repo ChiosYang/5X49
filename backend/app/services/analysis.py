@@ -1,6 +1,7 @@
 import logging
 from typing import Any
 
+from openai import RateLimitError
 from pydantic import ValidationError
 from sqlmodel import Session
 
@@ -225,6 +226,8 @@ class AnalysisService:
                 "Analysis provider is not configured",
                 False,
             )
+        if isinstance(exc, RateLimitError):
+            return "provider", "analysis_rate_limited", "Analysis provider rate limit reached", False
         if isinstance(exc, (ValidationError, AnalysisSubjectMismatch, ValueError)):
             return "validation", "analysis_output_invalid", "Analysis output was invalid", True
         if isinstance(exc, AnalysisRuntimeError):

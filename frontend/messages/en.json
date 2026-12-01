@@ -1059,6 +1059,9 @@
     "todayCount": "Already recorded today: {count}. You can record another viewing."
   },
   "Genealogy": {
+    "generatedBy": "Model · {model}",
+    "rateLimited": "The model has reached its rate limit. Try again later or select another free model in Settings.",
+    "providerNotConfigured": "Set OPENROUTER_API_KEY on the backend and restart it to run film analysis.",
     "title": "5X49",
     "subtitle": "FILM GENEALOGY — ARCHIVE NO. 001",
     "status": "Archived",

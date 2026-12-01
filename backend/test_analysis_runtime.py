@@ -202,6 +202,45 @@ class AnalysisRuntimeTests(unittest.TestCase):
         self.assertNotIn("source_uri", completed.payload)
         self.assertNotIn("evidence_candidates", completed.payload)
 
+    def test_missing_or_out_of_range_nfo_numbers_are_omitted_from_input(self):
+        with Session(self.engine) as session:
+            film = session.get(Film, SUBJECT_ID)
+            for year, runtime in ((0, 0), (3000, 2001), (1870, -1)):
+                film.release_year, film.runtime_minutes = year, runtime
+                session.flush()
+                sample = AnalysisRuntimePersistence().build_input(session, SUBJECT_ID)
+                self.assertIsNone(sample.release_year)
+                self.assertIsNone(sample.runtime_minutes)
+
+    def test_model_switch_retry_and_cache_display_the_requested_result(self):
+        output = AnalysisV2Output(subject_film_id=SUBJECT_ID, summary="First summary")
+        first = _Historian(output)
+        second = _Historian(output.model_copy(update={"summary": "Second summary"}), fail=ValueError())
+        second.analysis_configuration = lambda: AnalysisModelConfiguration("openrouter", "second:free")
+
+        def analyze(historian):
+            return AnalysisService(
+                database_engine=self.engine, historian=historian, tmdb=_Tmdb(), evidence=_Evidence(),
+            ).analyze_film(SUBJECT_ID)
+
+        original = analyze(first)["analysis"]["run"]["id"]
+        with self.assertRaises(AnalysisExecutionError):
+            analyze(second)
+        restored = analyze(first)
+        self.assertTrue(restored["cached"])
+        self.assertEqual(restored["analysis"]["summary"], "First summary")
+        self.assertEqual(first.calls, 1)
+        second.fail = None
+        self.assertEqual(analyze(second)["analysis"]["summary"], "Second summary")
+        fresh = analyze(first)["analysis"]
+        self.assertEqual(fresh["summary"], "First summary")
+        self.assertNotEqual(fresh["run"]["id"], original)
+        self.assertEqual(first.calls, 2)
+        self.assertTrue(analyze(first)["cached"])
+        with Session(self.engine) as session:
+            self.assertEqual(session.get(AnalysisRun, original).attempt_count, 1)
+            self.assertEqual(len(session.exec(select(AnalysisRun)).all()), 3)
+
     def test_user_rejection_survives_a_new_model_run(self):
         output = AnalysisV2Output.model_validate(
             {

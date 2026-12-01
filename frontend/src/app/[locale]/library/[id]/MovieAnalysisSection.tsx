@@ -3,11 +3,12 @@
 import { ExternalLink, Loader2, Network } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useSWRConfig } from "swr";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/Button";
 import { InlineFeedback } from "@/components/ui/Feedback";
 import { useAnalyzeFilm, useFilm, useFilmAnalysis } from "@/hooks/useFilm";
+import { useWorkflowCache, useWorkflows } from "@/hooks/useWorkflows";
 import { API } from "@/lib/api";
 import type { LibraryFilmDetail } from "@/types/movie";
 import AnalysisReviewPanel from "@/components/AnalysisReviewPanel";
@@ -24,15 +25,38 @@ export default function MovieAnalysisSection({
   const { data: film = initialFilm } = useFilm(filmId, initialFilm);
   const { data: analysis, error } = useFilmAnalysis(filmId);
   const { trigger: analyze, isMutating } = useAnalyzeFilm(filmId);
+  const { data: workflows } = useWorkflows();
+  const { upsertWorkflow } = useWorkflowCache();
+  const workflow = workflows?.find(item => item.type === "analysis.analyze_film" && item.subject_id === filmId);
+  const workflowActive = workflow?.status === "queued" || workflow?.status === "running";
+  const observedActiveFilm = useRef<string | null>(null);
   const [triggerFailed, setTriggerFailed] = useState(false);
-  const running = isMutating || film.analysis.status === "queued" || film.analysis.status === "running" || analysis?.status === "running";
+  const running = isMutating || workflowActive || film.analysis.status === "queued" ||
+    film.analysis.status === "running" || analysis?.status === "running";
+  const errorCode = workflow?.error_code || analysis?.run.error_code;
+  const failureMessage = errorCode === "analysis_rate_limited" ? "rateLimited"
+    : errorCode === "analysis_provider_not_configured" ? "providerNotConfigured" : "failedStatus";
+
+  useEffect(() => {
+    if (workflowActive) {
+      observedActiveFilm.current = filmId;
+      return;
+    }
+    // A busy queue can evict a completed workflow from the recent list.
+    if (!workflow?.id && observedActiveFilm.current !== filmId) return;
+    observedActiveFilm.current = null;
+    void Promise.all([
+      mutate(API.libraryFilm(filmId)), mutate(API.filmAnalysis(filmId)),
+      mutate(API.filmAnalysisReview(filmId)), mutate(API.filmGraph(filmId)),
+    ]).catch(() => undefined);
+  }, [filmId, mutate, workflow?.id, workflow?.status, workflowActive]);
 
   const triggerAnalysis = async () => {
     if (running) return;
     setTriggerFailed(false);
     try {
-      await analyze();
-      await Promise.all([mutate(API.libraryFilm(filmId)), mutate(API.filmAnalysis(filmId))]);
+      const accepted = await analyze();
+      upsertWorkflow(accepted.workflow);
     } catch {
       setTriggerFailed(true);
     }
@@ -65,11 +89,14 @@ export default function MovieAnalysisSection({
         </Button>
       </div>
 
-      {(error || triggerFailed || analysis?.status === "failed") && <InlineFeedback tone="error">{t("failedStatus")}</InlineFeedback>}
+      {!running && (error || triggerFailed || workflow?.status === "failed" || analysis?.status === "failed") && (
+        <InlineFeedback tone="error">{t(failureMessage)}</InlineFeedback>
+      )}
 
       {analysis && (
         <div className="space-y-10">
           {analysis.summary && <p className="max-w-4xl type-editorial-lead text-ink-muted">{analysis.summary}</p>}
+          {analysis.summary && <p className="type-meta break-words text-ink-subtle">{t("generatedBy", { model: analysis.run.model })}</p>}
 
           <AnalysisReviewPanel key={`${analysis.run.id}:${analysis.status}`} filmId={filmId} />
 
