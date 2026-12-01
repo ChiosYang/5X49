@@ -1,5 +1,15 @@
 # Analysis V2 Gate B quality summary
 
+## 2026-12-01 single-film verification
+
+The frozen 36-case dataset passed validation. Named free models produced
+structured output and completed the production single-film workflow on public
+fixtures. The strict Evidence preflight still returned
+`evidence_network_boundary_blocked`. The previous model has no published
+endpoints. A new fixed model and matching pricing manifest, a full live run and
+human scoring are still needed. Gate B remains **Blocked**.
+See [the implementation record](../features/analysis-v2-persistence.md).
+
 ## 2026-09-28 local review delivery
 
 The final `search-profile-review-final-20260928` offline rehearsal used the

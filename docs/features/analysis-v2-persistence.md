@@ -2,7 +2,7 @@
 
 - Status: Blocked
 - Owner: Backend / Analysis
-- Updated: 2026-08-26
+- Updated: 2026-12-01
 
 ## Goal
 
@@ -78,6 +78,35 @@ Status: Complete.
   and production Critic rather than a test-specific resolver.
 - The current versions are `genealogy-v2.v3`, `analysis-resolver.v3` and
   `analysis-policy-critic.v1`.
+
+## Single-film delivery, 2026-12-01
+
+The film detail page follows the queued workflow and shows the model that
+produced its summary. Missing NFO runtimes (stored as zero) and out-of-range
+numeric metadata are omitted from model input. The current successful analysis
+can be reused after another model fails. Selecting a model whose proposals a
+later successful run superseded repeats generation and evidence verification.
+
+Seven named OpenRouter free variants were tried on public film metadata. Particle
+1 returned valid structured analyses on two public cases. ERNIE 5.5 Flash Preview
+and Nemotron 3.5 Super VL also returned valid output with low reasoning effort and
+a 6,000-token output limit. The two Gemma 4 variants returned HTTP 429. Flint
+and Liquid did not produce usable output in these trials. These samples establish
+compatibility; availability and relevance vary. Each successful response reported
+zero cost.
+
+The normal enqueue, worker and read APIs ran on isolated temporary SQLite libraries.
+A retired model selection resolved to Particle and returned a summary and seven
+review rows. Nemotron produced a summary and two proposed relationships on a
+public case with seeded target identities. Repeat submissions in both libraries
+reused one successful run. Neither run verified external evidence. The strict
+public Evidence preflight returned `evidence_network_boundary_blocked`.
+
+The focused backend suite (`test_historian`, `test_analysis_runtime`,
+`test_analysis_review`, `test_analysis_critic`, `test_analysis_evidence` and
+`test_gate_b_evaluation`) passed 45 tests. The Playwright film-analysis case
+exercises a real scanned NFO without a runtime, a queued missing-key failure
+and a successful retry using a fixture historian.
 
 ## Gate B exit criteria
 

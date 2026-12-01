@@ -29,13 +29,13 @@ import type {
 export function useFilm(filmId: string, fallbackData?: LibraryFilmDetail) {
   return useSWR<LibraryFilmDetail>(filmId ? API.libraryFilm(filmId) : null, {
     fallbackData,
-    refreshInterval: (data) => data?.analysis.status === "running" ? 5000 : 0,
+    refreshInterval: (data) => data?.analysis.status === "queued" || data?.analysis.status === "running" ? 5000 : 0,
   });
 }
 
 export function useFilmAnalysis(filmId: string) {
   return useSWR<FilmAnalysisView | null>(filmId ? API.filmAnalysis(filmId) : null, {
-    refreshInterval: (data) => data?.status === "running" ? 5000 : 0,
+    refreshInterval: (data) => data?.status === "queued" || data?.status === "running" ? 5000 : 0,
   });
 }
 

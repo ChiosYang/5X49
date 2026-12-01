@@ -114,7 +114,7 @@ class AnalysisRuntimePersistence:
             raise AnalysisRuntimeError("Film does not exist")
         analysis_input = self.build_input(session, film_id)
         input_hash = canonical_json_hash(analysis_input.model_dump(mode="json"))
-        idempotency_key = analysis_run_idempotency_key(
+        dimensions = dict(
             film_id=film_id,
             analysis_kind=ANALYSIS_KIND,
             provider=provider,
@@ -126,19 +126,21 @@ class AnalysisRuntimePersistence:
             app_version=ANALYSIS_APP_VERSION,
             input_hash=input_hash,
         )
-        run = session.exec(
-            select(AnalysisRun).where(AnalysisRun.idempotency_key == idempotency_key)
-        ).first()
+        idempotency_key = analysis_run_idempotency_key(**dimensions)
+        latest_first = (AnalysisRun.updated_at.desc(), AnalysisRun.id.desc())
+        run = session.exec(select(AnalysisRun).filter_by(**dimensions).order_by(*latest_first)).first()
         if run is not None and run.status == "succeeded":
-            return AnalysisStart(
-                run.id,
-                film_id,
-                analysis_input,
-                input_hash,
-                provider,
-                model,
-                True,
-            )
+            latest = select(AnalysisRun.id).where(AnalysisRun.film_id == film_id).order_by(*latest_first)
+            if session.exec(latest.where(AnalysisRun.status == "succeeded")).first() == run.id:
+                if session.exec(latest).first() != run.id:
+                    # Re-select an intact result after a failed attempt on another model.
+                    run.updated_at = self._now()
+                    session.add(run)
+                return AnalysisStart(run.id, film_id, analysis_input, input_hash, provider, model, True)
+            # Another successful analysis superseded this run's provenance. Regenerate
+            # in a new run so its original output, cost and reviews remain attributable.
+            idempotency_key = canonical_json_hash({"snapshot": idempotency_key, "previous_run": run.id})
+            run = None
         if run is not None and run.status == "running" and run.job_id != job_id:
             previous_job = session.get(Job, run.job_id) if run.job_id else None
             if previous_job is not None and previous_job.status in ACTIVE_JOB_STATUSES:
@@ -147,16 +149,7 @@ class AnalysisRuntimePersistence:
         now = self._now()
         if run is None:
             run = AnalysisRun(
-                film_id=film_id,
-                analysis_kind=ANALYSIS_KIND,
-                provider=provider,
-                model=model,
-                prompt_version=prompt_version,
-                schema_version=ANALYSIS_SCHEMA_VERSION,
-                resolver_version=ANALYSIS_RESOLVER_VERSION,
-                policy_version=ANALYSIS_POLICY_VERSION,
-                app_version=ANALYSIS_APP_VERSION,
-                input_hash=input_hash,
+                **dimensions,
                 idempotency_key=idempotency_key,
                 status="running",
                 attempt_count=1,
@@ -290,8 +283,8 @@ class AnalysisRuntimePersistence:
             canonical_title=film.canonical_title[:300],
             original_title=(film.original_title or "")[:300] or None,
             localized_titles=localized,
-            release_year=film.release_year if film.release_year and film.release_year >= 1888 else None,
-            runtime_minutes=film.runtime_minutes,
+            release_year=film.release_year if film.release_year and 1888 <= film.release_year <= 2200 else None,
+            runtime_minutes=film.runtime_minutes if film.runtime_minutes and 1 <= film.runtime_minutes <= 2000 else None,
             overview=(film.overview or "")[:5000] or None,
             genres=sorted(set(genres), key=normalize_metadata_text)[:50],
             countries=sorted(set(countries))[:50],
@@ -593,7 +586,7 @@ class AnalysisRuntimePersistence:
         run = session.exec(
             select(AnalysisRun)
             .where(AnalysisRun.film_id == film_id)
-            .order_by(AnalysisRun.created_at.desc(), AnalysisRun.id.desc())
+            .order_by(AnalysisRun.updated_at.desc(), AnalysisRun.id.desc())
         ).first()
         if run is None:
             return None

@@ -993,12 +993,22 @@ Queues `analysis.analyze_film`. The runtime builds Canonical input, validates
 `analysis-output.v2`, resolves entities and transactionally persists
 AnalysisRun, Assertion, provenance, Evidence and resolution reviews.
 
+For the OpenRouter integration, select a named `:free` model in Settings.
+If the shared selection is paid, is a router alias, or has no published endpoints,
+film analysis uses `particle-ai/particle-1:free`. A temporary endpoint lookup
+failure preserves the selected free ID. OpenRouter requests cap input, output and
+per-request prices at zero. The returned workflow ID tracks the request from
+queueing through completion. A provider rate limit has code `analysis_rate_limited`.
+
 ### `GET /films/{film_id}/analysis`
 
 Returns `FilmAnalysisView` assembled from the latest AnalysisRun and
 active structured records. It contains a bounded summary, relations, Evidence,
 reviews and status. Raw prompts/responses, hidden reasoning and compatibility
 JSON are never stored or returned.
+The run identifies the concrete requested model. Submitting the same input and
+model again reuses the current successful result. A later successful analysis
+supersedes its proposals, so selecting the earlier model again regenerates them.
 
 ### Local Analysis review
 

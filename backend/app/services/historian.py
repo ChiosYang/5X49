@@ -1,9 +1,12 @@
 import json
 import os
-from openai import OpenAI
-from dotenv import load_dotenv
 from dataclasses import dataclass
 from typing import Literal
+from urllib.parse import quote, urlsplit
+
+import requests
+from dotenv import load_dotenv
+from openai import OpenAI
 
 from app.contracts.analysis_v2 import (
     AnalysisV2Input,
@@ -11,20 +14,29 @@ from app.contracts.analysis_v2 import (
     GeneratedAnalysisV2Output,
 )
 
-# 加载环境变量
-# Fix: Running from 'backend/' directory via uvicorn
 load_dotenv(".env.local")
 
-# Import settings service for dynamic model selection
-from app.services.settings import get_current_model, get_base_url, get_language
+from app.services.settings import get_current_model, get_base_url
 
-# Initialize OpenAI client with dynamic base URL
-def get_client():
-    """Get OpenAI client with current base URL"""
-    return OpenAI(
-        api_key=os.getenv("OPENROUTER_API_KEY"),
-        base_url=get_base_url()
-    )
+OPENROUTER_URL = "https://openrouter.ai/api/v1"
+DEFAULT_FREE_ANALYSIS_MODEL = "particle-ai/particle-1:free"
+LOW_REASONING_MODELS = {"baidu/ernie-5.5-flash-preview:free", "nvidia/nemotron-3.5-super-vl:free"}
+
+
+def _free_analysis_model(selected: str) -> str:
+    if not selected.endswith(":free") or selected == DEFAULT_FREE_ANALYSIS_MODEL:
+        return DEFAULT_FREE_ANALYSIS_MODEL
+    # A saved model can remain listed after its last provider stops serving it.
+    model_id = quote(selected, safe="/:")
+    try:
+        response = requests.get(f"{OPENROUTER_URL}/models/{model_id}/endpoints", timeout=5)
+        if response.status_code == 404:
+            return DEFAULT_FREE_ANALYSIS_MODEL
+        response.raise_for_status()
+        endpoints = response.json()["data"]["endpoints"]
+    except (requests.RequestException, ValueError, KeyError, TypeError):
+        return selected
+    return DEFAULT_FREE_ANALYSIS_MODEL if endpoints == [] else selected
 
 
 ANALYSIS_PROMPT_VERSION = "genealogy-v2.v3"
@@ -40,6 +52,7 @@ class AnalysisModelConfiguration:
     model: str
     reasoning_effort: Literal["low", "medium", "high", "max"] | None = None
     max_output_tokens: int | None = None
+    base_url: str | None = None
 
 
 def analysis_prompt_snapshot(configuration: AnalysisModelConfiguration) -> str:
@@ -56,21 +69,26 @@ class AnalysisGenerationResult:
     estimated_cost: float | None = None
     currency: str | None = None
 
+
 class FilmHistorian:
     def __init__(self, *, client_factory=None):
         # Production keeps the dynamic client; isolated evaluation can pin a
         # provider endpoint without changing global settings.
-        self._client_factory = client_factory or get_client
+        self._client_factory = client_factory
 
     def analysis_configuration(self) -> AnalysisModelConfiguration:
-        base_url = get_base_url().casefold()
-        if "openrouter.ai" in base_url:
-            provider = "openrouter"
-        elif "api.openai.com" in base_url:
-            provider = "openai"
-        else:
-            provider = "openai_compatible"
-        return AnalysisModelConfiguration(provider=provider, model=get_current_model())
+        base_url = get_base_url()
+        host = urlsplit(base_url).hostname
+        model = get_current_model()
+        if host == "openrouter.ai":
+            model = _free_analysis_model(model)
+            low_reasoning = model in LOW_REASONING_MODELS
+            return AnalysisModelConfiguration(
+                "openrouter", model, reasoning_effort="low" if low_reasoning else None,
+                max_output_tokens=6000 if low_reasoning else 3600, base_url=base_url,
+            )
+        provider = "openai" if host == "api.openai.com" else "openai_compatible"
+        return AnalysisModelConfiguration(provider, model, base_url=base_url)
 
     def analyze_v2(
         self,
@@ -100,19 +118,32 @@ class FilmHistorian:
             f"INPUT:\n{analysis_input.model_dump_json()}\n\n"
             f"OUTPUT JSON SCHEMA:\n{json.dumps(schema, ensure_ascii=False, sort_keys=True)}"
         )
-        client = self._client_factory()
         request = {
             "model": configuration.model,
             "messages": [{"role": "user", "content": prompt}],
             "response_format": {"type": "json_object"},
         }
+        free_route = configuration.provider == "openrouter" and configuration.model.endswith(":free")
+        if free_route:
+            request["extra_body"] = {
+                "provider": {
+                    "require_parameters": True,
+                    "max_price": {"prompt": 0, "completion": 0, "request": 0},
+                }
+            }
         if configuration.reasoning_effort is not None:
             request["reasoning_effort"] = configuration.reasoning_effort
         if configuration.max_output_tokens is not None:
             request["max_tokens"] = configuration.max_output_tokens
-        response = client.chat.completions.create(
-            **request,
-        )
+        if self._client_factory is None:
+            with OpenAI(
+                api_key=os.environ["OPENROUTER_API_KEY"],
+                base_url=configuration.base_url or get_base_url(),
+                **({"max_retries": 0, "timeout": 90.0} if free_route else {}),
+            ) as client:
+                response = client.chat.completions.create(**request)
+        else:
+            response = self._client_factory().chat.completions.create(**request)
         raw_content = response.choices[0].message.content
         if not raw_content:
             raise ValueError("Analysis provider returned an empty response")
