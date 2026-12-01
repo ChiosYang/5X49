@@ -64,10 +64,35 @@ class FreeGenealogyTests(unittest.TestCase):
     def test_reasoning_models_leave_room_for_structured_output(self):
         with patch("app.services.historian.requests.get") as fetch:
             fetch.return_value.json.return_value = {"data": {"endpoints": [{"tag": "fixture"}]}}
-            for model in ("baidu/ernie-5.5-flash-preview:free", "nvidia/nemotron-3.5-super-vl:free"):
+            for model, limit in (("baidu/ernie-5.5-flash-preview:free", 6000),
+                                 ("nvidia/nemotron-3.5-super-vl:free", 10000)):
                 config = self.configuration(model)
                 self.assertEqual((config.model, config.reasoning_effort, config.max_output_tokens),
-                                 (model, "low", 6000))
+                                 (model, "low", limit))
+
+    def test_free_format_repair_accounts_for_all_responses(self):
+        create = self.client.chat.completions.create
+        good = create.return_value
+        bad = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="{}"))], usage=good.usage)
+        create.side_effect = [bad, SimpleNamespace(choices=[], usage=good.usage), good]
+        with patch.dict(os.environ, OPENROUTER_API_KEY="fixture"):
+            result = self.historian.analyze_v2(self.sample, configuration=self.configuration(DEFAULT_FREE_ANALYSIS_MODEL))
+        self.assertEqual((result.input_tokens, result.output_tokens, result.estimated_cost), (300, 90, 0))
+        self.assertEqual(result.generation_attempts, 3)
+        self.assertTrue(all(c.kwargs["model"] == DEFAULT_FREE_ANALYSIS_MODEL for c in create.call_args_list))
+
+    def test_invalid_outputs_stop_at_limit_and_never_retry_other_routes_or_refusals(self):
+        create = self.client.chat.completions.create
+        for route, reason, limit in ((DEFAULT_FREE_ANALYSIS_MODEL, "stop", 3),
+                                     (DEFAULT_FREE_ANALYSIS_MODEL, "content_filter", 1),
+                                     ("custom", "stop", 1)):
+            create.reset_mock()
+            create.return_value.choices = [SimpleNamespace(message=SimpleNamespace(content=None),
+                                                           finish_reason=reason)]
+            base = OPENROUTER_URL if route.endswith(":free") else "https://custom.example/v1"
+            with patch.dict(os.environ, OPENROUTER_API_KEY="fixture"), self.assertRaises(ValueError):
+                self.historian.analyze_v2(self.sample, configuration=self.configuration(route, base))
+            self.assertEqual(create.call_count, limit)
 
     def test_compatible_provider_keeps_its_model_and_request_format(self):
         with patch("app.services.historian.requests.get") as fetch:

@@ -14,7 +14,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
-from openai import OpenAI
 from pydantic import ValidationError
 from sqlalchemy import text
 from sqlmodel import Session, create_engine, select
@@ -62,6 +61,8 @@ from app.services.historian import (
     AnalysisGenerationResult,
     AnalysisModelConfiguration,
     FilmHistorian,
+    OPENROUTER_URL,
+    analysis_prompt_snapshot,
 )
 
 
@@ -302,6 +303,8 @@ def score_evaluation(
     completed = 0
     display_predictions = 0
     acceptable_display_predictions = 0
+    pending_display = 0
+    pending_priority = 0
     resolution_total = 0
     resolution_correct = 0
     required_total = 0
@@ -384,6 +387,10 @@ def score_evaluation(
                     resolved_identity_conflicts += 1
                     identity_conflicts += 1
                 display_predictions += 1
+                if label is None:
+                    pending_display += 1
+                    if candidate.get("predicate") in priority_predicates:
+                        pending_priority += 1
                 if label in {"required", "acceptable"}:
                     acceptable_display_predictions += 1
                 if label in {"forbidden", "harmful"}:
@@ -426,7 +433,8 @@ def score_evaluation(
     prediction_count = sum(len(result.get("predictions") or []) for result in case_results)
     metrics = {
         "run_completion_rate": _ratio(completed, case_count),
-        "display_edge_precision": _ratio(acceptable_display_predictions, display_predictions),
+        "display_edge_precision": None if pending_display else _ratio(acceptable_display_predictions, display_predictions),
+        "pending_display_labels": pending_display,
         "resolution_decision_accuracy": _ratio(resolution_correct, resolution_total),
         "required_assertion_recall": _ratio(required_matched, required_total),
         "forbidden_or_harmful_count": forbidden_or_harmful,
@@ -448,7 +456,7 @@ def score_evaluation(
         ),
         "helpfulness_median": float(statistics.median(helpfulness)) if helpfulness else None,
         "helpfulness_four_or_higher_rate": _ratio(sum(value >= 4 for value in helpfulness), case_count),
-        "priority_evidence_coverage": _ratio(priority_evidence_covered, priority_evidence_total),
+        "priority_evidence_coverage": None if pending_priority else _ratio(priority_evidence_covered, priority_evidence_total),
         "total_cost_usd": round(sum(costs), 8) if costs_complete else None,
         "case_cost_p95_usd": _percentile(costs, 0.95) if costs_complete else None,
         "token_and_cost_complete": input_tokens_complete and output_tokens_complete and costs_complete,
@@ -654,13 +662,15 @@ def run_live(
         blockers.append("unsupported_provider")
     if not validation["adjudication_ready"]:
         blockers.append("dataset_awaiting_human_adjudication")
+    if validation["validation_status"] != "passed":
+        blockers.append("dataset_validation_failed")
     if not allow_public_network:
         blockers.append("public_network_not_authorized")
     if not provider or not model:
         blockers.append("exact_model_snapshot_missing")
     if max_output_tokens is not None and not 256 <= max_output_tokens <= 131072:
         blockers.append("max_output_tokens_invalid")
-    if case_limit is not None and not 1 <= case_limit <= (12 if diagnostic else len(dataset.cases)):
+    if case_limit is not None and (not diagnostic or not 1 <= case_limit <= 12):
         blockers.append("case_limit_invalid")
     if not os.getenv("OPENROUTER_API_KEY"):
         blockers.append("openrouter_key_missing")
@@ -752,6 +762,7 @@ def run_live(
             "max_output_tokens": max_output_tokens,
         },
         "pricing_hash": canonical_json_hash(pricing.model_dump(mode="json")),
+        "prompt_snapshot": analysis_prompt_snapshot(historian.analysis_configuration()),
         "checks": list(validation["checks"]),
         "metrics": {},
         "phases": {"preflight": "passed", "live": "passed", "human": "blocked"},
@@ -791,8 +802,13 @@ def run_live(
             )
     else:
         provisional["checks"].extend(scored["checks"])
-        if any(check["status"] == "failed" for check in provisional["checks"]):
-            provisional["live_status"] = "failed"
+        # These checks need independent labels. All other prerequisites must have
+        # evidence before the live report can be handed to a human reviewer.
+        needs_labels = {"human-review-complete", "display-edge-precision", "evidence-coverage"}
+        live_checks = [c for c in provisional["checks"] if not (c["status"] == "blocked" and c["id"] in needs_labels)]
+        provisional["live_status"] = _phase_status(live_checks)
+        provisional["phases"]["live"] = provisional["live_status"]
+        if provisional["live_status"] == "failed":
             provisional["overall_status"] = "failed"
     _write_json(run_dir / "run-report.json", provisional)
     return provisional
@@ -956,6 +972,14 @@ def _require_frozen_adjudicated_dataset(report: Mapping[str, Any]) -> None:
         )
     ):
         raise GateBBlocked("Gate B dataset is not frozen with completed human adjudication")
+    cases = report.get("cases") or []
+    expected = {c.case_id: [a.model_dump(mode="json", exclude_none=True) for a in c.expected_assertions]
+                for c in dataset.cases}
+    if ("diagnostic_status" in report or len(cases) != len(expected)
+            or {c.get("case_id") for c in cases} != set(expected)
+            or any(c.get("status") != "succeeded" or c.get("expected_assertions") != expected[c["case_id"]]
+                   for c in cases)):
+        raise GateBBlocked("Formal review requires one successful result per frozen case with its original labels")
 
 
 def _create_isolated_database(path: Path):
@@ -1344,37 +1368,16 @@ def _collect_live_case_result(engine, case, historian, pricing, policy) -> dict[
                         "policy_version": evidence.verification_policy_version,
                     })
             key = assertion_match_key(candidate_payload)
-            expected_match_key = key if key in expected_labels else None
-            target = candidate_payload.get("target") or {}
-            if (
-                expected_match_key is None
-                and assertion is not None
-                and target.get("entity_type") == "concept"
-                and target.get("entity_id")
-            ):
-                direction = candidate_payload.get("direction") or "subject_to_target"
-                target_entity_id = (
-                    assertion.object_entity_id
-                    if direction == "subject_to_target"
-                    else assertion.subject_entity_id
-                )
-                concept = session.get(Concept, target_entity_id)
-                if concept is not None:
-                    named_candidate = {
-                        **candidate_payload,
-                        "target": {
-                            "entity_type": "concept",
-                            "display_name": concept.canonical_name,
-                        },
-                    }
-                    named_key = assertion_match_key(named_candidate)
-                    if named_key in expected_labels:
-                        expected_match_key = named_key
             identity_consistent = (
                 _assertion_target_matches(session, assertion, candidate_payload, run.film_id)
                 if assertion is not None
                 else None
             )
+            expected_match_key = key if key in expected_labels else None
+            if expected_match_key is None and identity_consistent:
+                target_id = (assertion.subject_entity_id if candidate.direction == "target_to_subject"
+                             else assertion.object_entity_id)
+                expected_match_key = _resolved_expected_key(session, target_id, candidate_payload, expected_labels)
             predictions.append({
                 "prediction_hash": prediction_hash(candidate_payload),
                 "candidate": candidate_payload,
@@ -1409,8 +1412,28 @@ def _collect_live_case_result(engine, case, historian, pricing, policy) -> dict[
             "predictions": predictions,
             "input_tokens": run.input_tokens,
             "output_tokens": run.output_tokens,
+            "generation_attempts": generation.generation_attempts,
             "cost_usd": cost,
         }
+
+
+def _resolved_expected_key(session, target_id, candidate, expected_labels):
+    """Compare the resolved entity while retaining predicate, direction and qualifiers."""
+    kind = candidate["target"]["entity_type"]
+    targets = [{"entity_type": kind, "entity_id": target_id}]
+    if kind == "film":
+        identities = session.exec(select(ExternalIdentity).where(
+            ExternalIdentity.entity_id == target_id, ExternalIdentity.identity_status == "active"
+        )).all()
+        targets.extend({"entity_type": kind, "provider": identity.provider, "external_id": identity.external_id}
+                       for identity in identities)
+    elif kind == "concept":
+        concept = session.get(Concept, target_id)
+        if concept is not None:
+            targets.append({"entity_type": kind, "display_name": concept.canonical_name})
+    keys = {assertion_match_key({**candidate, "target": target}) for target in targets}
+    matches = keys.intersection(expected_labels)
+    return matches.pop() if len(matches) == 1 else None
 
 
 def _assertion_target_matches(
@@ -1420,12 +1443,13 @@ def _assertion_target_matches(
     subject_film_id: str,
 ) -> bool:
     direction = candidate.get("direction") or "subject_to_target"
+    source_id = assertion.subject_entity_id if direction == "subject_to_target" else assertion.object_entity_id
     target_entity_id = (
         assertion.object_entity_id
         if direction == "subject_to_target"
         else assertion.subject_entity_id
     )
-    if target_entity_id == subject_film_id:
+    if source_id != subject_film_id or target_entity_id == subject_film_id:
         return False
     target = candidate.get("target") or {}
     if target.get("entity_id") and target_entity_id != target["entity_id"]:
@@ -1580,12 +1604,7 @@ class _PinnedHistorian:
         self.model = model
         self.reasoning_effort = reasoning_effort
         self.max_output_tokens = max_output_tokens
-        self.delegate = FilmHistorian(
-            client_factory=lambda: OpenAI(
-                api_key=os.environ["OPENROUTER_API_KEY"],
-                base_url="https://openrouter.ai/api/v1",
-            )
-        )
+        self.delegate = FilmHistorian()
         self.generations: dict[str, AnalysisGenerationResult] = {}
 
     def analysis_configuration(self) -> AnalysisModelConfiguration:
@@ -1594,6 +1613,7 @@ class _PinnedHistorian:
             self.model,
             reasoning_effort=self.reasoning_effort,
             max_output_tokens=self.max_output_tokens,
+            base_url=OPENROUTER_URL,
         )
 
     def analyze_v2(self, analysis_input, *, configuration=None):

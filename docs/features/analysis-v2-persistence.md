@@ -76,7 +76,7 @@ Status: Complete.
   verifier are deterministic stages.
 - Gate B live and offline persistence paths call the same Workflow entrypoint
   and production Critic rather than a test-specific resolver.
-- The current versions are `genealogy-v2.v3`, `analysis-resolver.v3` and
+- The current versions are `genealogy-v2.v4`, `analysis-resolver.v3` and
   `analysis-policy-critic.v1`.
 
 ## Single-film delivery, 2026-12-01
@@ -109,6 +109,15 @@ exercises a real scanned NFO without a runtime, a queued missing-key failure
 and a successful retry using a fixture historian.
 
 ## Gate B exit criteria
+
+The first 36-case strict free-model run reached the public Evidence verifier.
+Three invalid generations and insufficient recorded required recall failed the
+run. Read-only scoring replay recovered three required relations through the
+active provider IDs of the already resolved Films. The original run retains
+its failed status. Future runs use prompt `genealogy-v2.v4`; free routes may
+retry completed invalid output up to twice and count all response usage. The
+NVIDIA low-reasoning profile allows 10,000 output tokens. The scorer records
+the prompt snapshot and the number of generation attempts for successful cases.
 
 `gate-b-policy.v2` requires, among other frozen thresholds:
 
