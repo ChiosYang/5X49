@@ -74,10 +74,11 @@ these local results. See `docs/features/rc-distribution.md`.
 
 Status: **Blocked**.
 
-Tooling and the frozen evaluation dataset are complete. A strict pass still
-requires a 36-case live run against one exact model/pricing snapshot, successful
-public Evidence validation, complete human helpfulness/relation review, cost and
-privacy thresholds, idempotency/rejected-state protection and restore evidence.
+Tooling and fixed-model live acceptance are complete. The 2026-12-01 run
+completed 36/36 cases, including public Evidence, accounting and restore checks.
+A strict pass still requires independent human scores for 36 summaries and 28
+novel relationships, followed by the run-bound conclusion.
+See the [Gate B quality summary](quality/analysis-v2-gate-b.md).
 
 No result may be called Passed while live or human evidence is missing. This
 gate is independent of database migration and is the only architecture quality
@@ -121,9 +122,8 @@ W13–W14 retention tracking is prepared without claiming results early.
 
 ### Parallel quality track — Finish Gate B
 
-- Resolve the public Evidence network preflight without weakening the SSRF boundary.
-- Run all 36 adjudicated cases with one pinned model and pricing manifest.
-- Complete human review, restore, idempotency, cost and privacy evidence.
+- Complete human review against the 36-case fixed-model run which passed
+  live acceptance on 2026-12-01.
 - Run strict `conclude` and publish only the redacted quality summary.
 
 Only a Passed conclusion may release accepted inferred Graph edges. Gate B does

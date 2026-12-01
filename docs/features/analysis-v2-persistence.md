@@ -135,6 +135,12 @@ two-source cap. Those candidates go through the production verifier. Public
 idempotent GETs may repeat once on a transient transport or gateway error,
 against the same validated address, respecting denials and backoff instructions.
 
+The fourth strict run passed live acceptance with 36/36 successful cases,
+32/33 required relationships recovered and 9/11 priority relationships backed
+by qualifying evidence. The four independent runs are recorded in the
+[Gate B quality summary](../quality/analysis-v2-gate-b.md). Formal conclusion
+awaits the completed run-bound human review.
+
 `gate-b-policy.v2` requires, among other frozen thresholds:
 
 - 36/36 successful adjudicated cases;
@@ -155,11 +161,9 @@ record Passed.
 
 ## Remaining work
 
-1. Make the public Evidence preflight reliable under the production SSRF boundary.
-2. Run all 36 cases with one exact model and pricing manifest.
-3. Complete `analysis-eval-human-review.v1` after seeing the output.
-4. Run strict conclusion and update only the redacted quality summary.
-5. Start Film Graph UI only after Gate B passes and separate UI/product acceptance succeeds.
+1. Complete `analysis-eval-human-review.v1` for the run that passed live acceptance.
+2. Run strict conclusion and update only the redacted quality summary.
+3. Start Film Graph UI only after Gate B passes and separate UI/product acceptance succeeds.
 
 ## Risks
 

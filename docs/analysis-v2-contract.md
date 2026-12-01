@@ -2,7 +2,7 @@
 
 Status: Adopted contract in the `fresh-canonical-v1` baseline. Persistence,
 factual Genre Assertions and the Analysis V2 runtime are active; Gate B tooling
-is implemented while its strict live and human evidence remain blocked.
+and strict live acceptance have passed. The final conclusion awaits human review.
 
 The executable schemas live in `backend/app/contracts/analysis_v2.py`. Runtime
 producers and evaluation tooling must validate against those Pydantic models;

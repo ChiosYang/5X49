@@ -1,5 +1,27 @@
 # Analysis V2 Gate B quality summary
 
+## 2026-12-01 strict live acceptance and human handoff
+
+**Tooling passed. The complete live phase passed. Gate B awaits human review.**
+All 36 frozen cases succeeded on the same named free OpenRouter model with the
+v5 prompt, low reasoning and a 10,000-token output cap. Required recall was
+32/33 and qualifying priority Evidence coverage was 9/11 (81.8%, threshold
+70%). No pending human label changes that coverage denominator in this run.
+All successful cases have zero-price receipts. Restore, replay, rejection
+protection, identity consistency and privacy checks passed.
+
+The official blank review covers 36 summaries and 28 novel relationships,
+including 23 displayed relationships. Display precision and helpfulness still
+require genuine human judgments. An independent count verified that precision
+and coverage can simultaneously reach the frozen thresholds. No human scores
+or final pass are claimed. The report hash prefix is `00f19d5e248fe44e`.
+
+Three earlier reports remain separate: the first failed completion and recall,
+the second had a provider connection failure, and the third completed every case
+but its attainable priority coverage was below threshold. The scorer now checks
+this before inviting a reviewer. The fourth run used fresh outputs throughout.
+Unredacted reports, SQLite data and review materials remain local.
+
 ## 2026-12-01 single-film verification
 
 The frozen 36-case dataset passed validation. Named free models produced
