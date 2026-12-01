@@ -1,4 +1,5 @@
 import json
+import logging
 import math
 import os
 import time
@@ -10,13 +11,16 @@ from urllib.parse import quote, urlsplit
 import requests
 import httpx
 from dotenv import load_dotenv
-from openai import APIConnectionError, OpenAI
-from pydantic import ValidationError
+from openai import APIConnectionError, APIError, OpenAI
+from pydantic import Field, ValidationError
 
+from app.contracts.analysis_persistence import normalize_evidence_uri
 from app.contracts.analysis_v2 import (
     AnalysisV2Input,
     AnalysisV2Output,
+    AnalysisEvidenceCandidate,
     GeneratedAnalysisV2Output,
+    StrictContract,
 )
 
 load_dotenv(".env.local")
@@ -44,7 +48,7 @@ def _free_analysis_model(selected: str) -> str:
     return DEFAULT_FREE_ANALYSIS_MODEL if endpoints == [] else selected
 
 
-ANALYSIS_PROMPT_VERSION = "genealogy-v2.v4"
+ANALYSIS_PROMPT_VERSION = "genealogy-v2.v5"
 
 
 class AnalysisProviderConfigurationError(RuntimeError):
@@ -75,6 +79,82 @@ class AnalysisGenerationResult:
     currency: str | None = None
     generation_attempts: int = 1
     connection_retries: int = 0
+    source_requests: int = 0
+
+
+class _SourceSuggestion(StrictContract):
+    assertion_index: int = Field(ge=0, lt=8)
+    sources: list[AnalysisEvidenceCandidate] = Field(max_length=2)
+
+
+class _SourceSuggestions(StrictContract):
+    suggestions: list[_SourceSuggestion] = Field(max_length=8)
+
+
+def _source_uri(source):
+    try:
+        return normalize_evidence_uri(str(source.source_uri))
+    except (TypeError, ValueError):
+        return None
+
+
+def _source_followup(client, request, film, output, receipts):
+    """Fill available citation slots on existing genealogy claims, without changing the claims."""
+    missing = {}
+    for i, a in enumerate(output.assertions):
+        if a.predicate.value in {"REMAKE_OF", "ADAPTED_FROM", "INFLUENCED_BY"} and len(a.evidence_candidates) < 2:
+            missing[i] = {
+                "predicate": a.predicate.value, "direction": a.direction,
+                "target": a.target.model_dump(mode="json", exclude_none=True),
+                "rationale": a.rationale, "remaining_slots": 2 - len(a.evidence_candidates),
+                "existing_titles": [e.source_title for e in a.evidence_candidates],
+            }
+    if not missing:
+        return output, 0, 0
+    prompt = (
+        "You are verifying film bibliography. For each indexed claim, supply at most the stated "
+        "number of additional real public sources that explicitly document this particular connection "
+        "between the works. Prefer specific film institute or museum essays, filmmaker interviews, "
+        "production histories and reliable catalog or reference articles. Use the actual article URL "
+        "and an accurate short paraphrase of what it supports. Do not guess URLs, cite a generic "
+        "homepage, or give a source for a different work with the same title. If you cannot identify "
+        "such a source, omit the suggestion. Do not add or change claims. Return JSON only.\n"
+        f"SUBJECT: {json.dumps([film.canonical_title, film.original_title, film.release_year], ensure_ascii=False)}\n"
+        f"CLAIMS: {json.dumps(missing, ensure_ascii=False)}\n"
+        f"SCHEMA: {json.dumps(_SourceSuggestions.model_json_schema(), ensure_ascii=False)}"
+    )
+    lookup = {**request, "messages": [{"role": "user", "content": prompt}]}
+    try:
+        response, reconnects = _request_completion(client, lookup, free_route=True)
+    except APIError as exc:
+        # The primary analysis remains usable. An unreceipted lookup must not
+        # silently produce a "complete" token/cost record in strict evaluation.
+        receipts.append(None)
+        logging.getLogger(__name__).warning("Source request unavailable: %s", type(exc).__name__)
+        return output, 1, 0
+    receipts.append(getattr(response, "usage", None))
+    choice = response.choices[0] if response.choices else None
+    if (not choice or not choice.message.content or getattr(choice.message, "refusal", None)
+            or getattr(choice, "finish_reason", None) in {"error", "content_filter"}):
+        return output, 1, reconnects
+    try:
+        found = _SourceSuggestions.model_validate_json(choice.message.content)
+    except ValidationError:
+        return output, 1, reconnects
+    assertions = list(output.assertions)
+    for item in found.suggestions:
+        if item.assertion_index not in missing:
+            continue
+        original = assertions[item.assertion_index]
+        sources = list(original.evidence_candidates)
+        seen = {_source_uri(source) for source in sources}
+        for source in item.sources:
+            uri = _source_uri(source)
+            if len(sources) < 2 and uri and uri not in seen and source.stance in {"supports", "context"}:
+                sources.append(source)
+                seen.add(uri)
+        assertions[item.assertion_index] = original.model_copy(update={"evidence_candidates": sources})
+    return output.model_copy(update={"assertions": assertions}), 1, reconnects
 
 
 def _request_completion(client, request, *, free_route):
@@ -141,8 +221,10 @@ class FilmHistorian:
             "for film targets only when you are certain. "
             "When an external ID is supplied, its display_name and release_year must describe that "
             "same identity; never guess an ID. Otherwise use display_name and release_year so the "
-            "reference can enter review. Include at most two Evidence candidates per assertion, and "
-            "only use public HTTP(S) URLs that you are confident exist.\n\n"
+            "reference can enter review. For a remake, adaptation or documented influence, give a "
+            "specific, credible article that explicitly supports the connection and a second independent "
+            "source when known. Never invent a citation or substitute a generic homepage. Include "
+            "at most two Evidence candidates per assertion, using public HTTP(S) URLs.\n\n"
             f"INPUT:\n{analysis_input.model_dump_json()}\n\n"
             f"OUTPUT JSON SCHEMA:\n{json.dumps(schema, ensure_ascii=False, sort_keys=True)}"
         )
@@ -170,6 +252,7 @@ class FilmHistorian:
         ))
         receipts = []
         connection_retries = 0
+        source_requests = 0
         # Only a completed, unusable output on an explicitly zero-priced route can retry.
         # Transport/authentication/limit errors propagate; no raw failed output is echoed.
         max_attempts = 3 if free_route else 1
@@ -203,6 +286,9 @@ class FilmHistorian:
                         "Check field types, lengths and allowed values before finishing."
                     )
                     request["messages"] = [{"role": "user", "content": prompt + "\n\n" + correction}]
+            if free_route:
+                output, source_requests, reconnects = _source_followup(client, request, analysis_input, output, receipts)
+                connection_retries += reconnects
 
         def total_tokens(field):
             values = [getattr(usage, field, None) for usage in receipts]
@@ -219,6 +305,7 @@ class FilmHistorian:
             output_tokens=total_tokens("completion_tokens"),
             estimated_cost=estimated_cost,
             currency="USD" if estimated_cost is not None else None,
-            generation_attempts=len(receipts),
+            generation_attempts=attempt,
             connection_retries=connection_retries,
+            source_requests=source_requests,
         )

@@ -307,6 +307,12 @@ class GateBEvaluationTests(unittest.TestCase):
         def score(human):
             return score_evaluation(results, policy=self.policy, human_review=human,
                                     operational_metrics=self._passing_operational_metrics())
+        impossible = score(None)
+        self.assertIn("joint-precision-evidence-feasibility",
+                      [c["id"] for c in impossible["checks"] if c["status"] == "failed"])
+        for result in results[:3]:
+            result["predictions"][-1]["evidence"] = [{"active": True, "fresh": True, "stance": "supports",
+                                                       "policy_version": self.policy["evidence_policy_version"]}]
         before = score(None)
         self.assertEqual(before["status"], "blocked")
         self.assertEqual(before["metrics"]["pending_display_labels"], 12)
@@ -328,6 +334,23 @@ class GateBEvaluationTests(unittest.TestCase):
                         [{**cases[0], "expected_assertions": []}, *cases[1:]]):
             with self.assertRaises(GateBBlocked):
                 _require_frozen_adjudicated_dataset({**report, "cases": changed})
+
+    def test_missing_labels_cannot_conceal_an_impossible_evidence_threshold(self):
+        results = _synthetic_case_results(self.dataset, self.policy)
+        for case in results:
+            for prediction in case["predictions"]:
+                prediction["evidence"] = []
+        candidate = {"predicate": "REMAKE_OF", "target": {"entity_type": "film",
+                     "display_name": "Fixture", "release_year": 1980}, "rationale": "Fixture"}
+        results[0]["predictions"].append({"prediction_hash": prediction_hash(candidate),
+            "candidate": candidate, "expected_label": None, "resolution_status": "resolved",
+            "resolution_correct": True, "evidence": [{"active": True, "fresh": True, "stance": "supports",
+            "policy_version": self.policy["evidence_policy_version"]}]})
+        scored = score_evaluation(results, policy=self.policy, human_review=None,
+                                  operational_metrics=self._passing_operational_metrics())
+        check = next(c for c in scored["checks"] if c["id"] == "evidence-coverage")
+        self.assertEqual(check["status"], "failed")
+        self.assertLess(check["upper_bound"], check["threshold"])
 
     def test_strict_conclusion_requires_a_complete_matching_review(self):
         results = _synthetic_case_results(self.dataset, self.policy)

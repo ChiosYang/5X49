@@ -1003,6 +1003,10 @@ On a named free route, a completed empty or invalid generation can be retried
 twice within that workflow. Successful run usage includes all returned attempts.
 Connection establishment can retry twice before a request is sent. An ambiguous
 write/read failure, a rate limit or a provider refusal ends the generation.
+Free routes can request up to two sources per existing remake, adaptation or
+influence in one bibliography follow-up. Sources still need retrieval and policy
+checks. A failed auxiliary request preserves the primary analysis; missing usage
+also stays missing.
 
 ### `GET /films/{film_id}/analysis`
 

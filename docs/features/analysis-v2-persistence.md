@@ -76,7 +76,7 @@ Status: Complete.
   verifier are deterministic stages.
 - Gate B live and offline persistence paths call the same Workflow entrypoint
   and production Critic rather than a test-specific resolver.
-- The current versions are `genealogy-v2.v4`, `analysis-resolver.v3` and
+- The current versions are `genealogy-v2.v5`, `analysis-resolver.v3` and
   `analysis-policy-critic.v1`.
 
 ## Single-film delivery, 2026-12-01
@@ -123,6 +123,17 @@ produced 35/36 valid results; one provider connection failed. A strict run now
 shares one provider client across cases. Free routes may reconnect twice when
 the transport confirms the request was not sent. These reconnects are counted
 separately from model responses and format corrections.
+
+The subsequent 36/36 run exposed a further scoring gap. Its required recall
+passed, but with the evidence actually retrieved, even the most favorable
+human labels could cover only seven of eleven priority edges. The report's
+initial live pass cannot support a Gate B pass. That report remains archived.
+The scorer now rejects mathematically impossible coverage before requesting
+ratings. Prompt v5 can make one bounded, zero-priced bibliography request for
+existing direct genealogy claims, preserving their identities and the
+two-source cap. Those candidates go through the production verifier. Public
+idempotent GETs may repeat once on a transient transport or gateway error,
+against the same validated address, respecting denials and backoff instructions.
 
 `gate-b-policy.v2` requires, among other frozen thresholds:
 

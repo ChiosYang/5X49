@@ -1,4 +1,5 @@
 import os
+import json
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -62,6 +63,33 @@ class FreeGenealogyTests(unittest.TestCase):
     def test_catalog_outage_preserves_explicit_free_selection(self):
         with patch("app.services.historian.requests.get", side_effect=requests.Timeout()):
             self.assertEqual(self.configuration("fixture/selected:free").model, "fixture/selected:free")
+
+    def test_source_followup_is_bound_to_existing_claims_and_receipts(self):
+        create = self.client.chat.completions.create
+        source = {"source_title": "Source", "source_uri": "https://example.com/film", "claim": "Fixture"}
+        primary = {"subject_film_id": self.sample.film_id, "summary": "Summary", "assertions": [
+            {"predicate": "REMAKE_OF", "rationale": "Adaptation history", "target": {
+                "entity_type": "film", "display_name": "Earlier", "release_year": 1950}},
+            {"predicate": "HAS_THEME", "rationale": "Theme", "target": {"entity_type": "concept", "display_name": "Theme"}},
+        ]}
+        def response(data):
+            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(data)))],
+                                   usage=SimpleNamespace(prompt_tokens=10, completion_tokens=5, cost=0))
+        create.side_effect = [response(primary), response({"suggestions": [
+            {"assertion_index":0,"sources":[source, source]}, {"assertion_index":1,"sources":[source]},
+        ]})]
+        with patch.dict(os.environ, OPENROUTER_API_KEY="fixture"):
+            result = self.historian.analyze_v2(self.sample, configuration=self.configuration(DEFAULT_FREE_ANALYSIS_MODEL))
+        self.assertEqual((result.source_requests, result.generation_attempts, result.input_tokens), (1,1,20))
+        self.assertEqual([len(a.evidence_candidates) for a in result.output.assertions], [1,0])
+        self.assertEqual([a.predicate.value for a in result.output.assertions], ["REMAKE_OF","HAS_THEME"])
+        self.assertEqual(create.call_args.kwargs["extra_body"]["provider"]["max_price"]["request"], 0)
+        create.side_effect = [response(primary), APIConnectionError(request=httpx.Request("POST","https://fixture.example"))]
+        with patch.dict(os.environ, OPENROUTER_API_KEY="fixture"):
+            partial = self.historian.analyze_v2(self.sample, configuration=self.configuration(DEFAULT_FREE_ANALYSIS_MODEL))
+        self.assertEqual(partial.output.summary, "Summary")
+        self.assertIsNone(partial.input_tokens)
+        self.assertIsNone(partial.estimated_cost)
 
     def test_reconnects_before_dispatch_and_accounts_for_real_completions(self):
         create = self.client.chat.completions.create

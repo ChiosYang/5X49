@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import re
 import sqlite3
@@ -306,6 +307,7 @@ def score_evaluation(
     acceptable_display_predictions = 0
     pending_display = 0
     pending_priority = 0
+    pending_priority_covered = 0
     resolution_total = 0
     resolution_correct = 0
     required_total = 0
@@ -388,31 +390,28 @@ def score_evaluation(
                     resolved_identity_conflicts += 1
                     identity_conflicts += 1
                 display_predictions += 1
+                is_priority = candidate.get("predicate") in priority_predicates
+                covered = is_priority and any(
+                    evidence.get("active") is True
+                    and evidence.get("fresh") is True
+                    and evidence.get("stance") in {"supports", "context"}
+                    and evidence.get("policy_version") == policy["evidence_policy_version"]
+                    for evidence in item.get("evidence") or []
+                )
                 if label is None:
                     pending_display += 1
-                    if candidate.get("predicate") in priority_predicates:
+                    if is_priority:
                         pending_priority += 1
+                        pending_priority_covered += int(covered)
                 if label in {"required", "acceptable"}:
                     acceptable_display_predictions += 1
                 if label in {"forbidden", "harmful"}:
                     forbidden_or_harmful += 1
                 if label == "required" and expected_match is not None:
                     matched_required_keys.add(expected_match[1])
-                if (
-                    label in {"required", "acceptable"}
-                    and candidate.get("predicate") in priority_predicates
-                ):
+                if label in {"required", "acceptable"} and is_priority:
                     priority_evidence_total += 1
-                    evidence_rows = item.get("evidence") or []
-                    if any(
-                        evidence.get("active") is True
-                        and evidence.get("fresh") is True
-                        and evidence.get("stance") in {"supports", "context"}
-                        and evidence.get("policy_version")
-                        == policy["evidence_policy_version"]
-                        for evidence in evidence_rows
-                    ):
-                        priority_evidence_covered += 1
+                    priority_evidence_covered += int(covered)
             elif review:
                 unresolved_total += 1
                 unresolved_with_review += int(item.get("review_created") is True)
@@ -432,10 +431,17 @@ def score_evaluation(
 
     case_count = len(case_results)
     prediction_count = sum(len(result.get("predictions") or []) for result in case_results)
+    # Maximize coverage while still allowing precision to pass. Accepting all
+    # covered priority and all non-priority novel edges is the optimistic case.
+    # Only if those are insufficient must any uncovered priority edges count.
+    needed = math.ceil(round(thresholds["display_edge_precision"] * display_predictions, 8))
+    forced_uncovered = max(0, needed - acceptable_display_predictions
+                           - (pending_display - pending_priority) - pending_priority_covered)
     metrics = {
         "run_completion_rate": _ratio(completed, case_count),
         "display_edge_precision": None if pending_display else _ratio(acceptable_display_predictions, display_predictions),
         "pending_display_labels": pending_display,
+        "display_edge_precision_upper_bound": _ratio(acceptable_display_predictions + pending_display, display_predictions),
         "resolution_decision_accuracy": _ratio(resolution_correct, resolution_total),
         "required_assertion_recall": _ratio(required_matched, required_total),
         "forbidden_or_harmful_count": forbidden_or_harmful,
@@ -458,6 +464,11 @@ def score_evaluation(
         "helpfulness_median": float(statistics.median(helpfulness)) if helpfulness else None,
         "helpfulness_four_or_higher_rate": _ratio(sum(value >= 4 for value in helpfulness), case_count),
         "priority_evidence_coverage": None if pending_priority else _ratio(priority_evidence_covered, priority_evidence_total),
+        "priority_evidence_coverage_upper_bound": _ratio(priority_evidence_covered + pending_priority_covered,
+                                                        priority_evidence_total + pending_priority_covered),
+        "priority_coverage_ceiling_at_required_precision": _ratio(
+            priority_evidence_covered + pending_priority_covered,
+            priority_evidence_total + pending_priority_covered + min(forced_uncovered, pending_priority - pending_priority_covered)),
         "total_cost_usd": round(sum(costs), 8) if costs_complete else None,
         "case_cost_p95_usd": _percentile(costs, 0.95) if costs_complete else None,
         "token_and_cost_complete": input_tokens_complete and output_tokens_complete and costs_complete,
@@ -494,6 +505,12 @@ def score_evaluation(
         ("qualifier-policy", "qualifier_policy_violation_count", False),
         ("assertion-count-p95", "assertions_per_case_p95", False),
     )
+    if (pending_priority and metrics["display_edge_precision_upper_bound"] >= thresholds["display_edge_precision"]
+            and metrics["priority_coverage_ceiling_at_required_precision"] < thresholds["priority_evidence_coverage"]
+            and metrics["priority_evidence_coverage_upper_bound"] >= thresholds["priority_evidence_coverage"]):
+        checks.append({"id": "joint-precision-evidence-feasibility", "status": "failed",
+                       "upper_bound": metrics["priority_coverage_ceiling_at_required_precision"],
+                       "threshold": thresholds["priority_evidence_coverage"]})
     checks.extend(
         _threshold_check(check_id, metrics, thresholds, metric, minimum=minimum)
         for check_id, metric, minimum in optional_thresholds
@@ -1419,6 +1436,7 @@ def _collect_live_case_result(engine, case, historian, pricing, policy) -> dict[
             "output_tokens": run.output_tokens,
             "generation_attempts": generation.generation_attempts,
             "connection_retries": generation.connection_retries,
+            "source_requests": generation.source_requests,
             "cost_usd": cost,
         }
 
@@ -1988,6 +2006,9 @@ def _threshold_check(check_id, metrics, thresholds, field, minimum=False):
     actual = metrics.get(field)
     expected = thresholds[field]
     if actual is None:
+        upper = metrics.get(field + "_upper_bound")
+        if minimum and upper is not None and upper < expected:
+            return {"id": check_id, "status": "failed", "upper_bound": upper, "threshold": expected}
         return _check(check_id, False, blocked=True)
     passed = actual >= expected if minimum else actual <= expected
     return {"id": check_id, "status": "passed" if passed else "failed", "actual": actual, "threshold": expected}
