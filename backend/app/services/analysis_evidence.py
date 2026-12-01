@@ -4,6 +4,7 @@ import hashlib
 import ipaddress
 import socket
 import ssl
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -38,6 +39,10 @@ class EvidenceUriBlocked(EvidenceVerificationError):
 
 class EvidencePolicyRejected(EvidenceVerificationError):
     reason_code = "evidence_policy_rejected"
+
+
+class EvidenceTransportUnavailable(EvidenceVerificationError):
+    """A transient error reading an already validated, pinned public document."""
 
 
 @dataclass(frozen=True)
@@ -168,7 +173,7 @@ class EvidenceRetriever:
             addresses = self._resolver(hostname, port)
             self._validate_public_addresses(addresses)
             pinned_address = sorted(addresses)[0]
-            response = self._fetcher(current_uri, pinned_address, hostname, port)
+            response = self._fetch_pinned(current_uri, pinned_address, hostname, port)
             if response.status in REDIRECT_STATUSES:
                 if redirect_count >= MAX_EVIDENCE_REDIRECTS:
                     raise EvidencePolicyRejected("Evidence redirect limit exceeded")
@@ -188,6 +193,18 @@ class EvidenceRetriever:
                 raise EvidencePolicyRejected("Evidence body exceeds the size limit")
             return current_uri, hashlib.sha256(response.body).hexdigest()
         raise EvidencePolicyRejected("Evidence redirect limit exceeded")
+
+    def _fetch_pinned(self, uri, address, hostname, port) -> EvidenceHttpResponse:
+        try:
+            response = self._fetcher(uri, address, hostname, port)
+        except EvidenceTransportUnavailable:
+            pass
+        else:
+            # Leave explicit backoff instructions and access denials to the operator.
+            if response.status not in {502, 503, 504} or any(k.lower() == "retry-after" for k in response.headers):
+                return response
+        time.sleep(0.5)
+        return self._fetcher(uri, address, hostname, port)
 
     @staticmethod
     def _validate_standard_port(uri: str) -> None:
@@ -237,7 +254,7 @@ class EvidenceRetriever:
         )
         headers = {
             "Host": hostname,
-            "User-Agent": "5X49-Evidence/1.0",
+            "User-Agent": "5X49-Evidence/1.0 (+https://github.com/ChiosYang/5X49)",
             "Accept": "text/html,text/plain,application/json,application/pdf",
         }
         if parsed.scheme == "https":
@@ -286,6 +303,9 @@ class EvidenceRetriever:
             )
         except EvidenceVerificationError:
             raise
+        except (urllib3.exceptions.ConnectTimeoutError, urllib3.exceptions.ReadTimeoutError,
+                urllib3.exceptions.ProtocolError) as exc:
+            raise EvidenceTransportUnavailable("Evidence transport temporarily unavailable") from exc
         except Exception as exc:
             raise EvidenceVerificationError("Evidence request failed") from exc
         finally:

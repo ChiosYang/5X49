@@ -1,17 +1,26 @@
 import json
+import logging
+import math
 import os
+import time
+from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import Literal
 from urllib.parse import quote, urlsplit
 
 import requests
+import httpx
 from dotenv import load_dotenv
-from openai import OpenAI
+from openai import APIConnectionError, APIError, OpenAI
+from pydantic import Field, ValidationError
 
+from app.contracts.analysis_persistence import normalize_evidence_uri
 from app.contracts.analysis_v2 import (
     AnalysisV2Input,
     AnalysisV2Output,
+    AnalysisEvidenceCandidate,
     GeneratedAnalysisV2Output,
+    StrictContract,
 )
 
 load_dotenv(".env.local")
@@ -39,7 +48,7 @@ def _free_analysis_model(selected: str) -> str:
     return DEFAULT_FREE_ANALYSIS_MODEL if endpoints == [] else selected
 
 
-ANALYSIS_PROMPT_VERSION = "genealogy-v2.v3"
+ANALYSIS_PROMPT_VERSION = "genealogy-v2.v5"
 
 
 class AnalysisProviderConfigurationError(RuntimeError):
@@ -68,6 +77,96 @@ class AnalysisGenerationResult:
     output_tokens: int | None = None
     estimated_cost: float | None = None
     currency: str | None = None
+    generation_attempts: int = 1
+    connection_retries: int = 0
+    source_requests: int = 0
+
+
+class _SourceSuggestion(StrictContract):
+    assertion_index: int = Field(ge=0, lt=8)
+    sources: list[AnalysisEvidenceCandidate] = Field(max_length=2)
+
+
+class _SourceSuggestions(StrictContract):
+    suggestions: list[_SourceSuggestion] = Field(max_length=8)
+
+
+def _source_uri(source):
+    try:
+        return normalize_evidence_uri(str(source.source_uri))
+    except (TypeError, ValueError):
+        return None
+
+
+def _source_followup(client, request, film, output, receipts):
+    """Fill available citation slots on existing genealogy claims, without changing the claims."""
+    missing = {}
+    for i, a in enumerate(output.assertions):
+        if a.predicate.value in {"REMAKE_OF", "ADAPTED_FROM", "INFLUENCED_BY"} and len(a.evidence_candidates) < 2:
+            missing[i] = {
+                "predicate": a.predicate.value, "direction": a.direction,
+                "target": a.target.model_dump(mode="json", exclude_none=True),
+                "rationale": a.rationale, "remaining_slots": 2 - len(a.evidence_candidates),
+                "existing_titles": [e.source_title for e in a.evidence_candidates],
+            }
+    if not missing:
+        return output, 0, 0
+    prompt = (
+        "You are verifying film bibliography. For each indexed claim, supply at most the stated "
+        "number of additional real public sources that explicitly document this particular connection "
+        "between the works. Prefer specific film institute or museum essays, filmmaker interviews, "
+        "production histories and reliable catalog or reference articles. Use the actual article URL "
+        "and an accurate short paraphrase of what it supports. Do not guess URLs, cite a generic "
+        "homepage, or give a source for a different work with the same title. If you cannot identify "
+        "such a source, omit the suggestion. Do not add or change claims. Return JSON only.\n"
+        f"SUBJECT: {json.dumps([film.canonical_title, film.original_title, film.release_year], ensure_ascii=False)}\n"
+        f"CLAIMS: {json.dumps(missing, ensure_ascii=False)}\n"
+        f"SCHEMA: {json.dumps(_SourceSuggestions.model_json_schema(), ensure_ascii=False)}"
+    )
+    lookup = {**request, "messages": [{"role": "user", "content": prompt}]}
+    try:
+        response, reconnects = _request_completion(client, lookup, free_route=True)
+    except APIError as exc:
+        # The primary analysis remains usable. An unreceipted lookup must not
+        # silently produce a "complete" token/cost record in strict evaluation.
+        receipts.append(None)
+        logging.getLogger(__name__).warning("Source request unavailable: %s", type(exc).__name__)
+        return output, 1, 0
+    receipts.append(getattr(response, "usage", None))
+    choice = response.choices[0] if response.choices else None
+    if (not choice or not choice.message.content or getattr(choice.message, "refusal", None)
+            or getattr(choice, "finish_reason", None) in {"error", "content_filter"}):
+        return output, 1, reconnects
+    try:
+        found = _SourceSuggestions.model_validate_json(choice.message.content)
+    except ValidationError:
+        return output, 1, reconnects
+    assertions = list(output.assertions)
+    for item in found.suggestions:
+        if item.assertion_index not in missing:
+            continue
+        original = assertions[item.assertion_index]
+        sources = list(original.evidence_candidates)
+        seen = {_source_uri(source) for source in sources}
+        for source in item.sources:
+            uri = _source_uri(source)
+            if len(sources) < 2 and uri and uri not in seen and source.stance in {"supports", "context"}:
+                sources.append(source)
+                seen.add(uri)
+        assertions[item.assertion_index] = original.model_copy(update={"evidence_candidates": sources})
+    return output.model_copy(update={"assertions": assertions}), 1, reconnects
+
+
+def _request_completion(client, request, *, free_route):
+    """Reconnect before dispatch only. Never replay an ambiguous write or response."""
+    for retry in range(3):
+        try:
+            return client.chat.completions.create(**request), retry
+        except APIConnectionError as exc:
+            before_dispatch = isinstance(exc.__cause__, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout))
+            if not free_route or not before_dispatch or retry == 2:
+                raise
+            time.sleep(0.5 * (2 ** retry))
 
 
 class FilmHistorian:
@@ -83,9 +182,12 @@ class FilmHistorian:
         if host == "openrouter.ai":
             model = _free_analysis_model(model)
             low_reasoning = model in LOW_REASONING_MODELS
+            output_limit = 6000 if low_reasoning else 3600
+            if model == "nvidia/nemotron-3.5-super-vl:free":
+                output_limit = 10000
             return AnalysisModelConfiguration(
                 "openrouter", model, reasoning_effort="low" if low_reasoning else None,
-                max_output_tokens=6000 if low_reasoning else 3600, base_url=base_url,
+                max_output_tokens=output_limit, base_url=base_url,
             )
         provider = "openai" if host == "api.openai.com" else "openai_compatible"
         return AnalysisModelConfiguration(provider, model, base_url=base_url)
@@ -108,13 +210,21 @@ class FilmHistorian:
             "labels, dates, and direction notes belong in the rationale, not qualifiers. Use "
             "direction=subject_to_target for influences on the subject film and "
             "direction=target_to_subject for later films influenced by the subject. Concept targets "
-            "must always use subject_to_target. Reuse an available_concepts entry by entity_id when "
-            "it is semantically appropriate; only use a name-only Concept when none of the supplied "
-            "options fit. Prefer tmdb.movie identifiers for film targets only when you are certain. "
+            "must always use subject_to_target. Prioritize documented direct remakes, adaptations "
+            "and creative influences, including important successors. Use the most specific "
+            "supported relationship: a remake is REMAKE_OF, not just a general influence. "
+            "Use original title and year to disambiguate different films with the same name. "
+            "For a distinctive movement, theme or style, explain what in this film supports it. "
+            "The concept catalog is a vocabulary for expressing independently justified claims, "
+            "not a list of traits of this film. Ignore near matches that do not describe the film. "
+            "Reuse an exact concept by entity_id when available. Prefer tmdb.movie identifiers "
+            "for film targets only when you are certain. "
             "When an external ID is supplied, its display_name and release_year must describe that "
             "same identity; never guess an ID. Otherwise use display_name and release_year so the "
-            "reference can enter review. Include at most two Evidence candidates per assertion, and "
-            "only use public HTTP(S) URLs that you are confident exist.\n\n"
+            "reference can enter review. For a remake, adaptation or documented influence, give a "
+            "specific, credible article that explicitly supports the connection and a second independent "
+            "source when known. Never invent a citation or substitute a generic homepage. Include "
+            "at most two Evidence candidates per assertion, using public HTTP(S) URLs.\n\n"
             f"INPUT:\n{analysis_input.model_dump_json()}\n\n"
             f"OUTPUT JSON SCHEMA:\n{json.dumps(schema, ensure_ascii=False, sort_keys=True)}"
         )
@@ -135,33 +245,67 @@ class FilmHistorian:
             request["reasoning_effort"] = configuration.reasoning_effort
         if configuration.max_output_tokens is not None:
             request["max_tokens"] = configuration.max_output_tokens
-        if self._client_factory is None:
-            with OpenAI(
-                api_key=os.environ["OPENROUTER_API_KEY"],
-                base_url=configuration.base_url or get_base_url(),
-                **({"max_retries": 0, "timeout": 90.0} if free_route else {}),
-            ) as client:
-                response = client.chat.completions.create(**request)
-        else:
-            response = self._client_factory().chat.completions.create(**request)
-        raw_content = response.choices[0].message.content
-        if not raw_content:
-            raise ValueError("Analysis provider returned an empty response")
-        output = GeneratedAnalysisV2Output.model_validate_json(raw_content)
-        usage = getattr(response, "usage", None)
-        input_tokens = getattr(usage, "prompt_tokens", None)
-        output_tokens = getattr(usage, "completion_tokens", None)
-        raw_cost = getattr(usage, "cost", None)
+        client_context = (nullcontext(self._client_factory()) if self._client_factory else OpenAI(
+            api_key=os.environ["OPENROUTER_API_KEY"],
+            base_url=configuration.base_url or get_base_url(),
+            **({"max_retries": 0, "timeout": 180.0} if free_route else {}),
+        ))
+        receipts = []
+        connection_retries = 0
+        source_requests = 0
+        # Only a completed, unusable output on an explicitly zero-priced route can retry.
+        # Transport/authentication/limit errors propagate; no raw failed output is echoed.
+        max_attempts = 3 if free_route else 1
+        with client_context as client:
+            for attempt in range(1, max_attempts + 1):
+                response, reconnects = _request_completion(client, request, free_route=free_route)
+                connection_retries += reconnects
+                receipts.append(getattr(response, "usage", None))
+                choice = response.choices[0] if response.choices else None
+                if choice and (getattr(choice.message, "refusal", None)
+                               or getattr(choice, "finish_reason", None) in {"content_filter", "error"}):
+                    raise ValueError("Analysis provider did not return a usable completion")
+                content = choice.message.content if choice else None
+                try:
+                    if not content:
+                        raise ValueError("Analysis provider returned no content")
+                    output = GeneratedAnalysisV2Output.model_validate_json(content)
+                    if output.subject_film_id != analysis_input.film_id:
+                        raise ValueError("Analysis subject does not match input")
+                    break
+                except ValueError as exc:
+                    if attempt == max_attempts:
+                        raise
+                    problem = "empty or mismatched output"
+                    if isinstance(exc, ValidationError):
+                        problem = ", ".join(sorted({e["type"] for e in exc.errors(include_input=False)}))
+                    correction = (
+                        f"The previous response failed contract validation ({problem}). "
+                        "Return a complete, concise JSON object with the exact input film_id, "
+                        "a short helpful summary and only well-grounded relationships. "
+                        "Check field types, lengths and allowed values before finishing."
+                    )
+                    request["messages"] = [{"role": "user", "content": prompt + "\n\n" + correction}]
+            if free_route:
+                output, source_requests, reconnects = _source_followup(client, request, analysis_input, output, receipts)
+                connection_retries += reconnects
+
+        def total_tokens(field):
+            values = [getattr(usage, field, None) for usage in receipts]
+            return sum(values) if all(type(v) is int and v >= 0 for v in values) else None
+
         try:
-            estimated_cost = float(raw_cost) if raw_cost is not None else None
-        except (TypeError, ValueError):
-            estimated_cost = None
-        if estimated_cost is not None and estimated_cost < 0:
+            costs = [float(getattr(usage, "cost", None)) for usage in receipts]
+            estimated_cost = sum(costs) if all(math.isfinite(v) and v >= 0 for v in costs) else None
+        except (ValueError, TypeError):
             estimated_cost = None
         return AnalysisGenerationResult(
             output=output,
-            input_tokens=input_tokens if isinstance(input_tokens, int) and input_tokens >= 0 else None,
-            output_tokens=output_tokens if isinstance(output_tokens, int) and output_tokens >= 0 else None,
+            input_tokens=total_tokens("prompt_tokens"),
+            output_tokens=total_tokens("completion_tokens"),
             estimated_cost=estimated_cost,
             currency="USD" if estimated_cost is not None else None,
+            generation_attempts=attempt,
+            connection_retries=connection_retries,
+            source_requests=source_requests,
         )

@@ -3,13 +3,14 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import re
 import sqlite3
 import statistics
 import sys
 from collections import Counter
-from contextlib import closing
+from contextlib import ExitStack, closing
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping, Sequence
@@ -62,6 +63,8 @@ from app.services.historian import (
     AnalysisGenerationResult,
     AnalysisModelConfiguration,
     FilmHistorian,
+    OPENROUTER_URL,
+    analysis_prompt_snapshot,
 )
 
 
@@ -302,6 +305,9 @@ def score_evaluation(
     completed = 0
     display_predictions = 0
     acceptable_display_predictions = 0
+    pending_display = 0
+    pending_priority = 0
+    pending_priority_covered = 0
     resolution_total = 0
     resolution_correct = 0
     required_total = 0
@@ -384,27 +390,28 @@ def score_evaluation(
                     resolved_identity_conflicts += 1
                     identity_conflicts += 1
                 display_predictions += 1
+                is_priority = candidate.get("predicate") in priority_predicates
+                covered = is_priority and any(
+                    evidence.get("active") is True
+                    and evidence.get("fresh") is True
+                    and evidence.get("stance") in {"supports", "context"}
+                    and evidence.get("policy_version") == policy["evidence_policy_version"]
+                    for evidence in item.get("evidence") or []
+                )
+                if label is None:
+                    pending_display += 1
+                    if is_priority:
+                        pending_priority += 1
+                        pending_priority_covered += int(covered)
                 if label in {"required", "acceptable"}:
                     acceptable_display_predictions += 1
                 if label in {"forbidden", "harmful"}:
                     forbidden_or_harmful += 1
                 if label == "required" and expected_match is not None:
                     matched_required_keys.add(expected_match[1])
-                if (
-                    label in {"required", "acceptable"}
-                    and candidate.get("predicate") in priority_predicates
-                ):
+                if label in {"required", "acceptable"} and is_priority:
                     priority_evidence_total += 1
-                    evidence_rows = item.get("evidence") or []
-                    if any(
-                        evidence.get("active") is True
-                        and evidence.get("fresh") is True
-                        and evidence.get("stance") in {"supports", "context"}
-                        and evidence.get("policy_version")
-                        == policy["evidence_policy_version"]
-                        for evidence in evidence_rows
-                    ):
-                        priority_evidence_covered += 1
+                    priority_evidence_covered += int(covered)
             elif review:
                 unresolved_total += 1
                 unresolved_with_review += int(item.get("review_created") is True)
@@ -424,9 +431,17 @@ def score_evaluation(
 
     case_count = len(case_results)
     prediction_count = sum(len(result.get("predictions") or []) for result in case_results)
+    # Maximize coverage while still allowing precision to pass. Accepting all
+    # covered priority and all non-priority novel edges is the optimistic case.
+    # Only if those are insufficient must any uncovered priority edges count.
+    needed = math.ceil(round(thresholds["display_edge_precision"] * display_predictions, 8))
+    forced_uncovered = max(0, needed - acceptable_display_predictions
+                           - (pending_display - pending_priority) - pending_priority_covered)
     metrics = {
         "run_completion_rate": _ratio(completed, case_count),
-        "display_edge_precision": _ratio(acceptable_display_predictions, display_predictions),
+        "display_edge_precision": None if pending_display else _ratio(acceptable_display_predictions, display_predictions),
+        "pending_display_labels": pending_display,
+        "display_edge_precision_upper_bound": _ratio(acceptable_display_predictions + pending_display, display_predictions),
         "resolution_decision_accuracy": _ratio(resolution_correct, resolution_total),
         "required_assertion_recall": _ratio(required_matched, required_total),
         "forbidden_or_harmful_count": forbidden_or_harmful,
@@ -448,7 +463,12 @@ def score_evaluation(
         ),
         "helpfulness_median": float(statistics.median(helpfulness)) if helpfulness else None,
         "helpfulness_four_or_higher_rate": _ratio(sum(value >= 4 for value in helpfulness), case_count),
-        "priority_evidence_coverage": _ratio(priority_evidence_covered, priority_evidence_total),
+        "priority_evidence_coverage": None if pending_priority else _ratio(priority_evidence_covered, priority_evidence_total),
+        "priority_evidence_coverage_upper_bound": _ratio(priority_evidence_covered + pending_priority_covered,
+                                                        priority_evidence_total + pending_priority_covered),
+        "priority_coverage_ceiling_at_required_precision": _ratio(
+            priority_evidence_covered + pending_priority_covered,
+            priority_evidence_total + pending_priority_covered + min(forced_uncovered, pending_priority - pending_priority_covered)),
         "total_cost_usd": round(sum(costs), 8) if costs_complete else None,
         "case_cost_p95_usd": _percentile(costs, 0.95) if costs_complete else None,
         "token_and_cost_complete": input_tokens_complete and output_tokens_complete and costs_complete,
@@ -485,6 +505,12 @@ def score_evaluation(
         ("qualifier-policy", "qualifier_policy_violation_count", False),
         ("assertion-count-p95", "assertions_per_case_p95", False),
     )
+    if (pending_priority and metrics["display_edge_precision_upper_bound"] >= thresholds["display_edge_precision"]
+            and metrics["priority_coverage_ceiling_at_required_precision"] < thresholds["priority_evidence_coverage"]
+            and metrics["priority_evidence_coverage_upper_bound"] >= thresholds["priority_evidence_coverage"]):
+        checks.append({"id": "joint-precision-evidence-feasibility", "status": "failed",
+                       "upper_bound": metrics["priority_coverage_ceiling_at_required_precision"],
+                       "threshold": thresholds["priority_evidence_coverage"]})
     checks.extend(
         _threshold_check(check_id, metrics, thresholds, metric, minimum=minimum)
         for check_id, metric, minimum in optional_thresholds
@@ -654,13 +680,15 @@ def run_live(
         blockers.append("unsupported_provider")
     if not validation["adjudication_ready"]:
         blockers.append("dataset_awaiting_human_adjudication")
+    if validation["validation_status"] != "passed":
+        blockers.append("dataset_validation_failed")
     if not allow_public_network:
         blockers.append("public_network_not_authorized")
     if not provider or not model:
         blockers.append("exact_model_snapshot_missing")
     if max_output_tokens is not None and not 256 <= max_output_tokens <= 131072:
         blockers.append("max_output_tokens_invalid")
-    if case_limit is not None and not 1 <= case_limit <= (12 if diagnostic else len(dataset.cases)):
+    if case_limit is not None and (not diagnostic or not 1 <= case_limit <= 12):
         blockers.append("case_limit_invalid")
     if not os.getenv("OPENROUTER_API_KEY"):
         blockers.append("openrouter_key_missing")
@@ -692,11 +720,17 @@ def run_live(
     database_path = run_dir / "work" / "gate-b.db"
     database_path.parent.mkdir(parents=True)
     engine = _create_isolated_database(database_path)
-    try:
+    with ExitStack() as resources:
+        resources.callback(engine.dispose)
         _seed_dataset(engine, dataset)
+        client = resources.enter_context(OpenAI(
+            base_url=OPENROUTER_URL, api_key=os.environ["OPENROUTER_API_KEY"],
+            **({"max_retries": 0, "timeout": 180.0} if model.endswith(":free") else {}),
+        ))
         historian = _PinnedHistorian(
             provider,
             model,
+            client=client,
             reasoning_effort=reasoning_effort,
             max_output_tokens=max_output_tokens,
         )
@@ -711,14 +745,12 @@ def run_live(
             try:
                 execute_analysis_workflow(service, case.input.film_id)
                 result = _collect_live_case_result(engine, case, historian, pricing, policy)
-            except AnalysisExecutionError:
-                result = _failed_case_result(case, "analysis_failed")
+            except AnalysisExecutionError as exc:
+                result = _failed_case_result(case, exc.error_code)
             case_results.append(result)
             if isinstance(result.get("cost_usd"), (int, float)):
                 total_cost += float(result["cost_usd"])
         operational = _live_operational_checks(engine, dataset, service)
-    finally:
-        engine.dispose()
 
     backup = create_verified_backup(
         database_path,
@@ -752,6 +784,7 @@ def run_live(
             "max_output_tokens": max_output_tokens,
         },
         "pricing_hash": canonical_json_hash(pricing.model_dump(mode="json")),
+        "prompt_snapshot": analysis_prompt_snapshot(historian.analysis_configuration()),
         "checks": list(validation["checks"]),
         "metrics": {},
         "phases": {"preflight": "passed", "live": "passed", "human": "blocked"},
@@ -791,8 +824,13 @@ def run_live(
             )
     else:
         provisional["checks"].extend(scored["checks"])
-        if any(check["status"] == "failed" for check in provisional["checks"]):
-            provisional["live_status"] = "failed"
+        # These checks need independent labels. All other prerequisites must have
+        # evidence before the live report can be handed to a human reviewer.
+        needs_labels = {"human-review-complete", "display-edge-precision", "evidence-coverage"}
+        live_checks = [c for c in provisional["checks"] if not (c["status"] == "blocked" and c["id"] in needs_labels)]
+        provisional["live_status"] = _phase_status(live_checks)
+        provisional["phases"]["live"] = provisional["live_status"]
+        if provisional["live_status"] == "failed":
             provisional["overall_status"] = "failed"
     _write_json(run_dir / "run-report.json", provisional)
     return provisional
@@ -956,6 +994,14 @@ def _require_frozen_adjudicated_dataset(report: Mapping[str, Any]) -> None:
         )
     ):
         raise GateBBlocked("Gate B dataset is not frozen with completed human adjudication")
+    cases = report.get("cases") or []
+    expected = {c.case_id: [a.model_dump(mode="json", exclude_none=True) for a in c.expected_assertions]
+                for c in dataset.cases}
+    if ("diagnostic_status" in report or len(cases) != len(expected)
+            or {c.get("case_id") for c in cases} != set(expected)
+            or any(c.get("status") != "succeeded" or c.get("expected_assertions") != expected[c["case_id"]]
+                   for c in cases)):
+        raise GateBBlocked("Formal review requires one successful result per frozen case with its original labels")
 
 
 def _create_isolated_database(path: Path):
@@ -1344,37 +1390,16 @@ def _collect_live_case_result(engine, case, historian, pricing, policy) -> dict[
                         "policy_version": evidence.verification_policy_version,
                     })
             key = assertion_match_key(candidate_payload)
-            expected_match_key = key if key in expected_labels else None
-            target = candidate_payload.get("target") or {}
-            if (
-                expected_match_key is None
-                and assertion is not None
-                and target.get("entity_type") == "concept"
-                and target.get("entity_id")
-            ):
-                direction = candidate_payload.get("direction") or "subject_to_target"
-                target_entity_id = (
-                    assertion.object_entity_id
-                    if direction == "subject_to_target"
-                    else assertion.subject_entity_id
-                )
-                concept = session.get(Concept, target_entity_id)
-                if concept is not None:
-                    named_candidate = {
-                        **candidate_payload,
-                        "target": {
-                            "entity_type": "concept",
-                            "display_name": concept.canonical_name,
-                        },
-                    }
-                    named_key = assertion_match_key(named_candidate)
-                    if named_key in expected_labels:
-                        expected_match_key = named_key
             identity_consistent = (
                 _assertion_target_matches(session, assertion, candidate_payload, run.film_id)
                 if assertion is not None
                 else None
             )
+            expected_match_key = key if key in expected_labels else None
+            if expected_match_key is None and identity_consistent:
+                target_id = (assertion.subject_entity_id if candidate.direction == "target_to_subject"
+                             else assertion.object_entity_id)
+                expected_match_key = _resolved_expected_key(session, target_id, candidate_payload, expected_labels)
             predictions.append({
                 "prediction_hash": prediction_hash(candidate_payload),
                 "candidate": candidate_payload,
@@ -1409,8 +1434,30 @@ def _collect_live_case_result(engine, case, historian, pricing, policy) -> dict[
             "predictions": predictions,
             "input_tokens": run.input_tokens,
             "output_tokens": run.output_tokens,
+            "generation_attempts": generation.generation_attempts,
+            "connection_retries": generation.connection_retries,
+            "source_requests": generation.source_requests,
             "cost_usd": cost,
         }
+
+
+def _resolved_expected_key(session, target_id, candidate, expected_labels):
+    """Compare the resolved entity while retaining predicate, direction and qualifiers."""
+    kind = candidate["target"]["entity_type"]
+    targets = [{"entity_type": kind, "entity_id": target_id}]
+    if kind == "film":
+        identities = session.exec(select(ExternalIdentity).where(
+            ExternalIdentity.entity_id == target_id, ExternalIdentity.identity_status == "active"
+        )).all()
+        targets.extend({"entity_type": kind, "provider": identity.provider, "external_id": identity.external_id}
+                       for identity in identities)
+    elif kind == "concept":
+        concept = session.get(Concept, target_id)
+        if concept is not None:
+            targets.append({"entity_type": kind, "display_name": concept.canonical_name})
+    keys = {assertion_match_key({**candidate, "target": target}) for target in targets}
+    matches = keys.intersection(expected_labels)
+    return matches.pop() if len(matches) == 1 else None
 
 
 def _assertion_target_matches(
@@ -1420,12 +1467,13 @@ def _assertion_target_matches(
     subject_film_id: str,
 ) -> bool:
     direction = candidate.get("direction") or "subject_to_target"
+    source_id = assertion.subject_entity_id if direction == "subject_to_target" else assertion.object_entity_id
     target_entity_id = (
         assertion.object_entity_id
         if direction == "subject_to_target"
         else assertion.subject_entity_id
     )
-    if target_entity_id == subject_film_id:
+    if source_id != subject_film_id or target_entity_id == subject_film_id:
         return False
     target = candidate.get("target") or {}
     if target.get("entity_id") and target_entity_id != target["entity_id"]:
@@ -1573,6 +1621,7 @@ class _PinnedHistorian:
         provider: str,
         model: str,
         *,
+        client: OpenAI,
         reasoning_effort: str | None = None,
         max_output_tokens: int | None = None,
     ) -> None:
@@ -1580,12 +1629,7 @@ class _PinnedHistorian:
         self.model = model
         self.reasoning_effort = reasoning_effort
         self.max_output_tokens = max_output_tokens
-        self.delegate = FilmHistorian(
-            client_factory=lambda: OpenAI(
-                api_key=os.environ["OPENROUTER_API_KEY"],
-                base_url="https://openrouter.ai/api/v1",
-            )
-        )
+        self.delegate = FilmHistorian(client_factory=lambda: client)
         self.generations: dict[str, AnalysisGenerationResult] = {}
 
     def analysis_configuration(self) -> AnalysisModelConfiguration:
@@ -1594,6 +1638,7 @@ class _PinnedHistorian:
             self.model,
             reasoning_effort=self.reasoning_effort,
             max_output_tokens=self.max_output_tokens,
+            base_url=OPENROUTER_URL,
         )
 
     def analyze_v2(self, analysis_input, *, configuration=None):
@@ -1961,6 +2006,9 @@ def _threshold_check(check_id, metrics, thresholds, field, minimum=False):
     actual = metrics.get(field)
     expected = thresholds[field]
     if actual is None:
+        upper = metrics.get(field + "_upper_bound")
+        if minimum and upper is not None and upper < expected:
+            return {"id": check_id, "status": "failed", "upper_bound": upper, "threshold": expected}
         return _check(check_id, False, blocked=True)
     passed = actual >= expected if minimum else actual <= expected
     return {"id": check_id, "status": "passed" if passed else "failed", "actual": actual, "threshold": expected}

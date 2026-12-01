@@ -2,7 +2,7 @@
 
 Status: Adopted contract in the `fresh-canonical-v1` baseline. Persistence,
 factual Genre Assertions and the Analysis V2 runtime are active; Gate B tooling
-is implemented while its strict live and human evidence remain blocked.
+and strict live acceptance have passed. The final conclusion awaits human review.
 
 The executable schemas live in `backend/app/contracts/analysis_v2.py`. Runtime
 producers and evaluation tooling must validate against those Pydantic models;
@@ -66,6 +66,16 @@ the evaluation contract, resolve to the same seeded Concept, and count as one
 gold target for recall and duplicate detection. They are not added to the model
 output schema. Every same-title case includes a forbidden identity trap, and
 any prediction outside the frozen expected set requires a human disposition.
+
+For a resolved Film the scorer also compares active external identities on the
+persisted target. A title/year reference can match the same gold Film after
+resolution. Predicate, direction and qualifiers still participate in the match.
+Until all relevant novel predictions are labelled, display precision and
+human-dependent priority Evidence coverage stay pending if the thresholds can
+still be reached. The scorer fails an already impossible result using the most
+favorable remaining labels; it also checks whether precision and evidence
+coverage are jointly achievable. The strict conclusion computes the actual
+values with every required judgement and the frozen thresholds.
 
 `analysis-eval-human-review.v1` references the run ID, dataset ID/hash, and each
 novel prediction hash. It stores only a 1–5 helpfulness score and a bounded
@@ -141,7 +151,7 @@ non-empty model qualifiers, semantic duplicates and candidates beyond the
 eight-edge budget. Rejected candidates become bounded idempotent reviews and
 cannot be ordinary Graph edges.
 
-The current prompt/resolver/policy snapshots are `genealogy-v2.v3`,
+The current prompt/resolver/policy snapshots are `genealogy-v2.v5`,
 `analysis-resolver.v3`, and `analysis-policy-critic.v1`.
 Analysis is exposed only through `POST /films/{film_id}/analysis-runs` and
 `GET /films/{film_id}/analysis`; there is no title-only compatibility route or

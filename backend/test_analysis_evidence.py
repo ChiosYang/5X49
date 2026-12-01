@@ -1,11 +1,13 @@
 import unittest
 from collections import defaultdict
+from unittest.mock import Mock, patch
 
 from app.contracts.analysis_v2 import AnalysisEvidenceCandidate
 from app.services.analysis_evidence import (
     MAX_EVIDENCE_BODY_BYTES,
     EvidenceHttpResponse,
     EvidenceRetriever,
+    EvidenceTransportUnavailable,
 )
 
 
@@ -31,6 +33,22 @@ class AnalysisEvidenceTests(unittest.TestCase):
 
         result = retriever.verify({"a000:e000": self._candidate("https://example.com:8443/source")})
         self.assertEqual(result.failures[0].reason_code, "evidence_uri_blocked")
+
+    def test_transient_public_get_retries_same_pinned_address_only(self):
+        ok = EvidenceHttpResponse(200, {"content-type":"text/html"}, b"source")
+        link = {"a000:e000": self._candidate("https://example.com/film")}
+        for first, count in ((EvidenceTransportUnavailable("temporary"), 2),
+                             (EvidenceHttpResponse(503, {}, b""), 2),
+                             (EvidenceHttpResponse(503, {"Retry-After":"10"}, b""), 1),
+                             (EvidenceHttpResponse(429, {}, b""), 1), (EvidenceHttpResponse(403, {}, b""), 1)):
+            fetch = Mock(side_effect=[first, ok])
+            resolver = Mock(return_value=("93.184.216.34",))
+            with patch("app.services.analysis_evidence.time.sleep"):
+                result = EvidenceRetriever(resolver=resolver, fetcher=fetch).verify(link)
+            self.assertEqual(fetch.call_count, count)
+            self.assertEqual(resolver.call_count, 1)
+            self.assertEqual(bool(result.verified), count == 2)
+            self.assertTrue(all(call.args == fetch.call_args.args for call in fetch.call_args_list))
 
     def test_each_redirect_is_resolved_and_the_validated_address_is_pinned(self):
         resolutions = defaultdict(int)

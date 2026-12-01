@@ -12,6 +12,8 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from pydantic import ValidationError
+from sqlmodel import Session, select
+from app.canonical_models import ExternalIdentity
 
 from app.contracts.analysis_v2 import (
     AnalysisEvaluationHumanReview,
@@ -21,10 +23,16 @@ from app.contracts.analysis_v2 import (
 from app.evaluation.gate_b import (
     GateBBlocked,
     _assertion_target_matches,
+    _create_isolated_database,
+    _require_frozen_adjudicated_dataset,
+    _resolved_expected_key,
+    _seed_film,
+    _seed_identity,
     _exit_code,
     _synthetic_case_results,
     assertion_match_key,
     assertion_match_keys,
+    conclude,
     create_review_template,
     dataset_hash,
     load_dataset,
@@ -126,6 +134,31 @@ class GateBEvaluationTests(unittest.TestCase):
         }]
         with self.assertRaises(ValidationError):
             GeneratedAnalysisV2Output.model_validate(base)
+
+    def test_film_match_uses_only_the_resolved_targets_active_identity(self):
+        film = "film_" + "b" * 32
+        now = "2026-01-01T00:00:00+00:00"
+        candidate = {"predicate": "REMAKE_OF", "target": {"entity_type": "film", "display_name": "A", "release_year": 1989}}
+        gold = {**candidate, "target": {"entity_type": "film", "provider": "imdb.title", "external_id": "tt0012345"}}
+        key = assertion_match_key(gold)
+        with tempfile.TemporaryDirectory() as tmp:
+            engine = _create_isolated_database(Path(tmp) / "fixture.db")
+            try:
+                with Session(engine) as session:
+                    _seed_film(session, film, "A", 1989, now)
+                    _seed_identity(session, film, "imdb.title", "tt0012345", now)
+                    session.flush()
+                    self.assertEqual(_resolved_expected_key(session, film, candidate, {key}), key)
+                    for different in ({"predicate": "INFLUENCED_BY"}, {"direction": "target_to_subject"},
+                                      {"qualifiers": {"period_start_year": 1990}}):
+                        self.assertIsNone(_resolved_expected_key(session, film, {**candidate, **different}, {key}))
+                    self.assertIsNone(_resolved_expected_key(session, "film_" + "a"*32, candidate, {key}))
+                    identity = session.exec(select(ExternalIdentity)).one()
+                    session.delete(identity)
+                    session.flush()
+                    self.assertIsNone(_resolved_expected_key(session, film, candidate, {key}))
+            finally:
+                engine.dispose()
 
     def test_concept_aliases_match_one_gold_target_and_remain_duplicates(self):
         expected = next(
@@ -260,6 +293,99 @@ class GateBEvaluationTests(unittest.TestCase):
             operational_metrics=operational,
         )
         self.assertEqual(blocked["metrics"]["missing_human_prediction_labels"], 1)
+
+    def test_precision_waits_for_actual_human_labels_then_applies_the_same_gate(self):
+        results = _synthetic_case_results(self.dataset, self.policy)
+        reviews = self._human_review(results).model_dump(mode="json")
+        for idx, result in enumerate(results[:12]):
+            candidate = {"predicate": "INFLUENCED_BY", "target": {"entity_type": "film",
+                         "display_name": f"New target {idx}", "release_year": 1991}, "rationale": "Fixture"}
+            h = prediction_hash(candidate)
+            result["predictions"].append({"prediction_hash": h, "candidate": candidate, "expected_label": None,
+                "resolution_status": "resolved", "resolution_correct": True, "evidence": []})
+            reviews["cases"][idx]["novel_predictions"] = [{"prediction_hash": h, "label": "acceptable"}]
+        def score(human):
+            return score_evaluation(results, policy=self.policy, human_review=human,
+                                    operational_metrics=self._passing_operational_metrics())
+        impossible = score(None)
+        self.assertIn("joint-precision-evidence-feasibility",
+                      [c["id"] for c in impossible["checks"] if c["status"] == "failed"])
+        for result in results[:3]:
+            result["predictions"][-1]["evidence"] = [{"active": True, "fresh": True, "stance": "supports",
+                                                       "policy_version": self.policy["evidence_policy_version"]}]
+        before = score(None)
+        self.assertEqual(before["status"], "blocked")
+        self.assertEqual(before["metrics"]["pending_display_labels"], 12)
+        self.assertIsNone(before["metrics"]["display_edge_precision"])
+        self.assertIsNone(before["metrics"]["priority_evidence_coverage"])
+        after = score(AnalysisEvaluationHumanReview.model_validate(reviews))
+        self.assertEqual(after["metrics"]["display_edge_precision"], 1)
+        self.assertIn("evidence-coverage", [v["id"] for v in after["checks"] if v["status"] == "failed"])
+        for case in reviews["cases"][:12]:
+            case["novel_predictions"][0]["label"] = "incorrect"
+        after = score(AnalysisEvaluationHumanReview.model_validate(reviews))
+        self.assertIn("display-edge-precision", [v["id"] for v in after["checks"] if v["status"] == "failed"])
+
+    def test_review_rejects_failed_missing_or_repeated_frozen_cases(self):
+        cases = _synthetic_case_results(self.dataset, self.policy)
+        report = {"dataset_id": self.dataset.dataset_id, "dataset_hash": dataset_hash(self.dataset), "cases": cases}
+        _require_frozen_adjudicated_dataset(report)
+        for changed in (cases[:-1], cases[:-1] + cases[:1], [{**cases[0], "status": "failed"}, *cases[1:]],
+                        [{**cases[0], "expected_assertions": []}, *cases[1:]]):
+            with self.assertRaises(GateBBlocked):
+                _require_frozen_adjudicated_dataset({**report, "cases": changed})
+
+    def test_missing_labels_cannot_conceal_an_impossible_evidence_threshold(self):
+        results = _synthetic_case_results(self.dataset, self.policy)
+        for case in results:
+            for prediction in case["predictions"]:
+                prediction["evidence"] = []
+        candidate = {"predicate": "REMAKE_OF", "target": {"entity_type": "film",
+                     "display_name": "Fixture", "release_year": 1980}, "rationale": "Fixture"}
+        results[0]["predictions"].append({"prediction_hash": prediction_hash(candidate),
+            "candidate": candidate, "expected_label": None, "resolution_status": "resolved",
+            "resolution_correct": True, "evidence": [{"active": True, "fresh": True, "stance": "supports",
+            "policy_version": self.policy["evidence_policy_version"]}]})
+        scored = score_evaluation(results, policy=self.policy, human_review=None,
+                                  operational_metrics=self._passing_operational_metrics())
+        check = next(c for c in scored["checks"] if c["id"] == "evidence-coverage")
+        self.assertEqual(check["status"], "failed")
+        self.assertLess(check["upper_bound"], check["threshold"])
+
+    def test_strict_conclusion_requires_a_complete_matching_review(self):
+        results = _synthetic_case_results(self.dataset, self.policy)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            fixture = root / "fixtures/analysis_v2"
+            fixture.mkdir(parents=True)
+            shutil.copyfile(DATASET_PATH, fixture / DATASET_PATH.name)
+            shutil.copyfile(POLICY_PATH, fixture / POLICY_PATH.name)
+            run_dir = root / "data/analysis-v2/gate-b/runs/synthetic-review-test"
+            run_dir.mkdir(parents=True)
+            report = {
+                "schema_version": 1, "run_id": run_dir.name, "dataset_id": self.dataset.dataset_id,
+                "dataset_hash": dataset_hash(self.dataset), "policy_version": self.policy["format_version"],
+                "live_status": "passed", "tool_status": "passed", "human_status": "blocked",
+                "overall_status": "blocked", "phases": {"live": "passed"}, "cases": results,
+                "model_snapshot": {"model": "fixture"}, "pricing_hash": "fixture",
+                "operational_metrics": self._passing_operational_metrics(),
+            }
+            report_file = run_dir / "run-report.json"
+            report_file.write_text(json.dumps(report), encoding="utf-8")
+            review_file = run_dir / "review.json"
+            with patch("app.evaluation.gate_b._backend_root", return_value=root):
+                create_review_template(report_file, review_file)
+                with self.assertRaises(GateBBlocked):
+                    conclude(report_file, review_file)
+                review = json.loads(review_file.read_text(encoding="utf-8"))
+                for case in review["cases"]:
+                    case["summary_helpfulness"] = 2
+                review_file.write_text(json.dumps(review), encoding="utf-8")
+                self.assertEqual(conclude(report_file, review_file)["overall_status"], "failed")
+                for case in review["cases"]:
+                    case["summary_helpfulness"] = 4
+                review_file.write_text(json.dumps(review), encoding="utf-8")
+                self.assertEqual(conclude(report_file, review_file)["overall_status"], "passed")
 
     def test_scorer_detects_identity_conflicts_and_qualifier_policy_violations(self):
         results = _synthetic_case_results(self.dataset, self.policy)

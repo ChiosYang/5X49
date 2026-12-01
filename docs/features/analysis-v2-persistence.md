@@ -76,7 +76,7 @@ Status: Complete.
   verifier are deterministic stages.
 - Gate B live and offline persistence paths call the same Workflow entrypoint
   and production Critic rather than a test-specific resolver.
-- The current versions are `genealogy-v2.v3`, `analysis-resolver.v3` and
+- The current versions are `genealogy-v2.v5`, `analysis-resolver.v3` and
   `analysis-policy-critic.v1`.
 
 ## Single-film delivery, 2026-12-01
@@ -110,6 +110,37 @@ and a successful retry using a fixture historian.
 
 ## Gate B exit criteria
 
+The first 36-case strict free-model run reached the public Evidence verifier.
+Three invalid generations and insufficient recorded required recall failed the
+run. Read-only scoring replay recovered three required relations through the
+active provider IDs of the already resolved Films. The original run retains
+its failed status. Future runs use prompt `genealogy-v2.v4`; free routes may
+retry completed invalid output up to twice and count all response usage. The
+NVIDIA low-reasoning profile allows 10,000 output tokens. The scorer records
+the prompt snapshot and the number of generation attempts for successful cases.
+The next independent strict run recovered all required relationships and
+produced 35/36 valid results; one provider connection failed. A strict run now
+shares one provider client across cases. Free routes may reconnect twice when
+the transport confirms the request was not sent. These reconnects are counted
+separately from model responses and format corrections.
+
+The subsequent 36/36 run exposed a further scoring gap. Its required recall
+passed, but with the evidence actually retrieved, even the most favorable
+human labels could cover only seven of eleven priority edges. The report's
+initial live pass cannot support a Gate B pass. That report remains archived.
+The scorer now rejects mathematically impossible coverage before requesting
+ratings. Prompt v5 can make one bounded, zero-priced bibliography request for
+existing direct genealogy claims, preserving their identities and the
+two-source cap. Those candidates go through the production verifier. Public
+idempotent GETs may repeat once on a transient transport or gateway error,
+against the same validated address, respecting denials and backoff instructions.
+
+The fourth strict run passed live acceptance with 36/36 successful cases,
+32/33 required relationships recovered and 9/11 priority relationships backed
+by qualifying evidence. The four independent runs are recorded in the
+[Gate B quality summary](../quality/analysis-v2-gate-b.md). Formal conclusion
+awaits the completed run-bound human review.
+
 `gate-b-policy.v2` requires, among other frozen thresholds:
 
 - 36/36 successful adjudicated cases;
@@ -130,11 +161,9 @@ record Passed.
 
 ## Remaining work
 
-1. Make the public Evidence preflight reliable under the production SSRF boundary.
-2. Run all 36 cases with one exact model and pricing manifest.
-3. Complete `analysis-eval-human-review.v1` after seeing the output.
-4. Run strict conclusion and update only the redacted quality summary.
-5. Start Film Graph UI only after Gate B passes and separate UI/product acceptance succeeds.
+1. Complete `analysis-eval-human-review.v1` for the run that passed live acceptance.
+2. Run strict conclusion and update only the redacted quality summary.
+3. Start Film Graph UI only after Gate B passes and separate UI/product acceptance succeeds.
 
 ## Risks
 
