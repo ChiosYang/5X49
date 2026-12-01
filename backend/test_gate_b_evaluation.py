@@ -32,6 +32,7 @@ from app.evaluation.gate_b import (
     _synthetic_case_results,
     assertion_match_key,
     assertion_match_keys,
+    conclude,
     create_review_template,
     dataset_hash,
     load_dataset,
@@ -327,6 +328,41 @@ class GateBEvaluationTests(unittest.TestCase):
                         [{**cases[0], "expected_assertions": []}, *cases[1:]]):
             with self.assertRaises(GateBBlocked):
                 _require_frozen_adjudicated_dataset({**report, "cases": changed})
+
+    def test_strict_conclusion_requires_a_complete_matching_review(self):
+        results = _synthetic_case_results(self.dataset, self.policy)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            fixture = root / "fixtures/analysis_v2"
+            fixture.mkdir(parents=True)
+            shutil.copyfile(DATASET_PATH, fixture / DATASET_PATH.name)
+            shutil.copyfile(POLICY_PATH, fixture / POLICY_PATH.name)
+            run_dir = root / "data/analysis-v2/gate-b/runs/synthetic-review-test"
+            run_dir.mkdir(parents=True)
+            report = {
+                "schema_version": 1, "run_id": run_dir.name, "dataset_id": self.dataset.dataset_id,
+                "dataset_hash": dataset_hash(self.dataset), "policy_version": self.policy["format_version"],
+                "live_status": "passed", "tool_status": "passed", "human_status": "blocked",
+                "overall_status": "blocked", "phases": {"live": "passed"}, "cases": results,
+                "model_snapshot": {"model": "fixture"}, "pricing_hash": "fixture",
+                "operational_metrics": self._passing_operational_metrics(),
+            }
+            report_file = run_dir / "run-report.json"
+            report_file.write_text(json.dumps(report), encoding="utf-8")
+            review_file = run_dir / "review.json"
+            with patch("app.evaluation.gate_b._backend_root", return_value=root):
+                create_review_template(report_file, review_file)
+                with self.assertRaises(GateBBlocked):
+                    conclude(report_file, review_file)
+                review = json.loads(review_file.read_text(encoding="utf-8"))
+                for case in review["cases"]:
+                    case["summary_helpfulness"] = 2
+                review_file.write_text(json.dumps(review), encoding="utf-8")
+                self.assertEqual(conclude(report_file, review_file)["overall_status"], "failed")
+                for case in review["cases"]:
+                    case["summary_helpfulness"] = 4
+                review_file.write_text(json.dumps(review), encoding="utf-8")
+                self.assertEqual(conclude(report_file, review_file)["overall_status"], "passed")
 
     def test_scorer_detects_identity_conflicts_and_qualifier_policy_violations(self):
         results = _synthetic_case_results(self.dataset, self.policy)
