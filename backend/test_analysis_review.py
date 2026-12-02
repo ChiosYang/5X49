@@ -9,7 +9,7 @@ import test_analysis_runtime as fixture
 import app.services.analysis_review as review_module
 import app.services.user_state as state_module
 from app.api.analysis_review import router, AssertionDecision, ResolutionDecision
-from app.canonical_models import Assertion, AssertionEvidence, Concept, GraphEntity, AnalysisResolutionReview, AnalysisRun
+from app.canonical_models import Assertion, AssertionEvidence, Concept, GraphEntity, AnalysisResolutionReview, AnalysisRun, LibraryItem
 from app.models import EventRecord
 from app.services.analysis import AnalysisService
 from app.services.analysis_review import analysis_review_service as reviews, ReviewError
@@ -84,6 +84,18 @@ class AnalysisReviewTests(unittest.TestCase):
         self.assertEqual(len(history["relations"]), 2)
         self._decide(history["relations"][0], "accepted")
         self.assertEqual(reviews.list(fixture.SUBJECT_ID)["visible_relation_count"], 1)
+
+    def test_relation_target_tracks_visible_library_editions(self):
+        self.assertFalse(self._relation()["target"]["in_library"])
+        with Session(self.engine) as session:
+            edition = LibraryItem(id="lib_earlier", film_id=fixture.ANCESTOR_ID, profile_id="profile_local",
+                                  source_type="local", source_instance_id="local", source_item_key="earlier")
+            for status, visible in [("available", True), ("missing", True), ("ignored", False), ("retired", False)]:
+                with self.subTest(status=status):
+                    edition.availability_status = status
+                    session.add(edition)
+                    session.commit()
+                    self.assertEqual(self._relation()["target"]["in_library"], visible)
 
     def test_hide_and_show_are_profile_preferences_and_survive_reanalysis(self):
         self._decide(self._relation(), "accepted")

@@ -365,14 +365,14 @@
     "sources": "来源",
     "noSource": "这条关系暂无已核验来源。",
     "statements": {
-      "INFLUENCED_BY": "{subject}受{object}影响",
-      "REMAKE_OF": "{subject}翻拍自{object}",
-      "ADAPTED_FROM": "{subject}改编自{object}",
-      "VISUALLY_SIMILAR_TO": "{subject}与{object}在视觉上相似",
-      "HAS_THEME": "{subject}涉及的主题是{object}",
-      "HAS_MOVEMENT": "{subject}与电影运动“{object}”有关",
-      "HAS_VISUAL_STYLE": "{subject}采用了{object}的视觉风格",
-      "HAS_MICRO_GENRE": "{subject}属于“{object}”这一微类型"
+      "INFLUENCED_BY": "<subject></subject>受<object></object>影响",
+      "REMAKE_OF": "<subject></subject>翻拍自<object></object>",
+      "ADAPTED_FROM": "<subject></subject>改编自<object></object>",
+      "VISUALLY_SIMILAR_TO": "<subject></subject>与<object></object>在视觉上相似",
+      "HAS_THEME": "<subject></subject>涉及的主题是<object></object>",
+      "HAS_MOVEMENT": "<subject></subject>与电影运动“<object></object>”有关",
+      "HAS_VISUAL_STYLE": "<subject></subject>采用了<object></object>的视觉风格",
+      "HAS_MICRO_GENRE": "<subject></subject>属于“<object></object>”这一微类型"
     },
     "referenceHelp": "将未解析引用关联到已有对象。此操作不会创建关系，也不会将证据标记为有效。",
     "title": "电影谱系",

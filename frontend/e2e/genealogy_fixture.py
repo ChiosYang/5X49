@@ -1,8 +1,9 @@
-"""Three public films with deterministic analysis and source receipts for the detail UI."""
+"""Public film pairs, themes and source receipts for the genealogy detail UI."""
 from pathlib import Path
 
-from sqlmodel import Session
+from sqlmodel import Session, select
 
+from app.canonical_models import ExternalIdentity, LibraryItem
 from app.contracts.analysis_v2 import AnalysisV2Output
 from app.database import engine
 from app.evaluation import gate_b
@@ -18,6 +19,13 @@ def seed_genealogy_details():
     gate_b._seed_dataset(engine, dataset.model_copy(update={"cases": cases}))
     with Session(engine) as session:
         theme_id = gate_b._seed_concept(session, "theme", "Conflicting testimony", utc_now_iso())
+        remake_id = session.exec(select(ExternalIdentity.entity_id).where(
+            ExternalIdentity.provider == "imdb.title", ExternalIdentity.external_id == "tt1138442"
+        )).one()
+        session.add(LibraryItem(id=gate_b._stable_id("lib", "remake-2010"), film_id=remake_id,
+                                profile_id="profile_gate_b", source_type="evaluation",
+                                source_instance_id="gate-b.public", source_item_key="fixture:remake-2010",
+                                availability_status="available"))
         session.commit()
 
     films = {}
@@ -44,8 +52,18 @@ def seed_genealogy_details():
                 {"entity_type": "concept", "display_name": "Unmatched style"},
             ] if case.case_id == "eval_hero_2002" else []),
         })
-        service = AnalysisService(database_engine=engine, historian=gate_b._FixtureHistorian("detail-fixture", output),
-                                  evidence=gate_b._FixtureEvidence(), tmdb=gate_b._UnconfiguredTMDB())
-        service.analyze_film(case.input.film_id)
+        _analyze(output)
         films[case.case_id] = case.input.film_id
+    _analyze(AnalysisV2Output.model_validate({
+        "subject_film_id": remake_id, "summary": "Detail fixture for the 2010 remake.",
+        "assertions": [{"predicate": "REMAKE_OF", "target": {"entity_type": "film",
+                        "entity_id": films["eval_a_better_tomorrow_1986"]}, "rationale": "Fixture remake of the original."}],
+    }))
+    films["remake_2010"] = remake_id
     return films
+
+
+def _analyze(output):
+    service = AnalysisService(database_engine=engine, historian=gate_b._FixtureHistorian("detail-fixture", output),
+                              evidence=gate_b._FixtureEvidence(), tmdb=gate_b._UnconfiguredTMDB())
+    service.analyze_film(output.subject_film_id)

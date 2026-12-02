@@ -365,14 +365,14 @@
     "sources": "Sources",
     "noSource": "No verified source for this relationship.",
     "statements": {
-      "INFLUENCED_BY": "{subject} was influenced by {object}",
-      "REMAKE_OF": "{subject} is a remake of {object}",
-      "ADAPTED_FROM": "{subject} was adapted from {object}",
-      "VISUALLY_SIMILAR_TO": "{subject} and {object} share visual similarities",
-      "HAS_THEME": "{subject} explores the theme of {object}",
-      "HAS_MOVEMENT": "{subject} is associated with the {object} movement",
-      "HAS_VISUAL_STYLE": "{subject} uses the visual style {object}",
-      "HAS_MICRO_GENRE": "{subject} belongs to the microgenre {object}"
+      "INFLUENCED_BY": "<subject></subject> was influenced by <object></object>",
+      "REMAKE_OF": "<subject></subject> is a remake of <object></object>",
+      "ADAPTED_FROM": "<subject></subject> was adapted from <object></object>",
+      "VISUALLY_SIMILAR_TO": "<subject></subject> and <object></object> share visual similarities",
+      "HAS_THEME": "<subject></subject> explores the theme of <object></object>",
+      "HAS_MOVEMENT": "<subject></subject> is associated with the <object></object> movement",
+      "HAS_VISUAL_STYLE": "<subject></subject> uses the visual style <object></object>",
+      "HAS_MICRO_GENRE": "<subject></subject> belongs to the microgenre <object></object>"
     },
     "referenceHelp": "Link this unresolved reference to an existing entity. This does not create a relationship or validate its evidence.",
     "title": "Film genealogy",
