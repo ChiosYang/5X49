@@ -1058,6 +1058,8 @@ read from the canonical APIs.
 The review page returns `relations`, `reviews`, `visible_relation_count`,
 `offset`, `limit` and `next_offset`. The count covers distinct proposed and
 accepted relations visible to the local profile across all pages, including active corrections.
+Each relation includes `target.in_library`, true when its resolved target is a
+film visible in the library. Use `target.entity_id` to open that film's detail page.
 Rows include `source_scope` and `hidden`. To hide or show a row, send
 `{"revision":"<current assertion revision>","hidden":true}` or the same payload with
 `false` to the visibility endpoint. This preference is independent of the assertion's

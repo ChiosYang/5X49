@@ -31,11 +31,35 @@ for (const locale of ["zh", "en"] as const) {
           expect(await detail.evaluate(el => el.scrollWidth <= el.clientWidth)).toBeTruthy();
         };
 
+        const libraryPath = locale === "zh" ? "/library" : "/en/library";
+        const originalTitle = locale === "zh" ? "英雄本色（1986）" : "英雄本色 (1986)";
+        const laterTitle = locale === "zh" ? "A Better Tomorrow（2010）" : "A Better Tomorrow (2010)";
+        await visit(films.remake_2010);
+        const originalLink = detail.getByRole("heading").getByRole("link", { name: originalTitle, exact: true });
+        await expect(originalLink).toHaveAttribute("href", `${libraryPath}/${films.eval_a_better_tomorrow_1986}`);
+        await originalLink.focus();
+        await page.keyboard.press("Enter");
+        await expect(page).toHaveURL(url => url.pathname === `${libraryPath}/${films.eval_a_better_tomorrow_1986}`);
+        await expect(page.getByRole("heading", { level: 1, name: "英雄本色", exact: true })).toBeVisible();
+        await page.goBack();
+        await expect(originalLink).toBeInViewport();
+        await expect(originalLink).toBeFocused();
+        await page.goto(libraryPath);
+        await page.locator(`.library-card-title[href="${libraryPath}/${films.remake_2010}"]`).click();
+        const overlay = page.getByRole("dialog");
+        const overlayLink = overlay.getByRole("heading").getByRole("link", { name: originalTitle, exact: true });
+        await overlayLink.click();
+        await expect(overlay.getByRole("heading", { level: 1, name: "英雄本色", exact: true })).toBeInViewport();
+        await overlay.locator("[data-dialog-initial-focus]").click();
+        await expect(overlayLink).toBeInViewport();
+        await expect(overlayLink).toBeFocused();
         await visit(films.eval_a_better_tomorrow_1986);
         const remakeTitle = locale === "zh"
           ? "A Better Tomorrow（2010）翻拍自英雄本色（1986）"
           : "A Better Tomorrow (2010) is a remake of 英雄本色 (1986)";
-        const remake = detail.getByRole("article").filter({ has: page.getByRole("heading", { name: remakeTitle, exact: true }) });
+        const remake = detail.getByRole("article").filter({ has: page.locator("h4", { hasText: remakeTitle }) });
+        await expect(remake.getByRole("heading").getByRole("link", { name: laterTitle, exact: true }))
+          .toHaveAttribute("href", `${libraryPath}/${films.remake_2010}`);
         await expect(detail.getByRole("heading", { name: copy.title, exact: true })).toBeVisible();
         await expect(remake.getByText(copy.genealogyLead, { exact: true })).toBeVisible();
         await expect(remake.getByRole("button", { name: copy.accept, exact: true })).toHaveCount(0);
@@ -89,6 +113,7 @@ for (const locale of ["zh", "en"] as const) {
         await expect(style.getByText(copy.noSource, { exact: true })).toBeVisible();
         await expect(style.getByRole("link")).toHaveCount(0);
         const question = detail.getByRole("article").filter({ has: page.getByRole("heading", { name: /Hero.*2002.*[?？]/ }) });
+        await expect(question.getByRole("link")).toHaveCount(0);
         await expect(question.getByRole("button", { name: copy.resolve })).toBeVisible();
         await expect(detail.getByText("Unmatched style", { exact: true })).toBeHidden();
         await question.getByRole("button", { name: copy.skip }).click();
@@ -105,6 +130,7 @@ for (const locale of ["zh", "en"] as const) {
         const infernalApi = `${process.env.E2E_BACKEND}/films/${films.eval_infernal_affairs_2002}/analysis-review`;
         const before = (await (await request.get(infernalApi)).json()).relations[0];
         const relation = detail.getByRole("article").filter({ has: page.getByRole("heading", { name: /The Departed/ }) });
+        await expect(relation.getByRole("heading").getByRole("link")).toHaveCount(0);
         await relation.getByRole("button").click();
         await relation.getByRole("button", { name: copy.hide, exact: true }).click();
         const zero = locale === "zh" ? "当前有 0 条可见关系" : "0 visible relationships";

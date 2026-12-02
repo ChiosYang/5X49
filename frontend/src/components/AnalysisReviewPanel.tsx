@@ -1,6 +1,7 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { usePathname } from "next/navigation";
 import useSWR, { mutate } from "swr";
 import { useLocale, useTranslations } from "next-intl";
 import { Button } from "@/components/ui/Button";
@@ -9,6 +10,7 @@ import { Dialog } from "@/components/ui/Dialog";
 import { FormField, Select, TextInput } from "@/components/ui/FormControls";
 import { InlineFeedback } from "@/components/ui/Feedback";
 import { API } from "@/lib/api";
+import { Link } from "@/i18n/routing";
 import { useAnalysisTranslation } from "@/hooks/useAnalysisTranslation";
 import type { FilmAnalysisTarget, FilmAnalysisView, LibraryFilmSummary } from "@/types/movie";
 
@@ -16,7 +18,7 @@ const predicates = ["INFLUENCED_BY", "REMAKE_OF", "ADAPTED_FROM", "VISUALLY_SIMI
 interface Relation {
   id: string; predicate: string; revision: string;
   direction: "subject_to_target" | "target_to_subject";
-  target: FilmAnalysisTarget;
+  target: FilmAnalysisTarget & { in_library: boolean };
   rationale?: string | null;
   review_status: "proposed" | "accepted" | "rejected";
   source_scope: "inferred" | "curated";
@@ -31,6 +33,13 @@ interface Review {
 }
 interface ReviewPage { relations: Relation[]; reviews: Review[]; visible_relation_count: number; next_offset: number | null }
 type Editing = { kind: "relation"; item: Relation } | { kind: "review"; item: Review };
+
+function genealogyReturn(filmId: string): { relationId: string; offset: number } | null {
+  if (typeof window === "undefined") return null;
+  const entry = window.history.state?.genealogyReturn;
+  return entry?.filmId === filmId && typeof entry.relationId === "string"
+    && Number.isSafeInteger(entry.offset) && entry.offset >= 0 ? entry : null;
+}
 
 function needsIdentification(row: Review) {
   const target = row.candidate_summary.target;
@@ -48,7 +57,9 @@ export default function AnalysisReviewPanel({ film, analysis }: {
   const t = useTranslations("AnalysisReview");
   const g = useTranslations("Genealogy");
   const locale = useLocale();
-  const [offset, setOffset] = useState(0);
+  const pathname = usePathname();
+  const panel = useRef<HTMLDivElement>(null);
+  const [offset, setOffset] = useState<number>(() => genealogyReturn(filmId)?.offset ?? 0);
   const [showOriginal, setShowOriginal] = useState(false);
   const analysisSucceeded = analysis.status === "succeeded";
   const translation = useAnalysisTranslation(filmId, analysis.run.id, locale, offset, analysisSucceeded);
@@ -71,6 +82,21 @@ export default function AnalysisReviewPanel({ film, analysis }: {
   const referenceType = referenceOnly ? editing.item.candidate_summary.target?.entity_type : undefined;
   const targets = useSWR<FilmAnalysisTarget[]>(editing ? API.filmAnalysisTargets(filmId, predicate, query, referenceType) : null);
   const filmTarget = predicates.indexOf(predicate) < 4;
+
+  useEffect(() => {
+    const entry = genealogyReturn(filmId);
+    if (!entry || !data || offset !== entry.offset || !pathname.endsWith(`/${filmId}`)) return;
+    const frame = requestAnimationFrame(() => {
+      const link = panel.current?.querySelector<HTMLAnchorElement>(`a[data-relation-id="${CSS.escape(entry.relationId)}"]`);
+      if (!link || link.closest("[inert]") || window.history.state?.genealogyReturn?.filmId !== filmId) return;
+      const disclosure = link.closest("details");
+      if (disclosure) disclosure.open = true;
+      link.focus({ preventScroll: true });
+      link.scrollIntoView({ block: "nearest", behavior: "instant" });
+      window.history.replaceState({ ...window.history.state, genealogyReturn: null }, "");
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [data, filmId, offset, pathname]);
 
   const edit = (entry: Editing) => {
     setEditing(entry);
@@ -126,7 +152,12 @@ export default function AnalysisReviewPanel({ film, analysis }: {
     const name = row.target.display_name || row.target.entity_id;
     const target = datedTitle(titles?.[row.target.entity_id] || termLabel("term:" + row.target.entity_id, name), row.target.release_year);
     const incoming = row.direction === "target_to_subject";
-    const statement = t(`statements.${row.predicate}`, { subject: incoming ? target : currentTitle, object: incoming ? currentTitle : target });
+    const message = `statements.${row.predicate}`;
+    const parts = { subject: () => incoming ? target : currentTitle, object: () => incoming ? currentTitle : target };
+    const statement = t.markup(message, parts);
+    const linkedTitle = () => <Link href={`/library/${row.target.entity_id}`} data-relation-id={row.id}
+      onNavigate={() => window.history.replaceState({ ...window.history.state, genealogyReturn: { filmId, relationId: row.id, offset } }, "")}
+      className="focus-ring underline decoration-1 underline-offset-4 hover:text-ink-muted">{target}</Link>;
     const attribution = row.source_scope === "curated" ? "yourCorrection" :
       ["REMAKE_OF", "ADAPTED_FROM", "INFLUENCED_BY"].includes(row.predicate) ? "genealogyLead" : "interpretation";
     return (
@@ -137,7 +168,9 @@ export default function AnalysisReviewPanel({ film, analysis }: {
               {(row.review_status === "rejected" || (row.review_status === "accepted" && row.source_scope !== "curated"))
                 && <> · {t(`states.${row.review_status}`)}</>}
             </p>
-            <h4 className="break-words font-bold">{statement}</h4>
+            <h4 className="break-words font-bold">{row.target.entity_type === "film" && row.target.in_library
+              ? t.rich(message, { ...parts, [incoming ? "subject" : "object"]: linkedTitle })
+              : statement}</h4>
           </div>
           {!row.hidden && row.review_status !== "rejected" &&
             <MoreActions label={t("relationActions", { relation: statement })} modalOpen={Boolean(editing)} compact>
@@ -207,7 +240,7 @@ export default function AnalysisReviewPanel({ film, analysis }: {
           <Button size="sm" onClick={() => void translation.retry().catch(() => undefined)}>{g("retryTranslation")}</Button>
         </div>}
       </div>}
-    <div className="space-y-5">
+    <div ref={panel} className="space-y-5">
       <h3 ref={readingTitle} tabIndex={-1} className="type-section-title">{t("title")}</h3>
       {isLoading && <p role="status">{t("loading")}</p>}
       {error && <InlineFeedback tone="error">{t("loadFailed")} <Button onClick={() => void refresh()}>{t("reload")}</Button></InlineFeedback>}

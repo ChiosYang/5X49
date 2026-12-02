@@ -145,6 +145,14 @@ run, hiding and restoring Hero's theme returned the complete review response to
 its original value. The earlier rejection on Infernal Affairs remained in
 history and its failed source lookup appeared under other analysis records.
 
+### Related films in the library
+
+The other film's title and year link to its detail page when the resolved film
+is visible in the library. The link follows the stored film ID in either
+relationship direction. External films, unresolved references and concepts
+remain text. Returning to the source detail restores the originating card and
+its keyboard focus, including when browsing from the library overlay.
+
 ## Remaining risks
 
 - The [Gate B quality record](../quality/analysis-v2-gate-b.md) documents live

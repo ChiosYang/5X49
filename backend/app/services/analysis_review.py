@@ -6,7 +6,8 @@ from sqlmodel import Session, select
 
 from app.canonical_models import (
     AnalysisResolutionReview, AnalysisRun, Assertion, AssertionEvidence,
-    AssertionProvenance, Concept, Evidence, Film, GraphEntity, HiddenGenealogyRelation, LocalProfile, Person,
+    AssertionProvenance, Concept, Evidence, Film, GraphEntity, HiddenGenealogyRelation,
+    LibraryFilmReadModel, LocalProfile, Person,
 )
 from app.contracts.analysis_persistence import (
     ASSERTION_PREDICATE_REGISTRY, assertion_qualifier_hash,
@@ -79,15 +80,25 @@ class AnalysisReviewService:
         visible_count = session.exec(select(func.count()).select_from(visible_ids.subquery())).one()
         assertions = session.exec(film_assertions.order_by(Assertion.created_at, Assertion.id)
                                   .offset(offset).limit(limit + 1)).all()
+        relations = [self._relation(session, film_id, row) for row in assertions[:limit]]
+        film_targets = {row["target"]["entity_id"] for row in relations if row["target"].get("entity_type") == "film"}
+        visible_films = set(session.exec(
+            select(LibraryFilmReadModel.film_id).where(
+                LibraryFilmReadModel.film_id.in_(film_targets), LibraryFilmReadModel.visible.is_(True)
+            )
+        ).all()) if film_targets else set()
         reviews = session.exec(select(AnalysisResolutionReview)
                                .where(AnalysisResolutionReview.film_id == film_id)
                                .order_by(AnalysisResolutionReview.created_at, AnalysisResolutionReview.id)
                                .offset(offset).limit(limit + 1)).all()
         page_ids = [row.id for row in assertions[:limit]]
         hidden = set(session.exec(hidden_ids.where(HiddenGenealogyRelation.assertion_id.in_(page_ids))).all())
+        for row in relations:
+            row["target"]["in_library"] = row["target"]["entity_id"] in visible_films
+            row["hidden"] = row["id"] in hidden
         return {
             "visible_relation_count": visible_count,
-            "relations": [{**self._relation(session, film_id, row), "hidden": row.id in hidden} for row in assertions[:limit]],
+            "relations": relations,
             "reviews": [{"id": row.id, "predicate": row.predicate,
                          "candidate_kind": row.candidate_kind, "reason_code": row.reason_code,
                          "candidate_summary": row.candidate_summary, "status": row.status,
