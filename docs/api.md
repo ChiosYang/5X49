@@ -1052,13 +1052,20 @@ read from the canonical APIs.
 | `GET` | `/films/{film_id}/analysis-review?offset=0&limit=50` | Review history across runs, including rejected and user-corrected relations. |
 | `GET` | `/films/{film_id}/analysis-review/targets?predicate=INFLUENCED_BY&q=...` | Up to 30 existing, active target entities of the required kind. |
 | `PUT` | `/films/{film_id}/assertions/{assertion_id}/review` | Accept, reject or correct an Analysis relationship. |
+| `PUT` | `/films/{film_id}/assertions/{assertion_id}/visibility` | Set the local profile's display preference for this film and relationship. |
 | `PUT` | `/films/{film_id}/analysis-reviews/{review_id}` | Resolve, dismiss or reopen an unresolved reference. |
 
 The review page returns `relations`, `reviews`, `visible_relation_count`,
 `offset`, `limit` and `next_offset`. The count covers distinct proposed and
-accepted relations across all pages, including active corrections. Each relation's
+accepted relations visible to the local profile across all pages, including active corrections.
+Rows include `source_scope` and `hidden`. To hide or show a row, send
+`{"revision":"<current assertion revision>","hidden":true}` or the same payload with
+`false` to the visibility endpoint. This preference is independent of the assertion's
+review status. Previously rejected rows remain in review history.
+Each relation's
 `evidence` contains its active source links with `id`, `source_title`, `source_uri`
-and `claim`. The same offset applies independently to both lists; consume
+and `claim`, plus the active `stances` recorded for that link (supports, context,
+or contradicts). The same offset applies independently to both lists; consume
 both lists before requesting the next page. Maximum limit is 100. Each row
 includes a SHA-256 `revision` for optimistic concurrency. The original Analysis
 response remains unchanged and still excludes rejected relations.

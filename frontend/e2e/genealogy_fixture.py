@@ -39,6 +39,10 @@ def seed_genealogy_details():
         output = AnalysisV2Output.model_validate({
             "subject_film_id": case.input.film_id, "summary": f"Detail fixture for {case.input.canonical_title}.",
             "assertions": assertions,
+            "unresolved_references": ([
+                {"entity_type": "film", "display_name": "Hero", "release_year": 2002},
+                {"entity_type": "concept", "display_name": "Unmatched style"},
+            ] if case.case_id == "eval_hero_2002" else []),
         })
         service = AnalysisService(database_engine=engine, historian=gate_b._FixtureHistorian("detail-fixture", output),
                                   evidence=gate_b._FixtureEvidence(), tmdb=gate_b._UnconfiguredTMDB())
