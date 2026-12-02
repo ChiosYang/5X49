@@ -48,7 +48,7 @@ review conclusion, not a guarantee that the whole product is defect-free.
 
 | Gate | Status | Evidence needed to close |
 | --- | --- | --- |
-| B — AI relationship quality | Awaiting human review | Fixed-model 36-case live acceptance passed on 2026-12-01. Human judgments and strict conclusion remain pending. See the [quality summary](quality/analysis-v2-gate-b.md). |
+| B — AI relationship quality | Strict release gate open | All 36 cases passed live acceptance. The owner closed the development evaluation with human scoring skipped on 2026-12-02. Inferred graph publication still requires strict acceptance. See the [quality summary](quality/analysis-v2-gate-b.md). |
 | C — Alpha activation | Unmeasured | At least 3 independent imports, 2 users explaining source/relationship semantics, redacted issue records |
 | D — Product signal | Unmeasured | Actual repeat Explore/Diary/Ask behavior and user explanations of the product's value |
 | E — Beta Ready | Candidate engineering criteria met; release decision pending | Identify/verify the exact build distributed from the reviewed source; review outstanding C/D evidence before opening recruitment |
