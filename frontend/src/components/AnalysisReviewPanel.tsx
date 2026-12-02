@@ -8,7 +8,7 @@ import { Dialog } from "@/components/ui/Dialog";
 import { FormField, Select, TextInput } from "@/components/ui/FormControls";
 import { InlineFeedback } from "@/components/ui/Feedback";
 import { API } from "@/lib/api";
-import type { FilmAnalysisTarget } from "@/types/movie";
+import type { FilmAnalysisTarget, LibraryFilmSummary } from "@/types/movie";
 
 const predicates = ["INFLUENCED_BY", "REMAKE_OF", "ADAPTED_FROM", "VISUALLY_SIMILAR_TO", "HAS_THEME", "HAS_MOVEMENT", "HAS_VISUAL_STYLE", "HAS_MICRO_GENRE"];
 interface Relation {
@@ -17,7 +17,7 @@ interface Relation {
   target: FilmAnalysisTarget;
   rationale?: string | null;
   review_status: "proposed" | "accepted" | "rejected";
-  evidence: Array<{ id: string; source_title: string; source_uri: string }>;
+  evidence: Array<{ id: string; source_title: string; source_uri: string; claim: string }>;
 }
 interface Review {
   id: string; predicate?: string | null; revision: string;
@@ -25,10 +25,14 @@ interface Review {
   candidate_summary: { target?: FilmAnalysisTarget; direction?: string; rationale?: string };
   status: "open" | "resolved" | "dismissed";
 }
-interface ReviewPage { relations: Relation[]; reviews: Review[]; next_offset: number | null }
+interface ReviewPage { relations: Relation[]; reviews: Review[]; visible_relation_count: number; next_offset: number | null }
 type Editing = { kind: "relation"; item: Relation } | { kind: "review"; item: Review };
 
-export default function AnalysisReviewPanel({ filmId }: { filmId: string }) {
+export default function AnalysisReviewPanel({ film, analysisSucceeded }: {
+  film: Pick<LibraryFilmSummary, "id" | "title" | "year">;
+  analysisSucceeded: boolean;
+}) {
+  const filmId = film.id;
   const t = useTranslations("AnalysisReview");
   const [offset, setOffset] = useState(0);
   const { data, error, isLoading, mutate: refresh } = useSWR<ReviewPage>(API.filmAnalysisReview(filmId, offset));
@@ -76,6 +80,46 @@ export default function AnalysisReviewPanel({ filmId }: { filmId: string }) {
     }
   };
 
+  const datedTitle = (title: string, year?: number | null) =>
+    year ? t("datedTitle", { title, year: String(year) }) : title;
+  const currentTitle = datedTitle(film.title, film.year);
+  const rejected = data?.relations.filter(row => row.review_status === "rejected") ?? [];
+  const relationCard = (row: Relation) => {
+    const target = datedTitle(row.target.display_name || row.target.entity_id, row.target.release_year);
+    const incoming = row.direction === "target_to_subject";
+    return (
+      <article key={row.id} className="min-w-0 space-y-3 border border-line p-5">
+        <p className="text-xs text-ink-subtle">{t(`states.${row.review_status}`)}</p>
+        <h4 className="break-words font-bold">
+          {t(`statements.${row.predicate}`, { subject: incoming ? target : currentTitle, object: incoming ? currentTitle : target })}
+        </h4>
+        {row.rationale && <p className="break-words text-sm text-ink-muted">{row.rationale}</p>}
+        {row.evidence.length ? (
+          <div className="space-y-2">
+            <p className="type-meta text-ink-subtle">{t("sources")}</p>
+            <ul className="space-y-2">
+              {row.evidence.map(item => (
+                <li key={item.id} className="break-words text-sm">
+                  <a href={item.source_uri} target="_blank" rel="noreferrer" className="focus-ring font-medium underline">
+                    {item.source_title}
+                  </a>
+                  {item.claim && <p className="mt-1 text-ink-muted">{item.claim}</p>}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : <p className="text-sm text-ink-subtle">{t("noSource")}</p>}
+        <div className="flex flex-wrap gap-2">
+          {row.review_status !== "accepted" && <Button disabled={busy} onClick={() => void submit(API.assertionReview(filmId, row.id), { revision: row.revision, decision: "accepted" })}>{t("accept")}</Button>}
+          {row.review_status !== "rejected" && <>
+            <Button disabled={busy} onClick={() => void submit(API.assertionReview(filmId, row.id), { revision: row.revision, decision: "rejected" })}>{t("reject")}</Button>
+            <Button disabled={busy} onClick={() => edit({ kind: "relation", item: row })}>{t("correct")}</Button>
+          </>}
+        </div>
+      </article>
+    );
+  };
+
   return (
     <div className="space-y-5">
       <h3 className="type-section-title">{t("title")}</h3>
@@ -84,24 +128,11 @@ export default function AnalysisReviewPanel({ filmId }: { filmId: string }) {
       {error && <InlineFeedback tone="error">{t("loadFailed")} <Button onClick={() => void refresh()}>{t("reload")}</Button></InlineFeedback>}
       {failure && !editing && <InlineFeedback tone="error">{t(failure === "stale" ? "stale" : failure === "conflict" ? "conflict" : "failed")} <Button onClick={() => { setFailure(""); void refresh(); }}>{t("reload")}</Button></InlineFeedback>}
       {saved && <InlineFeedback tone="success">{t("saved")}</InlineFeedback>}
-      {data && !data.relations.length && !data.reviews.length && <p className="text-ink-subtle">{t("empty")}</p>}
+      {data && (analysisSucceeded || data.visible_relation_count > 0) && (
+        <p className="text-sm text-ink-muted">{t("visibleRelations", { count: data.visible_relation_count })}</p>
+      )}
       <div className="grid gap-4 lg:grid-cols-2">
-        {data?.relations.map((row) => (
-          <article key={row.id} className="min-w-0 space-y-4 border border-line p-5">
-            <p className="text-xs text-ink-subtle">{t(`predicates.${row.predicate}`)} · {t(`states.${row.review_status}`)}</p>
-            <h4 className="break-words font-bold">{row.target.display_name || row.target.entity_id} {row.target.release_year ? `(${row.target.release_year})` : ""}</h4>
-            <p className="text-xs text-ink-subtle">{t(row.direction === "target_to_subject" ? "incoming" : "outgoing")}</p>
-            {row.rationale && <p className="break-words text-sm text-ink-muted">{row.rationale}</p>}
-            {row.evidence.map((item) => <a key={item.id} href={item.source_uri} target="_blank" rel="noreferrer" className="focus-ring block break-words text-sm underline">{item.source_title}</a>)}
-            <div className="flex flex-wrap gap-2">
-              {row.review_status !== "accepted" && <Button disabled={busy} onClick={() => void submit(API.assertionReview(filmId, row.id), { revision: row.revision, decision: "accepted" })}>{t("accept")}</Button>}
-              {row.review_status !== "rejected" && <>
-                <Button disabled={busy} onClick={() => void submit(API.assertionReview(filmId, row.id), { revision: row.revision, decision: "rejected" })}>{t("reject")}</Button>
-                <Button disabled={busy} onClick={() => edit({ kind: "relation", item: row })}>{t("correct")}</Button>
-              </>}
-            </div>
-          </article>
-        ))}
+        {data?.relations.filter(row => row.review_status !== "rejected").map(relationCard)}
         {data?.reviews.map((row) => (
           <article key={row.id} className="min-w-0 space-y-4 border border-line p-5">
             <p className="text-xs text-warning">{t(`states.${row.status}`)} · {t(`reasons.${row.reason_code}`)}</p>
@@ -116,6 +147,12 @@ export default function AnalysisReviewPanel({ filmId }: { filmId: string }) {
           </article>
         ))}
       </div>
+      {rejected.length > 0 && (
+        <details>
+          <summary className="focus-ring w-fit cursor-pointer text-sm text-ink-muted">{t("rejectedHistory")}</summary>
+          <div className="mt-3 grid gap-4 lg:grid-cols-2">{rejected.map(relationCard)}</div>
+        </details>
+      )}
       <div className="flex gap-3">
         {offset > 0 && <Button disabled={busy} onClick={() => setOffset(Math.max(0, offset - 50))}>{t("previous")}</Button>}
         {data?.next_offset != null && <Button disabled={busy} onClick={() => setOffset(data.next_offset!)}>{t("next")}</Button>}

@@ -359,6 +359,21 @@
     "removeFilter": "移除{field}"
   },
   "AnalysisReview": {
+    "datedTitle": "{title}（{year}）",
+    "visibleRelations": "当前有 {count} 条可见关系",
+    "rejectedHistory": "已拒绝的关系",
+    "sources": "已核验来源",
+    "noSource": "这条关系暂无已核验来源。",
+    "statements": {
+      "INFLUENCED_BY": "{subject}受{object}影响",
+      "REMAKE_OF": "{subject}翻拍自{object}",
+      "ADAPTED_FROM": "{subject}改编自{object}",
+      "VISUALLY_SIMILAR_TO": "{subject}与{object}在视觉上相似",
+      "HAS_THEME": "{subject}涉及的主题是{object}",
+      "HAS_MOVEMENT": "{subject}与电影运动“{object}”有关",
+      "HAS_VISUAL_STYLE": "{subject}采用了{object}的视觉风格",
+      "HAS_MICRO_GENRE": "{subject}属于“{object}”这一微类型"
+    },
     "referenceHelp": "将未解析引用关联到已有对象。此操作不会创建关系，也不会将证据标记为有效。",
     "title": "关系审核与纠错",
     "policy": "AI 关系需要你审核确认，重新分析会保留你的决定。AI 质量验收通过前，关系图仍只展示事实关系。",

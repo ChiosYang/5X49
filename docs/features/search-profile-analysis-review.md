@@ -1,7 +1,7 @@
 # Search, personal records and Analysis review
 
 Status: Done
-Last updated: 2026-09-28
+Last updated: 2026-12-02
 Related: Product roadmap — Analysis V2 quality and personal viewing loop
 
 ## Goal
@@ -86,12 +86,27 @@ reviewable Analysis decisions and corrections with verified quality boundaries.
   and `C:/Users/Administrator/Documents/AgentLogs/5x49-review-desktop.png`.
   Temporary browser tab and both preview servers were closed after verification.
 
+## Film detail relationship display, 2026-12-02
+
+- Detail cards use the stored film titles and available years to express each
+  relationship in its recorded direction. Each card shows its own active sources
+  and claims, or an explicit message when it has no verified source.
+- The visible count spans every review page and includes active corrections.
+  Rejected rows can be reopened from the history. The summary remains readable
+  when that count reaches zero.
+- The Playwright regression uses three public films from the frozen dataset
+  with deterministic model output and source receipts. The same three films
+  were also checked in Chrome on a disposable copy of the fourth run's restored
+  database. Both checks covered Chinese and English at 390px and 1280px.
+- The 2010 remake pointed back to the 1986 film. Hero's sourced theme and
+  unsourced visual style appeared on separate cards. After rejecting the last
+  relation for Infernal Affairs, reloading preserved its summary, empty state
+  and rejection history. Accepting an inferred edge kept the graph factual.
+  The archived database and run report hashes matched after verification.
+
 ## Remaining risks
 
-- Gate B still lacks strict live Evidence and complete human review. The
-  application-configured OpenRouter key was absent; production Evidence
-  preflight returned `evidence_network_boundary_blocked` on this host.
-- No live model calls, provider spending or production deployment were performed.
-  Application database and media were not modified.
+- The [Gate B quality record](../quality/analysis-v2-gate-b.md) documents live
+  acceptance and the decision to skip human scoring for the fourth run.
 - Target lookup uses existing active entities only and returns at most 30
   matches; users must refine the query for larger result sets.

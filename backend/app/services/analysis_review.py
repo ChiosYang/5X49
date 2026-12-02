@@ -1,7 +1,7 @@
 """Local user decisions over existing Analysis entities; never calls a provider."""
 from __future__ import annotations
 
-from sqlalchemy import or_, text
+from sqlalchemy import func, or_, text
 from sqlmodel import Session, select
 
 from app.canonical_models import (
@@ -68,13 +68,17 @@ class AnalysisReviewService:
     def list(self, film_id, *, offset=0, limit=50):
         with Session(engine) as session:
             self._film(session, film_id)
-            assertions = session.exec(self._assertions(film_id).order_by(Assertion.created_at, Assertion.id)
+            film_assertions = self._assertions(film_id)
+            visible_ids = film_assertions.where(Assertion.review_status != "rejected").with_only_columns(Assertion.id)
+            visible_count = session.exec(select(func.count()).select_from(visible_ids.subquery())).one()
+            assertions = session.exec(film_assertions.order_by(Assertion.created_at, Assertion.id)
                                       .offset(offset).limit(limit + 1)).all()
             reviews = session.exec(select(AnalysisResolutionReview)
                                    .where(AnalysisResolutionReview.film_id == film_id)
                                    .order_by(AnalysisResolutionReview.created_at, AnalysisResolutionReview.id)
                                    .offset(offset).limit(limit + 1)).all()
             return {
+                "visible_relation_count": visible_count,
                 "relations": [self._relation(session, film_id, row) for row in assertions[:limit]],
                 "reviews": [{"id": row.id, "predicate": row.predicate,
                              "candidate_kind": row.candidate_kind, "reason_code": row.reason_code,
@@ -95,13 +99,13 @@ class AnalysisReviewService:
         evidence = session.exec(select(Evidence).join(AssertionEvidence)
                                 .where(AssertionEvidence.assertion_id == row.id)
                                 .where(AssertionEvidence.link_status == "active")
-                                .order_by(Evidence.id).limit(16)).all()
+                                .distinct().order_by(Evidence.id).limit(16)).all()
         return {"id": row.id, "predicate": row.predicate,
                 "direction": "subject_to_target" if outgoing else "target_to_subject",
                 "target": target, "rationale": row.rationale,
                 "review_status": row.review_status, "revision": revision(row),
                 "evidence": [{"id": item.id, "source_title": item.source_title,
-                              "source_uri": item.source_uri} for item in evidence]}
+                              "source_uri": item.source_uri, "claim": item.claim} for item in evidence]}
 
     def targets(self, film_id, predicate, query, entity_type=None):
         definition = ASSERTION_PREDICATE_REGISTRY[predicate]

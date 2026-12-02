@@ -359,6 +359,21 @@
     "removeFilter": "Remove {field}"
   },
   "AnalysisReview": {
+    "datedTitle": "{title} ({year})",
+    "visibleRelations": "{count, plural, one {# visible relationship} other {# visible relationships}}",
+    "rejectedHistory": "Rejected relationships",
+    "sources": "Verified sources",
+    "noSource": "No verified source for this relationship.",
+    "statements": {
+      "INFLUENCED_BY": "{subject} was influenced by {object}",
+      "REMAKE_OF": "{subject} is a remake of {object}",
+      "ADAPTED_FROM": "{subject} was adapted from {object}",
+      "VISUALLY_SIMILAR_TO": "{subject} and {object} share visual similarities",
+      "HAS_THEME": "{subject} explores the theme of {object}",
+      "HAS_MOVEMENT": "{subject} is associated with the {object} movement",
+      "HAS_VISUAL_STYLE": "{subject} uses the visual style {object}",
+      "HAS_MICRO_GENRE": "{subject} belongs to the microgenre {object}"
+    },
     "referenceHelp": "Link this unresolved reference to an existing entity. This does not create a relationship or validate its evidence.",
     "title": "Review relationships",
     "policy": "AI relationships remain proposals until you review them. Your decisions survive reanalysis. The Graph continues to show factual relationships while AI quality validation is pending.",

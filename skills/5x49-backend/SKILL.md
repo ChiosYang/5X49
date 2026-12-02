@@ -489,6 +489,8 @@ TMDB 功能需要 `TMDB_API_KEY` 环境变量或托管设置；读取设置只�
 
 - `GET /films/{film_id}/analysis-review?offset=0&limit=50` 返回跨分析运行的
   `relations`、`reviews` 和 `next_offset`，包含拒绝记录与用户修正关系；最大页长 100。
+  `visible_relation_count` 统计所有页中待确认和已接受的不同关系，包含有效的纠错结果。
+  每条关系的 `evidence` 提供当前关联的 `id`、`source_title`、`source_uri` 和 `claim`。
 - 每条记录包含 `revision`；写入前读取当前记录，过期版本返回 `409 stale_review`。
 - `PUT /films/{film_id}/assertions/{assertion_id}/review` 接受
   `revision`、`decision: accepted|rejected`。纠错使用 `rejected` 并附带

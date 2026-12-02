@@ -1,6 +1,6 @@
 "use client";
 
-import { ExternalLink, Loader2, Network } from "lucide-react";
+import { Loader2, Network } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useSWRConfig } from "swr";
 import { useEffect, useRef, useState } from "react";
@@ -98,30 +98,7 @@ export default function MovieAnalysisSection({
           {analysis.summary && <p className="max-w-4xl type-editorial-lead text-ink-muted">{analysis.summary}</p>}
           {analysis.summary && <p className="type-meta break-words text-ink-subtle">{t("generatedBy", { model: analysis.run.model })}</p>}
 
-          <AnalysisReviewPanel key={`${analysis.run.id}:${analysis.status}`} filmId={filmId} />
-
-          {analysis.evidence.length > 0 && (
-            <div className="space-y-4">
-              <h3 className="type-section-title text-ink">{t("evidence")}</h3>
-              <div className="grid gap-3 lg:grid-cols-2">
-                {analysis.evidence.map((evidence) => (
-                  <a
-                    key={evidence.id}
-                    href={evidence.source_uri}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="focus-ring group flex min-w-0 items-start justify-between gap-4 rounded-media border border-line p-4 transition-colors duration-fast hover:border-line-strong"
-                  >
-                    <div className="min-w-0">
-                      <p className="truncate font-bold text-ink">{evidence.source_title}</p>
-                      <p className="mt-2 line-clamp-2 type-body text-ink-muted">{evidence.claim}</p>
-                    </div>
-                    <ExternalLink className="h-4 w-4 shrink-0 text-ink-subtle transition-colors group-hover:text-ink" />
-                  </a>
-                ))}
-              </div>
-            </div>
-          )}
+          <AnalysisReviewPanel key={`${analysis.run.id}:${analysis.status}`} film={film} analysisSucceeded={analysis.status === "succeeded"} />
 
         </div>
       )}

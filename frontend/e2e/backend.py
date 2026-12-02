@@ -126,6 +126,9 @@ def control(payload: dict, x_e2e_token: str = Header(default='')):
         raise HTTPException(403)
     global health_allowed
     action = payload['action']
+    if action == 'genealogy_detail_fixture':
+        from genealogy_fixture import seed_genealogy_details
+        return seed_genealogy_details()
     if action == 'performance_process':
         # On Windows the venv launcher can have a different PID from the serving interpreter.
         return {'pid': os.getpid()}
