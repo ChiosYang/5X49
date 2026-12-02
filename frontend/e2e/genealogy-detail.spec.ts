@@ -36,12 +36,46 @@ for (const locale of ["zh", "en"] as const) {
           ? "A Better Tomorrow（2010）翻拍自英雄本色（1986）"
           : "A Better Tomorrow (2010) is a remake of 英雄本色 (1986)";
         const remake = detail.getByRole("article").filter({ has: page.getByRole("heading", { name: remakeTitle, exact: true }) });
-        await expect(remake.getByText(copy.states.proposed, { exact: true })).toBeVisible();
+        await expect(detail.getByRole("heading", { name: copy.title, exact: true })).toBeVisible();
+        await expect(remake.getByText(copy.genealogyLead, { exact: true })).toBeVisible();
+        await expect(remake.getByRole("button", { name: copy.accept, exact: true })).toHaveCount(0);
+        await expect(remake.getByRole("button", { name: copy.correct, exact: true })).toHaveCount(0);
         await expect(remake.getByRole("link", { name: "Fixture catalog" })).toHaveAttribute("href", "https://example.org/catalog");
-        await remake.getByRole("button", { name: copy.accept, exact: true }).click();
-        await expect(remake.getByText(copy.states.accepted, { exact: true })).toBeVisible();
+        const filmApi = `${process.env.E2E_BACKEND}/films/${films.eval_a_better_tomorrow_1986}`;
+        const rows = (await (await request.get(filmApi + "/analysis-review")).json()).relations;
+        const original = rows.find((row: { predicate: string }) => row.predicate === "REMAKE_OF");
+        expect(original.review_status).toBe("proposed");
+        // Simulate a decision that was saved before the reading-first UI.
+        expect((await request.put(`${filmApi}/assertions/${original.id}/review`, {
+          data: { revision: original.revision, decision: "accepted" },
+        })).ok()).toBeTruthy();
         await page.reload();
-        await expect(remake.getByText(copy.states.accepted, { exact: true })).toBeVisible();
+        await expect(remake.getByText(copy.states.accepted, { exact: false })).toBeVisible();
+        const more = remake.getByRole("button", { name: copy.relationActions.replace("{relation}", remakeTitle) });
+        await more.focus();
+        await page.keyboard.press("ArrowDown");
+        await expect(remake.getByRole("button", { name: copy.correct })).toBeFocused();
+        await page.keyboard.press("Escape");
+        await expect(more).toBeFocused();
+        await more.click();
+        await remake.getByRole("button", { name: copy.correct }).click();
+        await expect(page.getByRole("dialog", { name: copy.correct })).toBeVisible();
+        await page.getByRole("button", { name: copy.cancel, exact: true }).last().click();
+        if (locale === "zh" && width === 1280) {
+          await more.click();
+          await remake.getByRole("button", { name: copy.correct }).click();
+          const editor = page.getByRole("dialog", { name: copy.correct });
+          await editor.getByLabel(copy.predicate).selectOption("INFLUENCED_BY");
+          await editor.getByPlaceholder(copy.targetPlaceholder).fill("A Better Tomorrow");
+          await editor.getByRole("button", { name: /A Better Tomorrow.*2010/ }).click();
+          await editor.getByRole("button", { name: copy.saveCorrection }).click();
+          await expect(detail.getByText(copy.yourCorrection, { exact: true })).toBeVisible();
+          await page.reload();
+          await expect(detail.getByText(copy.yourCorrection, { exact: true })).toBeVisible();
+          await expect(remake).toHaveCount(0);
+          await detail.getByText(copy.rejectedHistory, { exact: true }).click();
+          await expect(remake).toBeVisible();
+        }
         await expectFactualGraph(request, films.eval_a_better_tomorrow_1986);
         await checkWidth();
 
@@ -50,22 +84,40 @@ for (const locale of ["zh", "en"] as const) {
         const style = detail.getByRole("article").filter({ has: page.getByRole("heading", { name: /Color-coded wuxia formalism/ }) });
         await expect(theme.getByRole("link", { name: "Fixture catalog" })).toHaveAttribute("href", "https://example.org/catalog");
         await expect(theme.getByText("Catalog note for this relationship.")).toBeVisible();
+        await expect(theme.getByText(copy.interpretation, { exact: true })).toBeVisible();
+        await expect(theme.getByText(copy.stances.supports, { exact: true })).toBeVisible();
         await expect(style.getByText(copy.noSource, { exact: true })).toBeVisible();
         await expect(style.getByRole("link")).toHaveCount(0);
+        const question = detail.getByRole("article").filter({ has: page.getByRole("heading", { name: /Hero.*2002.*[?？]/ }) });
+        await expect(question.getByRole("button", { name: copy.resolve })).toBeVisible();
+        await expect(detail.getByText("Unmatched style", { exact: true })).toBeHidden();
+        await question.getByRole("button", { name: copy.skip }).click();
+        await expect(question).toHaveCount(0);
+        await detail.getByText(copy.analysisNotes, { exact: true }).click();
+        const skipped = detail.getByRole("article").filter({ has: page.getByRole("heading", { name: /^Hero[（ (]+2002/ }) });
+        await skipped.getByRole("button", { name: copy.reopen }).click();
+        await expect(question).toBeVisible();
         await checkWidth();
 
         await visit(films.eval_infernal_affairs_2002);
         const summary = detail.getByText("Detail fixture for 无间道.", { exact: true });
         await expect(summary).toBeVisible();
-        await detail.getByRole("button", { name: copy.reject, exact: true }).click();
+        const infernalApi = `${process.env.E2E_BACKEND}/films/${films.eval_infernal_affairs_2002}/analysis-review`;
+        const before = (await (await request.get(infernalApi)).json()).relations[0];
+        const relation = detail.getByRole("article").filter({ has: page.getByRole("heading", { name: /The Departed/ }) });
+        await relation.getByRole("button").click();
+        await relation.getByRole("button", { name: copy.hide, exact: true }).click();
         const zero = locale === "zh" ? "当前有 0 条可见关系" : "0 visible relationships";
         await expect(detail.getByText(zero, { exact: true })).toBeVisible();
         await page.reload();
         await expect(summary).toBeVisible();
         await expect(detail.getByText(zero, { exact: true })).toBeVisible();
         await expect(detail.getByRole("article")).toHaveCount(0);
-        await detail.getByText(copy.rejectedHistory, { exact: true }).click();
-        await expect(detail.getByRole("article").getByText(copy.states.rejected, { exact: true })).toBeVisible();
+        expect((await (await request.get(infernalApi)).json()).relations[0]).toEqual({ ...before, hidden: true });
+        await detail.getByText(copy.hiddenHistory, { exact: true }).click();
+        await relation.getByRole("button", { name: copy.showAgain }).click();
+        await expect(detail.getByText(zero, { exact: true })).toHaveCount(0);
+        expect((await (await request.get(infernalApi)).json()).relations[0]).toEqual(before);
         await expectFactualGraph(request, films.eval_infernal_affairs_2002);
         await checkWidth();
       } finally {

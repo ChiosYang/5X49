@@ -127,6 +127,24 @@ link and resolution review rows matched the original archive.
 The Playwright regression exercises provider failure, explicit retry, original
 toggle, locale switching and persistence through a reload.
 
+## Reading film genealogy
+
+The detail page presents genealogy leads and AI interpretations as soon as an
+analysis is available. Each source shows its recorded role in the relationship.
+The card's More control offers correction and hiding. Schema 14 persists hiding
+by local profile, film and assertion. Showing a relationship again restores its
+previous review status in the reading view. Existing rejections stay in history.
+Reading a card records no approval. Only unresolved identity questions with an
+identifiable target are shown inline. Other review records and skipped questions
+remain available in a disclosure.
+
+The bilingual browser regression covers reading without accepting, menu
+corrections, hiding across a reload, showing the same relation again and
+skipping or reopening an identity question. On a migrated copy of the fourth
+run, hiding and restoring Hero's theme returned the complete review response to
+its original value. The earlier rejection on Infernal Affairs remained in
+history and its failed source lookup appeared under other analysis records.
+
 ## Remaining risks
 
 - The [Gate B quality record](../quality/analysis-v2-gate-b.md) documents live

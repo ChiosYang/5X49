@@ -1335,6 +1335,14 @@ class IdentityReview(SQLModel, table=True):
     decision: dict[str, Any] | None = Field(default=None, sa_column=Column(JSON))
 
 
+class HiddenGenealogyRelation(SQLModel, table=True):
+    __tablename__ = "hidden_genealogy_relation"
+
+    profile_id: str = Field(foreign_key="local_profile.id", ondelete="CASCADE", primary_key=True)
+    film_id: str = Field(foreign_key="film.id", ondelete="CASCADE", primary_key=True)
+    assertion_id: str = Field(foreign_key="assertion.id", ondelete="CASCADE", primary_key=True)
+
+
 class FilmProfileState(SQLModel, table=True):
     __tablename__ = "film_profile_state"
     __table_args__ = (

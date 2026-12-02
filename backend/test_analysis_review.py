@@ -85,6 +85,28 @@ class AnalysisReviewTests(unittest.TestCase):
         self._decide(history["relations"][0], "accepted")
         self.assertEqual(reviews.list(fixture.SUBJECT_ID)["visible_relation_count"], 1)
 
+    def test_hide_and_show_are_profile_preferences_and_survive_reanalysis(self):
+        self._decide(self._relation(), "accepted")
+        row = self._relation()
+        url = f"/films/{fixture.SUBJECT_ID}/assertions/{row['id']}/visibility"
+        request = {"revision": row["revision"], "hidden": True}
+        self.assertEqual(self.client.put(url.replace(fixture.SUBJECT_ID, fixture.DESCENDANT_ID), json=request).status_code, 404)
+        self.assertEqual(self.client.put(url, json={**request, "revision": "0" * 64}).status_code, 409)
+        for _ in range(2):
+            self.assertEqual(self.client.put(url, json=request).status_code, 200)
+        self.assertEqual(self._relation(), {**row, "hidden": True})
+        self.assertEqual(reviews.list(fixture.SUBJECT_ID, offset=1, limit=1)["visible_relation_count"], 1)
+        self._analyze("second-model")
+        repeated = self._relation()
+        self.assertTrue(repeated["hidden"])
+        self.assertEqual(repeated["review_status"], "accepted")
+        self.assertEqual(self.client.put(url, json={"revision": repeated["revision"], "hidden": False}).status_code, 200)
+        self.assertFalse(self._relation()["hidden"])
+        self.assertEqual(reviews.list(fixture.SUBJECT_ID)["visible_relation_count"], 2)
+        with Session(self.engine) as session:
+            decisions = session.exec(select(EventRecord).where(EventRecord.type == "AnalysisAssertionReviewed")).all()
+            self.assertEqual(len(decisions), 1)
+
     def test_sources_are_distinct_active_links_for_the_individual_relation(self):
         candidate = fixture.AnalysisRuntimeTests._output().assertions[0].evidence_candidates[0]
         verified = fixture.VerifiedEvidenceCandidate(
@@ -98,7 +120,8 @@ class AnalysisReviewTests(unittest.TestCase):
         with Session(self.engine) as session:
             session.add(AssertionEvidence(assertion_id=row["id"], evidence_id=source["id"], stance="context"))
             session.commit()
-        self.assertEqual(self._relation()["evidence"], [source])
+        self.assertEqual(source["stances"], ["supports"])
+        self.assertEqual(self._relation()["evidence"], [{**source, "stances": ["context", "supports"]}])
         other = next(item for item in reviews.list(fixture.SUBJECT_ID)["relations"] if item["id"] != row["id"])
         self.assertEqual(other["evidence"], [])
         with Session(self.engine) as session:

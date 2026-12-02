@@ -3,12 +3,13 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { MoreHorizontal } from "lucide-react";
 import { IconButton } from "@/components/ui/Button";
-import { closeMetadataCandidateInspection } from "@/components/metadata/MetadataCandidatePicker";
 
 /** A disclosure of ordinary buttons; Tab retains the page's normal focus order. */
-export default function FilmMoreActions({ label, modalOpen, children }: {
+export default function MoreActions({ label, modalOpen, compact = false, handleNestedEscape, children }: {
   label: string;
   modalOpen: boolean;
+  compact?: boolean;
+  handleNestedEscape?: (target: HTMLElement) => boolean;
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
@@ -34,12 +35,12 @@ export default function FilmMoreActions({ label, modalOpen, children }: {
       // Disabling a pending action can move browser focus to body. Escape still closes More.
       if (!root.current?.contains(event.target) && event.target !== document.body) return;
       event.preventDefault(); event.stopPropagation();
-      if (event.target instanceof HTMLElement && closeMetadataCandidateInspection(event.target)) return;
+      if (event.target instanceof HTMLElement && handleNestedEscape?.(event.target)) return;
       setOpen(false); trigger.current?.focus();
     };
     window.addEventListener("keydown", escape, true);
     return () => window.removeEventListener("keydown", escape, true);
-  }, [open, modalOpen]);
+  }, [open, modalOpen, handleNestedEscape]);
 
   return (
     <div ref={root} className="relative shrink-0" onBlur={(event) => {
@@ -54,12 +55,15 @@ export default function FilmMoreActions({ label, modalOpen, children }: {
         requestAnimationFrame(() => panel.current?.querySelector<HTMLButtonElement>("button:not([disabled])")?.focus());
       }
     }}>
-      <IconButton ref={trigger} aria-label={label} title={label} className="rounded-full" aria-expanded={open} aria-controls={id}
+      <IconButton ref={trigger} aria-label={label} title={label} variant={compact ? "ghost" : "secondary"} className="rounded-full" aria-expanded={open} aria-controls={id}
         onClick={() => setOpen((value) => !value)} icon={<MoreHorizontal className="h-4 w-4 shrink-0" />} />
       <div ref={panel} id={id} role="group" aria-label={label} onClick={(event) => {
-        if ((event.target as HTMLElement).closest("[data-film-more-close]")) setOpen(false);
+        if ((event.target as HTMLElement).closest("[data-more-close]")) {
+          if (panel.current?.contains(document.activeElement)) trigger.current?.focus({ preventScroll: true });
+          setOpen(false);
+        }
       }}
-        className={open ? "liquid-glass-popover z-popover absolute right-0 top-full mt-2 w-[min(20rem,calc(100vw-4rem))] rounded-media border border-line/80 p-2" : "hidden"}>
+        className={open ? `liquid-glass-popover z-popover absolute right-0 top-full mt-2 max-w-[calc(100vw-4rem)] rounded-media border border-line/80 p-2 ${compact ? "w-44" : "w-80"}` : "hidden"}>
         {children}
       </div>
     </div>

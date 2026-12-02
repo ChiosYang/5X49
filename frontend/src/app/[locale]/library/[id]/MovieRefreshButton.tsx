@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, useTransition } from "react";
 
 import {
   MetadataCandidatePicker,
+  closeMetadataCandidateInspection,
   parseMetadataSearchInput,
   parseTmdbId,
   prependMetadataCandidate,
@@ -27,7 +28,7 @@ import { metadataActionError } from "@/lib/metadata-review";
 import { useRouter } from "@/i18n/routing";
 import type { LibraryFilmDetail, MetadataSearchResult } from "@/types/movie";
 import MovieArtworkPicker from "./MovieArtworkPicker";
-import FilmMoreActions from "./FilmMoreActions";
+import MoreActions from "@/components/ui/MoreActions";
 
 
 
@@ -261,7 +262,7 @@ export default function MovieRefreshButton({ film }: { film: LibraryFilmDetail }
           className="rounded-full"
           icon={<Star className={`h-4 w-4 shrink-0 ${state.favorite ? "fill-current" : ""}`} />}
         />
-        <FilmMoreActions label={t("moreFilmActions")} modalOpen={artworkOpen}>
+        <MoreActions label={t("moreFilmActions")} modalOpen={artworkOpen} handleNestedEscape={closeMetadataCandidateInspection}>
         <MovieArtworkPicker movieId={filmId} menuItem disabled={busy} onOpenChange={setArtworkOpen} />
         <Button
           onClick={() => { setMessage(""); void action.run(() => scores.trigger(), t("scoresRefreshFailed"), () => {}, t("scoresQueued")); }}
@@ -294,7 +295,7 @@ export default function MovieRefreshButton({ film }: { film: LibraryFilmDetail }
           className="w-full justify-start px-3"
           icon={<RefreshCw className="h-4 w-4" />}
         >{t("refreshPrimaryEdition")}</Button>
-        <Button variant="ghost" className="w-full justify-start px-3" data-film-more-close=""
+        <Button variant="ghost" className="w-full justify-start px-3" data-more-close=""
           onClick={() => {
             const section = document.getElementById("film-analysis");
             section?.scrollIntoView({ behavior: "instant", block: "start" });
@@ -302,7 +303,7 @@ export default function MovieRefreshButton({ film }: { film: LibraryFilmDetail }
           }}>
           <Network className="h-4 w-4" />{t("analysisControls")}
         </Button>
-        </FilmMoreActions>
+        </MoreActions>
         </div>
       </div>
     </div>

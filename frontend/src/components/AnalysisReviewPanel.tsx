@@ -1,9 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import useSWR, { mutate } from "swr";
 import { useLocale, useTranslations } from "next-intl";
 import { Button } from "@/components/ui/Button";
+import MoreActions from "@/components/ui/MoreActions";
 import { Dialog } from "@/components/ui/Dialog";
 import { FormField, Select, TextInput } from "@/components/ui/FormControls";
 import { InlineFeedback } from "@/components/ui/Feedback";
@@ -18,7 +19,9 @@ interface Relation {
   target: FilmAnalysisTarget;
   rationale?: string | null;
   review_status: "proposed" | "accepted" | "rejected";
-  evidence: Array<{ id: string; source_title: string; source_uri: string; claim: string }>;
+  source_scope: "inferred" | "curated";
+  hidden: boolean;
+  evidence: Array<{ id: string; source_title: string; source_uri: string; claim: string; stances: string[] }>;
 }
 interface Review {
   id: string; predicate?: string | null; revision: string;
@@ -28,6 +31,14 @@ interface Review {
 }
 interface ReviewPage { relations: Relation[]; reviews: Review[]; visible_relation_count: number; next_offset: number | null }
 type Editing = { kind: "relation"; item: Relation } | { kind: "review"; item: Review };
+
+function needsIdentification(row: Review) {
+  const target = row.candidate_summary.target;
+  return row.status === "open" && Boolean(target?.display_name || target?.entity_id)
+    && ["assertion", "entity_reference"].includes(row.candidate_kind)
+    && (row.reason_code === "ambiguous_reference" || row.reason_code === "identity_conflict"
+      || (target?.entity_type === "film" && row.reason_code === "unresolved_reference"));
+}
 
 export default function AnalysisReviewPanel({ film, analysis }: {
   film: Pick<LibraryFilmSummary, "id" | "title" | "year">;
@@ -55,6 +66,7 @@ export default function AnalysisReviewPanel({ film, analysis }: {
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState("");
   const [saved, setSaved] = useState(false);
+  const readingTitle = useRef<HTMLHeadingElement>(null);
   const referenceOnly = editing?.kind === "review" && editing.item.candidate_kind === "entity_reference";
   const referenceType = referenceOnly ? editing.item.candidate_summary.target?.entity_type : undefined;
   const targets = useSWR<FilmAnalysisTarget[]>(editing ? API.filmAnalysisTargets(filmId, predicate, query, referenceType) : null);
@@ -63,10 +75,10 @@ export default function AnalysisReviewPanel({ film, analysis }: {
   const edit = (entry: Editing) => {
     setEditing(entry);
     setPredicate(entry.item.predicate || predicates[0]);
-    setDirection(entry.kind === "relation" ? entry.item.direction : "subject_to_target");
+    setDirection(entry.kind === "relation" ? entry.item.direction : entry.item.candidate_summary.direction || "subject_to_target");
     setQuery(""); setTarget(null); setFailure(""); setSaved(false);
   };
-  const submit = async (url: string, payload: object) => {
+  const submit = async (url: string, payload: object, visibilityOnly = false) => {
     if (busy) return;
     setBusy(true); setFailure(""); setSaved(false);
     try {
@@ -76,8 +88,13 @@ export default function AnalysisReviewPanel({ film, analysis }: {
         throw new Error(body?.detail?.code === "stale_review" ? "stale" : response.status === 409 ? "conflict" : "failed");
       }
       setEditing(null); setSaved(true);
-      await Promise.all([refresh(), mutate(API.filmAnalysis(filmId)), mutate(API.filmGraph(filmId)), mutate(API.libraryFilm(filmId))]);
-      void translation.refresh().catch(() => undefined);
+      if (visibilityOnly) {
+        await refresh();
+        readingTitle.current?.focus({ preventScroll: true });
+      } else {
+        await Promise.all([refresh(), mutate(API.filmAnalysis(filmId)), mutate(API.filmGraph(filmId)), mutate(API.libraryFilm(filmId))]);
+        void translation.refresh().catch(() => undefined);
+      }
     } catch (issue) {
       setFailure(issue instanceof Error ? issue.message : "failed");
     } finally { setBusy(false); }
@@ -101,16 +118,33 @@ export default function AnalysisReviewPanel({ film, analysis }: {
   };
   const currentTitle = datedTitle(titles?.[filmId] || film.title, film.year);
   const rejected = data?.relations.filter(row => row.review_status === "rejected") ?? [];
+  const hidden = data?.relations.filter(row => row.hidden && row.review_status !== "rejected") ?? [];
+  const otherReviews = data?.reviews.filter(row => !needsIdentification(row)) ?? [];
+  const setHidden = (row: Relation, hidden: boolean) =>
+    submit(API.assertionVisibility(filmId, row.id), { revision: row.revision, hidden }, true);
   const relationCard = (row: Relation) => {
     const name = row.target.display_name || row.target.entity_id;
     const target = datedTitle(titles?.[row.target.entity_id] || termLabel("term:" + row.target.entity_id, name), row.target.release_year);
     const incoming = row.direction === "target_to_subject";
+    const statement = t(`statements.${row.predicate}`, { subject: incoming ? target : currentTitle, object: incoming ? currentTitle : target });
+    const attribution = row.source_scope === "curated" ? "yourCorrection" :
+      ["REMAKE_OF", "ADAPTED_FROM", "INFLUENCED_BY"].includes(row.predicate) ? "genealogyLead" : "interpretation";
     return (
       <article key={row.id} className="min-w-0 space-y-3 border border-line p-5">
-        <p className="text-xs text-ink-subtle">{t(`states.${row.review_status}`)}</p>
-        <h4 className="break-words font-bold">
-          {t(`statements.${row.predicate}`, { subject: incoming ? target : currentTitle, object: incoming ? currentTitle : target })}
-        </h4>
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0 space-y-2">
+            <p className="text-xs text-ink-subtle">{t(attribution)}
+              {(row.review_status === "rejected" || (row.review_status === "accepted" && row.source_scope !== "curated"))
+                && <> · {t(`states.${row.review_status}`)}</>}
+            </p>
+            <h4 className="break-words font-bold">{statement}</h4>
+          </div>
+          {!row.hidden && row.review_status !== "rejected" &&
+            <MoreActions label={t("relationActions", { relation: statement })} modalOpen={Boolean(editing)} compact>
+              <Button data-more-close="" variant="ghost" className="w-full justify-start" disabled={busy} onClick={() => edit({ kind: "relation", item: row })}>{t("correct")}</Button>
+              <Button data-more-close="" variant="ghost" className="w-full justify-start" disabled={busy} onClick={() => void setHidden(row, true)}>{t("hide")}</Button>
+            </MoreActions>}
+        </div>
         {row.rationale && <p className="break-words text-sm text-ink-muted">{displayText("relation:" + row.id, row.rationale)}</p>}
         {row.evidence.length ? (
           <div className="space-y-2">
@@ -121,18 +155,36 @@ export default function AnalysisReviewPanel({ film, analysis }: {
                   <a href={item.source_uri} target="_blank" rel="noreferrer" className="focus-ring font-medium underline">
                     {item.source_title}
                   </a>
+                  <span className="ml-2 text-xs text-ink-subtle">{item.stances?.map(stance => t(`stances.${stance}`)).join(" · ")}</span>
                   {item.claim && <p className="mt-1 text-ink-muted">{displayText("claim:" + item.id, item.claim)}</p>}
                 </li>
               ))}
             </ul>
           </div>
         ) : <p className="text-sm text-ink-subtle">{t("noSource")}</p>}
+        {row.review_status === "rejected"
+          ? <Button disabled={busy} onClick={() => void submit(API.assertionReview(filmId, row.id), { revision: row.revision, decision: "accepted" })}>{t("acceptPreviouslyRejected")}</Button>
+          : row.hidden && <Button disabled={busy} onClick={() => void setHidden(row, false)}>{t("showAgain")}</Button>}
+      </article>
+    );
+  };
+  const reviewCard = (row: Review) => {
+    const reference = row.candidate_summary.target;
+    const label = titles?.[reference?.entity_id || ""] || termLabel("review-term:" + row.id,
+      reference?.display_name || reference?.entity_id || t("unresolved"));
+    const name = datedTitle(label, reference?.release_year);
+    const question = needsIdentification(row);
+    return (
+      <article key={row.id} className="min-w-0 space-y-3 border border-line p-5">
+        <h4 className="break-words font-bold">{question
+          ? t(row.candidate_summary.target?.entity_type === "film" ? "whichFilm" : "whichTarget", { name }) : name}</h4>
+        <p className="text-xs text-ink-subtle">{t(`reasons.${row.reason_code}`)}{!question && <> · {t(`states.${row.status}`)}</>}</p>
+        {row.candidate_summary.rationale && <p className="break-words text-sm text-ink-muted">{displayText("review:" + row.id, row.candidate_summary.rationale)}</p>}
         <div className="flex flex-wrap gap-2">
-          {row.review_status !== "accepted" && <Button disabled={busy} onClick={() => void submit(API.assertionReview(filmId, row.id), { revision: row.revision, decision: "accepted" })}>{t("accept")}</Button>}
-          {row.review_status !== "rejected" && <>
-            <Button disabled={busy} onClick={() => void submit(API.assertionReview(filmId, row.id), { revision: row.revision, decision: "rejected" })}>{t("reject")}</Button>
-            <Button disabled={busy} onClick={() => edit({ kind: "relation", item: row })}>{t("correct")}</Button>
-          </>}
+          {row.status === "open" ? <>
+            {["assertion", "entity_reference"].includes(row.candidate_kind) && <Button disabled={busy} onClick={() => edit({ kind: "review", item: row })}>{t("resolve")}</Button>}
+            <Button variant="ghost" disabled={busy} onClick={() => void submit(API.analysisResolution(filmId, row.id), { revision: row.revision, action: "dismiss" })}>{t(question ? "skip" : "dismiss")}</Button>
+          </> : <Button disabled={busy} onClick={() => void submit(API.analysisResolution(filmId, row.id), { revision: row.revision, action: "reopen" })}>{t("reopen")}</Button>}
         </div>
       </article>
     );
@@ -156,32 +208,26 @@ export default function AnalysisReviewPanel({ film, analysis }: {
         </div>}
       </div>}
     <div className="space-y-5">
-      <h3 className="type-section-title">{t("title")}</h3>
-      <p className="max-w-3xl text-sm leading-6 text-ink-subtle">{t("policy")}</p>
+      <h3 ref={readingTitle} tabIndex={-1} className="type-section-title">{t("title")}</h3>
       {isLoading && <p role="status">{t("loading")}</p>}
       {error && <InlineFeedback tone="error">{t("loadFailed")} <Button onClick={() => void refresh()}>{t("reload")}</Button></InlineFeedback>}
       {failure && !editing && <InlineFeedback tone="error">{t(failure === "stale" ? "stale" : failure === "conflict" ? "conflict" : "failed")} <Button onClick={() => { setFailure(""); void refresh(); }}>{t("reload")}</Button></InlineFeedback>}
       {saved && <InlineFeedback tone="success">{t("saved")}</InlineFeedback>}
       {data && (analysisSucceeded || data.visible_relation_count > 0) && (
-        <p className="text-sm text-ink-muted">{t("visibleRelations", { count: data.visible_relation_count })}</p>
+        <p aria-live="polite" className="text-sm text-ink-muted">{t("visibleRelations", { count: data.visible_relation_count })}</p>
       )}
       <div className="grid gap-4 lg:grid-cols-2">
-        {data?.relations.filter(row => row.review_status !== "rejected").map(relationCard)}
-        {data?.reviews.map((row) => (
-          <article key={row.id} className="min-w-0 space-y-4 border border-line p-5">
-            <p className="text-xs text-warning">{t(`states.${row.status}`)} · {t(`reasons.${row.reason_code}`)}</p>
-            <h4 className="break-words font-bold">{titles?.[row.candidate_summary.target?.entity_id || ""] ||
-              termLabel("review-term:" + row.id, row.candidate_summary.target?.display_name || row.candidate_summary.target?.entity_id || t("unresolved"))}</h4>
-            {row.candidate_summary.rationale && <p className="break-words text-sm text-ink-muted">{displayText("review:" + row.id, row.candidate_summary.rationale)}</p>}
-            <div className="flex flex-wrap gap-2">
-              {row.status === "open" ? <>
-                {["assertion", "entity_reference"].includes(row.candidate_kind) && <Button disabled={busy} onClick={() => edit({ kind: "review", item: row })}>{t("resolve")}</Button>}
-                <Button disabled={busy} onClick={() => void submit(API.analysisResolution(filmId, row.id), { revision: row.revision, action: "dismiss" })}>{t("dismiss")}</Button>
-              </> : <Button disabled={busy} onClick={() => void submit(API.analysisResolution(filmId, row.id), { revision: row.revision, action: "reopen" })}>{t("reopen")}</Button>}
-            </div>
-          </article>
-        ))}
+        {data?.relations.filter(row => !row.hidden && row.review_status !== "rejected").map(relationCard)}
+        {data?.reviews.filter(needsIdentification).map(reviewCard)}
       </div>
+      {hidden.length > 0 && <details>
+        <summary className="focus-ring w-fit cursor-pointer text-sm text-ink-muted">{t("hiddenHistory")}</summary>
+        <div className="mt-3 grid gap-4 lg:grid-cols-2">{hidden.map(relationCard)}</div>
+      </details>}
+      {otherReviews.length > 0 && <details>
+        <summary className="focus-ring w-fit cursor-pointer text-sm text-ink-muted">{t("analysisNotes")}</summary>
+        <div className="mt-3 grid gap-4 lg:grid-cols-2">{otherReviews.map(reviewCard)}</div>
+      </details>}
       {rejected.length > 0 && (
         <details>
           <summary className="focus-ring w-fit cursor-pointer text-sm text-ink-muted">{t("rejectedHistory")}</summary>
@@ -194,8 +240,9 @@ export default function AnalysisReviewPanel({ film, analysis }: {
       </div>
       <Dialog open={Boolean(editing)} onClose={() => { if (!busy) setEditing(null); }} closeLabel={t("cancel")} ariaLabelledBy="analysis-correction-title" size="md">
         <div className="space-y-5 p-6 sm:p-8">
-          <h3 id="analysis-correction-title" className="type-section-title">{t("correct")}</h3>
-          <p className="text-sm leading-6 text-ink-subtle">{t(referenceOnly ? "referenceHelp" : "correctionHelp")}</p>
+          <h3 id="analysis-correction-title" className="type-section-title">{t(editing?.kind === "review" ? "resolve" : "correct")}</h3>
+          <p className="text-sm leading-6 text-ink-subtle">{t(referenceOnly ? "referenceHelp" :
+            editing?.kind === "review" ? "resolveHelp" : "correctionHelp")}</p>
           {!referenceOnly && <FormField label={t("predicate")}><Select value={predicate} disabled={busy} onChange={(event) => { setPredicate(event.target.value); setTarget(null); }}>
             {predicates.map((value) => <option key={value} value={value}>{t(`predicates.${value}`)}</option>)}
           </Select></FormField>}
@@ -215,7 +262,7 @@ export default function AnalysisReviewPanel({ film, analysis }: {
           {failure && <InlineFeedback tone="error">{t(failure === "stale" ? "stale" : failure === "conflict" ? "conflict" : "failed")}</InlineFeedback>}
           <div className="flex flex-wrap justify-end gap-3">
             <Button disabled={busy} onClick={() => setEditing(null)}>{t("cancel")}</Button>
-            <Button variant="primary" disabled={busy || !target} busy={busy} onClick={correct}>{t("saveCorrection")}</Button>
+            <Button variant="primary" disabled={busy || !target} busy={busy} onClick={correct}>{t(editing?.kind === "review" ? "useTarget" : "saveCorrection")}</Button>
           </div>
         </div>
       </Dialog>

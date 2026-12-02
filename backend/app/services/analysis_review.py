@@ -6,7 +6,7 @@ from sqlmodel import Session, select
 
 from app.canonical_models import (
     AnalysisResolutionReview, AnalysisRun, Assertion, AssertionEvidence,
-    AssertionProvenance, Concept, Evidence, Film, GraphEntity, Person,
+    AssertionProvenance, Concept, Evidence, Film, GraphEntity, HiddenGenealogyRelation, LocalProfile, Person,
 )
 from app.contracts.analysis_persistence import (
     ASSERTION_PREDICATE_REGISTRY, assertion_qualifier_hash,
@@ -72,7 +72,10 @@ class AnalysisReviewService:
     def page(self, session, film_id, *, offset=0, limit=50):
         self._film(session, film_id)
         film_assertions = self._assertions(film_id)
-        visible_ids = film_assertions.where(Assertion.review_status != "rejected").with_only_columns(Assertion.id)
+        hidden_ids = select(HiddenGenealogyRelation.assertion_id).join(LocalProfile).where(
+            LocalProfile.profile_key == "local", HiddenGenealogyRelation.film_id == film_id)
+        visible_ids = film_assertions.where(Assertion.review_status != "rejected",
+                                            Assertion.id.not_in(hidden_ids)).with_only_columns(Assertion.id)
         visible_count = session.exec(select(func.count()).select_from(visible_ids.subquery())).one()
         assertions = session.exec(film_assertions.order_by(Assertion.created_at, Assertion.id)
                                   .offset(offset).limit(limit + 1)).all()
@@ -80,9 +83,11 @@ class AnalysisReviewService:
                                .where(AnalysisResolutionReview.film_id == film_id)
                                .order_by(AnalysisResolutionReview.created_at, AnalysisResolutionReview.id)
                                .offset(offset).limit(limit + 1)).all()
+        page_ids = [row.id for row in assertions[:limit]]
+        hidden = set(session.exec(hidden_ids.where(HiddenGenealogyRelation.assertion_id.in_(page_ids))).all())
         return {
             "visible_relation_count": visible_count,
-            "relations": [self._relation(session, film_id, row) for row in assertions[:limit]],
+            "relations": [{**self._relation(session, film_id, row), "hidden": row.id in hidden} for row in assertions[:limit]],
             "reviews": [{"id": row.id, "predicate": row.predicate,
                          "candidate_kind": row.candidate_kind, "reason_code": row.reason_code,
                          "candidate_summary": row.candidate_summary, "status": row.status,
@@ -99,16 +104,39 @@ class AnalysisReviewService:
             target = self._entity(session, target_id)
         except ReviewError:
             target = {"entity_id": target_id, "display_name": target_id}
-        evidence = session.exec(select(Evidence).join(AssertionEvidence)
+        evidence = session.exec(select(Evidence, func.group_concat(AssertionEvidence.stance)).join(AssertionEvidence)
                                 .where(AssertionEvidence.assertion_id == row.id)
                                 .where(AssertionEvidence.link_status == "active")
-                                .distinct().order_by(Evidence.id).limit(16)).all()
+                                .group_by(Evidence.id).order_by(Evidence.id).limit(16)).all()
         return {"id": row.id, "predicate": row.predicate,
                 "direction": "subject_to_target" if outgoing else "target_to_subject",
                 "target": target, "rationale": row.rationale,
-                "review_status": row.review_status, "revision": revision(row),
+                "source_scope": row.source_scope, "review_status": row.review_status, "revision": revision(row),
                 "evidence": [{"id": item.id, "source_title": item.source_title,
-                              "source_uri": item.source_uri, "claim": item.claim} for item in evidence]}
+                              "source_uri": item.source_uri, "claim": item.claim,
+                              "stances": sorted(stances.split(","))} for item, stances in evidence]}
+
+    def _checked_assertion(self, session, film_id, assertion_id, expected_revision):
+        self._film(session, film_id)
+        row = session.exec(self._assertions(film_id).where(Assertion.id == assertion_id)).first()
+        if row is None:
+            raise ReviewError("assertion_not_found", 404)
+        if revision(row) != expected_revision:
+            raise ReviewError("stale_review")
+        return row
+
+    def set_hidden(self, film_id, assertion_id, request):
+        with Session(engine) as session:
+            session.execute(text("BEGIN IMMEDIATE"))
+            self._checked_assertion(session, film_id, assertion_id, request.revision)
+            profile_id = canonical_runtime_writer.local_profile_id(session)
+            preference = session.get(HiddenGenealogyRelation, (profile_id, film_id, assertion_id))
+            if request.hidden and preference is None:
+                session.add(HiddenGenealogyRelation(profile_id=profile_id, film_id=film_id, assertion_id=assertion_id))
+            elif not request.hidden and preference is not None:
+                session.delete(preference)
+            session.commit()
+            return {"assertion_id": assertion_id, "hidden": request.hidden}
 
     def targets(self, film_id, predicate, query, entity_type=None):
         definition = ASSERTION_PREDICATE_REGISTRY[predicate]
@@ -181,12 +209,7 @@ class AnalysisReviewService:
     def decide(self, film_id, assertion_id, request):
         with Session(engine) as session:
             session.execute(text("BEGIN IMMEDIATE"))
-            self._film(session, film_id)
-            row = session.exec(self._assertions(film_id).where(Assertion.id == assertion_id)).first()
-            if row is None:
-                raise ReviewError("assertion_not_found", 404)
-            if revision(row) != request.revision:
-                raise ReviewError("stale_review")
+            row = self._checked_assertion(session, film_id, assertion_id, request.revision)
             now = utc_now_iso()
             replacement = None
             if request.correction is not None:

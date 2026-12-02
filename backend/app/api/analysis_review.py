@@ -19,6 +19,12 @@ class Correction(BaseModel):
     direction: Literal["subject_to_target", "target_to_subject"] = "subject_to_target"
 
 
+class VisibilityPreference(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    revision: str = Field(pattern=r"^[0-9a-f]{64}$")
+    hidden: bool = Field(strict=True)
+
+
 class AssertionDecision(BaseModel):
     model_config = ConfigDict(extra="forbid")
     revision: str = Field(pattern=r"^[0-9a-f]{64}$")
@@ -89,5 +95,14 @@ def resolve_analysis_review(film_id: str, review_id: str, request: ResolutionDec
     if not validate_resource_id(review_id, "arev"):
         raise HTTPException(400, "Invalid Review ID")
     result = _call(film_id, lambda: analysis_review_service.resolve(film_id, review_id, request))
+    library_event_bus.publish_library_changed("analysis_review_updated", film_id=film_id)
+    return result
+
+
+@router.put("/films/{film_id}/assertions/{assertion_id}/visibility")
+def set_relation_visibility(film_id: str, assertion_id: str, request: VisibilityPreference):
+    if not validate_resource_id(assertion_id, "ast"):
+        raise HTTPException(400, "Invalid Assertion ID")
+    result = _call(film_id, lambda: analysis_review_service.set_hidden(film_id, assertion_id, request))
     library_event_bus.publish_library_changed("analysis_review_updated", film_id=film_id)
     return result
