@@ -5,6 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.contracts.analysis_v2 import AnalysisPredicate
 from app.services.analysis_review import ReviewError, analysis_review_service
+from app.services.analysis_translation import Locale, translation_view
 from app.services.event_bus import library_event_bus
 from app.utils.security import validate_resource_id
 
@@ -56,6 +57,16 @@ def _call(film_id, callback):
 @router.get("/films/{film_id}/analysis-review")
 def get_analysis_review(film_id: str, offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=100)):
     return _call(film_id, lambda: analysis_review_service.list(film_id, offset=offset, limit=limit))
+
+
+@router.get("/films/{film_id}/analysis-translation/{locale}")
+def get_analysis_translation(film_id: str, locale: Locale, offset: int = Query(0, ge=0)):
+    return _call(film_id, lambda: translation_view(film_id, locale, offset))
+
+
+@router.post("/films/{film_id}/analysis-translation/{locale}")
+def request_analysis_translation(film_id: str, locale: Locale, offset: int = Query(0, ge=0), retry: bool = False):
+    return _call(film_id, lambda: translation_view(film_id, locale, offset, enqueue=True, retry=retry))
 
 
 @router.get("/films/{film_id}/analysis-review/targets")

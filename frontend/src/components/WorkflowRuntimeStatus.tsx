@@ -34,6 +34,7 @@ export function workflowLabel(type: string, translate: (key: string) => string) 
     "organizer.organize_root": "types.rootOrganization",
     "organizer.confirm_root_video": "types.rootConfirmation",
     "analysis.analyze_film": "types.filmAnalysis",
+    "analysis.translate_film": "types.filmTranslation",
     "external_scores.refresh_film": "types.scoreRefresh",
     "external_scores.refresh_library": "types.scoreRefresh",
   };

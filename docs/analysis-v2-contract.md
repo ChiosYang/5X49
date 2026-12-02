@@ -10,6 +10,11 @@ The executable schemas live in `backend/app/contracts/analysis_v2.py`. Runtime
 producers and evaluation tooling must validate against those Pydantic models;
 this document explains the product and privacy decisions behind them.
 
+English and Chinese display translations are derived from persisted text after
+analysis. The translation workflow stores a separate cache. Gate B evaluates the
+original model output. Relationship identities, directions, decisions, article
+titles and source URLs continue to come from the original records.
+
 ## Analysis input and output
 
 - `AnalysisV2Input` contains only canonical Film metadata. Local paths, media

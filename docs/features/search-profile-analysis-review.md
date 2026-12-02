@@ -104,6 +104,29 @@ reviewable Analysis decisions and corrections with verified quality boundaries.
   and rejection history. Accepting an inferred edge kept the graph factual.
   The archived database and run report hashes matched after verification.
 
+## Multilingual film analysis, 2026-12-02
+
+Opening a successful analysis requests missing display text for the active
+locale. One background translation workflow can serve concurrent views. It
+reads summaries, rationales, source claims and concept names from stored analysis
+and review records. Typical films fit in one model request. Large review pages
+are split into bounded batches. Source changes invalidate the affected text.
+
+The UI keeps the original available during translation and after a provider
+failure. A completed translation is labeled, can be toggled back to the original,
+and shows translated terms alongside catalog terms. Film titles are selected
+from active regional metadata when available. Article titles and URLs identify
+the original sources. Schema 13 adds a derived per-film cache to SQLite.
+
+The fourth-run Hero archive produced nine Chinese display fields on the named
+free Nemotron route. An English read then used the cached source language.
+With provider access disabled, Chrome displayed the cached translation at
+390px and 1280px. The source toggle and reload preserved the corresponding
+text. Film, film title, analysis run, assertion, provenance, evidence, evidence
+link and resolution review rows matched the original archive.
+The Playwright regression exercises provider failure, explicit retry, original
+toggle, locale switching and persistence through a reload.
+
 ## Remaining risks
 
 - The [Gate B quality record](../quality/analysis-v2-gate-b.md) documents live

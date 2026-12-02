@@ -62,6 +62,8 @@ export const API = {
   filmMetadata: (filmId: string) => `${API_BASE_URL}/films/${segment(filmId)}/metadata`,
   filmAnalysis: (filmId: string) => `${API_BASE_URL}/films/${segment(filmId)}/analysis`,
   filmAnalysisReview: (filmId: string, offset = 0) => `${API_BASE_URL}/films/${segment(filmId)}/analysis-review?offset=${offset}`,
+  filmAnalysisTranslation: (filmId: string, locale: string, offset: number) =>
+    `${API_BASE_URL}/films/${segment(filmId)}/analysis-translation/${segment(locale)}?offset=${offset}`,
   filmAnalysisTargets: (filmId: string, predicate: string, query: string, entityType?: string) => `${API_BASE_URL}/films/${segment(filmId)}/analysis-review/targets?${new URLSearchParams({ predicate, q: query, ...(entityType ? { entity_type: entityType } : {}) })}`,
   assertionReview: (filmId: string, assertionId: string) => `${API_BASE_URL}/films/${segment(filmId)}/assertions/${segment(assertionId)}/review`,
   analysisResolution: (filmId: string, reviewId: string) => `${API_BASE_URL}/films/${segment(filmId)}/analysis-reviews/${segment(reviewId)}`,

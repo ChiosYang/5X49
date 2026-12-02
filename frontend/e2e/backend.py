@@ -34,10 +34,12 @@ from app.services import maintenance_backup as backup_module
 import json
 from types import SimpleNamespace
 from app.services.ask import AskInterpreter
+from app.services.analysis_translation import provider_available as original_translation_availability, translate_batch as original_translate_batch
 from app.services.discovery_search import discovery_search_service
 discovery_ai_enabled = False
 discovery_ai_calls = 0
 discovery_ai_reply = {"status": "clarify", "plan": None, "confidence": 0.0, "unhandled": []}
+translation_calls = 0
 discovery_ai_failure = None
 discovery_ai_gate = threading.Event()
 discovery_ai_gate.set()
@@ -129,6 +131,28 @@ def control(payload: dict, x_e2e_token: str = Header(default='')):
     if action == 'genealogy_detail_fixture':
         from genealogy_fixture import seed_genealogy_details
         return seed_genealogy_details()
+    if action in ('translation_fixture', 'translation_stats'):
+        global translation_calls
+        from app.services import analysis_translation as translation
+        if action == 'translation_stats':
+            return {'calls': translation_calls}
+        mode = payload['mode']
+        if mode == 'reset':
+            translation.provider_available = original_translation_availability
+            translation.translate_batch = original_translate_batch
+            translation_calls = 0
+        else:
+            def fixture_batch(items, locale, model):
+                global translation_calls
+                translation_calls += 1
+                if mode == 'limited':
+                    raise RuntimeError('Fixture rate limit')
+                return translation.TranslationReply(items=[
+                    translation.TranslatedItem(index=i['index'], source_language='en',
+                                               text='测试译文 ' + i['text']) for i in items])
+            translation.translate_batch = fixture_batch
+            translation.provider_available = lambda: True
+        return {'calls': translation_calls}
     if action == 'performance_process':
         # On Windows the venv launcher can have a different PID from the serving interpreter.
         return {'pid': os.getpid()}
