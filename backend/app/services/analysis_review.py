@@ -67,27 +67,30 @@ class AnalysisReviewService:
 
     def list(self, film_id, *, offset=0, limit=50):
         with Session(engine) as session:
-            self._film(session, film_id)
-            film_assertions = self._assertions(film_id)
-            visible_ids = film_assertions.where(Assertion.review_status != "rejected").with_only_columns(Assertion.id)
-            visible_count = session.exec(select(func.count()).select_from(visible_ids.subquery())).one()
-            assertions = session.exec(film_assertions.order_by(Assertion.created_at, Assertion.id)
-                                      .offset(offset).limit(limit + 1)).all()
-            reviews = session.exec(select(AnalysisResolutionReview)
-                                   .where(AnalysisResolutionReview.film_id == film_id)
-                                   .order_by(AnalysisResolutionReview.created_at, AnalysisResolutionReview.id)
-                                   .offset(offset).limit(limit + 1)).all()
-            return {
-                "visible_relation_count": visible_count,
-                "relations": [self._relation(session, film_id, row) for row in assertions[:limit]],
-                "reviews": [{"id": row.id, "predicate": row.predicate,
-                             "candidate_kind": row.candidate_kind, "reason_code": row.reason_code,
-                             "candidate_summary": row.candidate_summary, "status": row.status,
-                             "resolved_entity_id": row.resolved_entity_id, "revision": revision(row)}
-                            for row in reviews[:limit]],
-                "offset": offset, "limit": limit,
-                "next_offset": offset + limit if len(assertions) > limit or len(reviews) > limit else None,
-            }
+            return self.page(session, film_id, offset=offset, limit=limit)
+
+    def page(self, session, film_id, *, offset=0, limit=50):
+        self._film(session, film_id)
+        film_assertions = self._assertions(film_id)
+        visible_ids = film_assertions.where(Assertion.review_status != "rejected").with_only_columns(Assertion.id)
+        visible_count = session.exec(select(func.count()).select_from(visible_ids.subquery())).one()
+        assertions = session.exec(film_assertions.order_by(Assertion.created_at, Assertion.id)
+                                  .offset(offset).limit(limit + 1)).all()
+        reviews = session.exec(select(AnalysisResolutionReview)
+                               .where(AnalysisResolutionReview.film_id == film_id)
+                               .order_by(AnalysisResolutionReview.created_at, AnalysisResolutionReview.id)
+                               .offset(offset).limit(limit + 1)).all()
+        return {
+            "visible_relation_count": visible_count,
+            "relations": [self._relation(session, film_id, row) for row in assertions[:limit]],
+            "reviews": [{"id": row.id, "predicate": row.predicate,
+                         "candidate_kind": row.candidate_kind, "reason_code": row.reason_code,
+                         "candidate_summary": row.candidate_summary, "status": row.status,
+                         "resolved_entity_id": row.resolved_entity_id, "revision": revision(row)}
+                        for row in reviews[:limit]],
+            "offset": offset, "limit": limit,
+            "next_offset": offset + limit if len(assertions) > limit or len(reviews) > limit else None,
+        }
 
     def _relation(self, session, film_id, row):
         outgoing = row.subject_entity_id == film_id

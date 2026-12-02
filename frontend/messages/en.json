@@ -1074,6 +1074,14 @@
     "todayCount": "Already recorded today: {count}. You can record another viewing."
   },
   "Genealogy": {
+    "machineTranslated": "Machine translation",
+    "originalText": "Original text",
+    "showOriginal": "Show original",
+    "showTranslation": "Show translation",
+    "translating": "Translating. Showing the original text.",
+    "translationFallback": "Translation unavailable. Showing the original text.",
+    "retryTranslation": "Retry translation",
+    "bilingualTerm": "{term} ({original})",
     "generatedBy": "Model · {model}",
     "rateLimited": "The model has reached its rate limit. Try again later or select another free model in Settings.",
     "providerNotConfigured": "Set OPENROUTER_API_KEY on the backend and restart it to run film analysis.",
@@ -1110,6 +1118,7 @@
       "rootOrganization": "Root organization",
       "rootConfirmation": "File organization confirmation",
       "filmAnalysis": "Film analysis",
+      "filmTranslation": "Genealogy translation",
       "scoreRefresh": "Score refresh"
     },
     "cancelling": "Cancelling",

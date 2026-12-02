@@ -1074,6 +1074,14 @@
     "todayCount": "今天已有 {count} 次观看记录，仍可再记录一次。"
   },
   "Genealogy": {
+    "machineTranslated": "机器翻译",
+    "originalText": "原文",
+    "showOriginal": "查看原文",
+    "showTranslation": "查看译文",
+    "translating": "正在翻译，当前显示原文。",
+    "translationFallback": "翻译暂不可用，当前显示原文。",
+    "retryTranslation": "重试翻译",
+    "bilingualTerm": "{term}（{original}）",
     "generatedBy": "生成模型 · {model}",
     "rateLimited": "模型已限流。请稍后重试，或在设置中选择其他免费模型。",
     "providerNotConfigured": "请在后端配置 OPENROUTER_API_KEY 并重启服务，再运行电影谱系分析。",
@@ -1110,6 +1118,7 @@
       "rootOrganization": "根目录整理",
       "rootConfirmation": "文件整理确认",
       "filmAnalysis": "电影分析",
+      "filmTranslation": "谱系翻译",
       "scoreRefresh": "评分刷新"
     },
     "cancelling": "正在取消",

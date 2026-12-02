@@ -94,13 +94,7 @@ export default function MovieAnalysisSection({
       )}
 
       {analysis && (
-        <div className="space-y-10">
-          {analysis.summary && <p className="max-w-4xl type-editorial-lead text-ink-muted">{analysis.summary}</p>}
-          {analysis.summary && <p className="type-meta break-words text-ink-subtle">{t("generatedBy", { model: analysis.run.model })}</p>}
-
-          <AnalysisReviewPanel key={`${analysis.run.id}:${analysis.status}`} film={film} analysisSucceeded={analysis.status === "succeeded"} />
-
-        </div>
+        <AnalysisReviewPanel key={`${analysis.run.id}:${analysis.status}`} film={film} analysis={analysis} />
       )}
     </section>
   );

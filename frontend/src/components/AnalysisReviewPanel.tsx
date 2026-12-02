@@ -2,13 +2,14 @@
 
 import { useState } from "react";
 import useSWR, { mutate } from "swr";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { FormField, Select, TextInput } from "@/components/ui/FormControls";
 import { InlineFeedback } from "@/components/ui/Feedback";
 import { API } from "@/lib/api";
-import type { FilmAnalysisTarget, LibraryFilmSummary } from "@/types/movie";
+import { useAnalysisTranslation } from "@/hooks/useAnalysisTranslation";
+import type { FilmAnalysisTarget, FilmAnalysisView, LibraryFilmSummary } from "@/types/movie";
 
 const predicates = ["INFLUENCED_BY", "REMAKE_OF", "ADAPTED_FROM", "VISUALLY_SIMILAR_TO", "HAS_THEME", "HAS_MOVEMENT", "HAS_VISUAL_STYLE", "HAS_MICRO_GENRE"];
 interface Relation {
@@ -28,13 +29,23 @@ interface Review {
 interface ReviewPage { relations: Relation[]; reviews: Review[]; visible_relation_count: number; next_offset: number | null }
 type Editing = { kind: "relation"; item: Relation } | { kind: "review"; item: Review };
 
-export default function AnalysisReviewPanel({ film, analysisSucceeded }: {
+export default function AnalysisReviewPanel({ film, analysis }: {
   film: Pick<LibraryFilmSummary, "id" | "title" | "year">;
-  analysisSucceeded: boolean;
+  analysis: FilmAnalysisView;
 }) {
   const filmId = film.id;
   const t = useTranslations("AnalysisReview");
+  const g = useTranslations("Genealogy");
+  const locale = useLocale();
   const [offset, setOffset] = useState(0);
+  const [showOriginal, setShowOriginal] = useState(false);
+  const analysisSucceeded = analysis.status === "succeeded";
+  const translation = useAnalysisTranslation(filmId, analysis.run.id, locale, offset, analysisSucceeded);
+  const localized = !translation.failed && !showOriginal && translation.data?.status === "ready" ? translation.data.fields : undefined;
+  const displayText = (slot: string, source: string) => {
+    const entry = localized?.[slot];
+    return entry?.original === source ? entry.text : source;
+  };
   const { data, error, isLoading, mutate: refresh } = useSWR<ReviewPage>(API.filmAnalysisReview(filmId, offset));
   const [editing, setEditing] = useState<Editing | null>(null);
   const [predicate, setPredicate] = useState(predicates[0]);
@@ -66,6 +77,7 @@ export default function AnalysisReviewPanel({ film, analysisSucceeded }: {
       }
       setEditing(null); setSaved(true);
       await Promise.all([refresh(), mutate(API.filmAnalysis(filmId)), mutate(API.filmGraph(filmId)), mutate(API.libraryFilm(filmId))]);
+      void translation.refresh().catch(() => undefined);
     } catch (issue) {
       setFailure(issue instanceof Error ? issue.message : "failed");
     } finally { setBusy(false); }
@@ -82,10 +94,16 @@ export default function AnalysisReviewPanel({ film, analysisSucceeded }: {
 
   const datedTitle = (title: string, year?: number | null) =>
     year ? t("datedTitle", { title, year: String(year) }) : title;
-  const currentTitle = datedTitle(film.title, film.year);
+  const titles = showOriginal ? undefined : translation.data?.titles;
+  const termLabel = (slot: string, original: string) => {
+    const term = displayText(slot, original);
+    return term === original ? original : g("bilingualTerm", { term, original });
+  };
+  const currentTitle = datedTitle(titles?.[filmId] || film.title, film.year);
   const rejected = data?.relations.filter(row => row.review_status === "rejected") ?? [];
   const relationCard = (row: Relation) => {
-    const target = datedTitle(row.target.display_name || row.target.entity_id, row.target.release_year);
+    const name = row.target.display_name || row.target.entity_id;
+    const target = datedTitle(titles?.[row.target.entity_id] || termLabel("term:" + row.target.entity_id, name), row.target.release_year);
     const incoming = row.direction === "target_to_subject";
     return (
       <article key={row.id} className="min-w-0 space-y-3 border border-line p-5">
@@ -93,7 +111,7 @@ export default function AnalysisReviewPanel({ film, analysisSucceeded }: {
         <h4 className="break-words font-bold">
           {t(`statements.${row.predicate}`, { subject: incoming ? target : currentTitle, object: incoming ? currentTitle : target })}
         </h4>
-        {row.rationale && <p className="break-words text-sm text-ink-muted">{row.rationale}</p>}
+        {row.rationale && <p className="break-words text-sm text-ink-muted">{displayText("relation:" + row.id, row.rationale)}</p>}
         {row.evidence.length ? (
           <div className="space-y-2">
             <p className="type-meta text-ink-subtle">{t("sources")}</p>
@@ -103,7 +121,7 @@ export default function AnalysisReviewPanel({ film, analysisSucceeded }: {
                   <a href={item.source_uri} target="_blank" rel="noreferrer" className="focus-ring font-medium underline">
                     {item.source_title}
                   </a>
-                  {item.claim && <p className="mt-1 text-ink-muted">{item.claim}</p>}
+                  {item.claim && <p className="mt-1 text-ink-muted">{displayText("claim:" + item.id, item.claim)}</p>}
                 </li>
               ))}
             </ul>
@@ -121,6 +139,22 @@ export default function AnalysisReviewPanel({ film, analysisSucceeded }: {
   };
 
   return (
+    <>
+      {(analysisSucceeded || analysis.summary) && <div className="space-y-3">
+        {analysis.summary && <>
+          <p className="max-w-4xl break-words type-editorial-lead text-ink-muted">{displayText("summary", analysis.summary)}</p>
+          <p className="type-meta break-words text-ink-subtle">{g("generatedBy", { model: analysis.run.model })}</p>
+        </>}
+        {!translation.failed && translation.data?.status === "ready" && <div className="flex flex-wrap items-center gap-3 text-sm">
+          <span>{g(showOriginal ? "originalText" : "machineTranslated")}</span>
+          <Button size="sm" onClick={() => setShowOriginal(!showOriginal)}>{g(showOriginal ? "showTranslation" : "showOriginal")}</Button>
+        </div>}
+        {translation.data?.status === "pending" && <p role="status" className="text-sm text-ink-subtle">{g("translating")}</p>}
+        {translation.failed && <div className="flex flex-wrap items-center gap-3 text-sm text-ink-subtle">
+          <span>{g("translationFallback")}</span>
+          <Button size="sm" onClick={() => void translation.retry().catch(() => undefined)}>{g("retryTranslation")}</Button>
+        </div>}
+      </div>}
     <div className="space-y-5">
       <h3 className="type-section-title">{t("title")}</h3>
       <p className="max-w-3xl text-sm leading-6 text-ink-subtle">{t("policy")}</p>
@@ -136,8 +170,9 @@ export default function AnalysisReviewPanel({ film, analysisSucceeded }: {
         {data?.reviews.map((row) => (
           <article key={row.id} className="min-w-0 space-y-4 border border-line p-5">
             <p className="text-xs text-warning">{t(`states.${row.status}`)} · {t(`reasons.${row.reason_code}`)}</p>
-            <h4 className="break-words font-bold">{row.candidate_summary.target?.display_name || row.candidate_summary.target?.entity_id || t("unresolved")}</h4>
-            {row.candidate_summary.rationale && <p className="break-words text-sm text-ink-muted">{row.candidate_summary.rationale}</p>}
+            <h4 className="break-words font-bold">{titles?.[row.candidate_summary.target?.entity_id || ""] ||
+              termLabel("review-term:" + row.id, row.candidate_summary.target?.display_name || row.candidate_summary.target?.entity_id || t("unresolved"))}</h4>
+            {row.candidate_summary.rationale && <p className="break-words text-sm text-ink-muted">{displayText("review:" + row.id, row.candidate_summary.rationale)}</p>}
             <div className="flex flex-wrap gap-2">
               {row.status === "open" ? <>
                 {["assertion", "entity_reference"].includes(row.candidate_kind) && <Button disabled={busy} onClick={() => edit({ kind: "review", item: row })}>{t("resolve")}</Button>}
@@ -185,5 +220,6 @@ export default function AnalysisReviewPanel({ film, analysisSucceeded }: {
         </div>
       </Dialog>
     </div>
+    </>
   );
 }

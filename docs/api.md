@@ -1020,6 +1020,33 @@ supersedes its proposals, so selecting the earlier model again regenerates them.
 
 ### Local Analysis review
 
+#### Display translations
+
+`GET /films/{film_id}/analysis-translation/{locale}?offset=0` reads the
+display translation for the latest successful analysis shown on the film page
+and the corresponding 50-row review page. The locale is `zh` or `en`. The
+response contains `run_id`, `locale`, `model`, `status`, regional film
+`titles` by film ID, and `fields` keyed by display slot. A translated field
+contains its exact `original` and its translated `text`.
+
+`POST` on the same URL enqueues missing translations. Repeated requests for the
+same snapshot join the active workflow. A client can poll `GET` while `pending`.
+`ready` supplies translations and `original` indicates that the source text
+already serves the requested language. On `unavailable` or `failed` the client
+displays the original. An explicit `POST` with `retry=true` can retry a failed
+snapshot. A read-only cache miss returns `missing`. A missing film returns 404
+and an analysis that cannot be displayed as successful returns 409.
+
+The translation worker uses the selected named free model at OpenRouter with a zero
+price limit. When the model selection is not a named free variant, translation
+uses `nvidia/nemotron-3.5-super-vl:free`. A cache miss requires an OpenRouter
+key and the OpenRouter base URL. The cache is keyed by film, source content, field kind, language,
+model and prompt version. Regional film names come from active catalog titles.
+Source article titles, URLs and all relationship identities and decisions are
+read from the canonical APIs.
+
+#### Relationship decisions
+
 | Method | Path | Purpose |
 | --- | --- | --- |
 | `GET` | `/films/{film_id}/analysis-review?offset=0&limit=50` | Review history across runs, including rejected and user-corrected relations. |

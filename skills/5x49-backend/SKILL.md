@@ -485,6 +485,12 @@ TMDB 功能需要 `TMDB_API_KEY` 环境变量或托管设置；读取设置只�
 
 ## Analysis V2
 
+### 谱系展示翻译
+
+- `GET /films/{film_id}/analysis-translation/{locale}?offset=0` 读取当前分析与对应复核页的展示文本。支持 `zh`、`en`，返回运行 ID、地区片名、状态和含原文的译文。
+- `missing` 时向同一地址发起 `POST`，`pending` 时轮询 GET。失败后用户可用 `retry=true` 明确重试。`original` 使用原文，`ready` 使用匹配原文和运行的译文，`failed`、`unavailable` 回退原文。
+- 译文按影片、语言、模型、提示词版本及原文内容持久缓存。复核写入仍使用原有关系 ID 和 revision，来源仍使用原始网页标题和 URL。
+
 ### 本地审核与纠错
 
 - `GET /films/{film_id}/analysis-review?offset=0&limit=50` 返回跨分析运行的
