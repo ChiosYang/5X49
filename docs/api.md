@@ -1027,8 +1027,11 @@ supersedes its proposals, so selecting the earlier model again regenerates them.
 | `PUT` | `/films/{film_id}/assertions/{assertion_id}/review` | Accept, reject or correct an Analysis relationship. |
 | `PUT` | `/films/{film_id}/analysis-reviews/{review_id}` | Resolve, dismiss or reopen an unresolved reference. |
 
-The review page returns `relations`, `reviews`, `offset`, `limit` and
-`next_offset`. The same offset applies independently to both lists; consume
+The review page returns `relations`, `reviews`, `visible_relation_count`,
+`offset`, `limit` and `next_offset`. The count covers distinct proposed and
+accepted relations across all pages, including active corrections. Each relation's
+`evidence` contains its active source links with `id`, `source_title`, `source_uri`
+and `claim`. The same offset applies independently to both lists; consume
 both lists before requesting the next page. Maximum limit is 100. Each row
 includes a SHA-256 `revision` for optimistic concurrency. The original Analysis
 response remains unchanged and still excludes rejected relations.

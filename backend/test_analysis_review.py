@@ -34,11 +34,11 @@ class AnalysisReviewTests(unittest.TestCase):
 
     tearDown = fixture.AnalysisRuntimeTests.tearDown
 
-    def _analyze(self, model="fixture-model"):
+    def _analyze(self, model="fixture-model", evidence=None):
         historian = fixture._Historian(fixture.AnalysisRuntimeTests._output())
         historian.analysis_configuration = lambda: AnalysisModelConfiguration("openrouter", model)
         return AnalysisService(database_engine=self.engine, historian=historian,
-                               tmdb=fixture._Tmdb(), evidence=fixture._Evidence()).analyze_film(fixture.SUBJECT_ID)
+                               tmdb=fixture._Tmdb(), evidence=fixture._Evidence(evidence)).analyze_film(fixture.SUBJECT_ID)
 
     def _relation(self):
         return next(row for row in reviews.list(fixture.SUBJECT_ID)["relations"]
@@ -72,6 +72,42 @@ class AnalysisReviewTests(unittest.TestCase):
             events = session.exec(select(EventRecord).where(EventRecord.type == "AnalysisAssertionReviewed")).all()
             self.assertEqual(len(events), 1)
 
+    def test_visible_relation_count_spans_pages_and_tracks_decisions(self):
+        first = reviews.list(fixture.SUBJECT_ID, limit=1)
+        self.assertEqual(first["visible_relation_count"], 2)
+        self._decide(first["relations"][0], "rejected")
+        second = reviews.list(fixture.SUBJECT_ID, offset=1, limit=1)
+        self.assertEqual(second["visible_relation_count"], 1)
+        self._decide(second["relations"][0], "rejected")
+        history = reviews.list(fixture.SUBJECT_ID)
+        self.assertEqual(history["visible_relation_count"], 0)
+        self.assertEqual(len(history["relations"]), 2)
+        self._decide(history["relations"][0], "accepted")
+        self.assertEqual(reviews.list(fixture.SUBJECT_ID)["visible_relation_count"], 1)
+
+    def test_sources_are_distinct_active_links_for_the_individual_relation(self):
+        candidate = fixture.AnalysisRuntimeTests._output().assertions[0].evidence_candidates[0]
+        verified = fixture.VerifiedEvidenceCandidate(
+            candidate_key="a000:e000", candidate=candidate, source_uri=str(candidate.source_uri),
+            content_hash="a" * 64, retrieved_at="2026-08-25T00:00:00+00:00",
+        )
+        self._analyze("with-source", fixture.EvidenceBatchResult((verified,), ()))
+        row = self._relation()
+        source, = row["evidence"]
+        self.assertEqual(source["claim"], candidate.claim)
+        with Session(self.engine) as session:
+            session.add(AssertionEvidence(assertion_id=row["id"], evidence_id=source["id"], stance="context"))
+            session.commit()
+        self.assertEqual(self._relation()["evidence"], [source])
+        other = next(item for item in reviews.list(fixture.SUBJECT_ID)["relations"] if item["id"] != row["id"])
+        self.assertEqual(other["evidence"], [])
+        with Session(self.engine) as session:
+            for link in session.exec(select(AssertionEvidence).where(AssertionEvidence.assertion_id == row["id"])):
+                link.link_status = "revoked"
+                link.revoked_at = verified.retrieved_at
+            session.commit()
+        self.assertEqual(self._relation()["evidence"], [])
+
     def test_correction_rejects_original_and_does_not_copy_rationale_or_evidence(self):
         row = self._relation()
         correction = {"predicate": "REMAKE_OF", "target_entity_id": fixture.ANCESTOR_ID}
@@ -87,6 +123,7 @@ class AnalysisReviewTests(unittest.TestCase):
         after = {item["id"]: item for item in reviews.list(fixture.SUBJECT_ID)["relations"]}
         self.assertEqual(after[row["id"]]["review_status"], "rejected")
         self.assertEqual(after[result["replacement_id"]]["review_status"], "accepted")
+        self.assertEqual(reviews.list(fixture.SUBJECT_ID)["visible_relation_count"], 2)
 
     def test_invalid_self_type_and_missing_targets_do_not_change_original(self):
         row = self._relation()
