@@ -1,5 +1,21 @@
 # Analysis V2 Gate B quality summary
 
+## 2026-12-02 development decision for the fourth run
+
+The project owner skipped human scoring for this run and closed the development
+evaluation. Replaying the frozen dataset and scorer against report
+`00f19d5e248fe44e` reproduced all 30 check results. Twenty-eight passed. The
+two open checks were `display-edge-precision` and `human-review-complete`.
+Summary helpfulness and the quality of novel relationships remain unmeasured.
+The archived strict result under `gate-b-policy.v2` is `blocked`.
+
+As the next integration check, the film analysis, relationship review and
+factual graph APIs were each queried for all 36 films on a temporary copy of
+the restored run database. All 108 requests returned HTTP 200. Every analysis
+summary matched its evaluated output and all relation evidence IDs resolved in
+the corresponding response. The graph returned only credits and accepted factual
+assertions. Inferred graph publication still requires strict quality acceptance.
+
 ## 2026-12-01 strict live acceptance and human handoff
 
 **Tooling passed. The complete live phase passed. Gate B awaits human review.**

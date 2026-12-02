@@ -72,7 +72,8 @@ these local results. See `docs/features/rc-distribution.md`.
 
 ### Gate B — Analysis V2 quality
 
-Status: **Blocked**.
+**Development evaluation closed on 2026-12-02.** The project owner skipped
+human scoring for the fourth run. Strict quality acceptance remains open.
 
 Tooling and fixed-model live acceptance are complete. The 2026-12-01 run
 completed 36/36 cases, including public Evidence, accounting and restore checks.
@@ -120,14 +121,12 @@ remain reliable through supported failures and upgrades.
 Exit: Beta is an evidence-based product decision, not a date-driven launch;
 W13–W14 retention tracking is prepared without claiming results early.
 
-### Parallel quality track — Finish Gate B
+### Parallel quality track — Inferred graph publication
 
-- Complete human review against the 36-case fixed-model run which passed
-  live acceptance on 2026-12-01.
-- Run strict `conclude` and publish only the redacted quality summary.
-
-Only a Passed conclusion may release accepted inferred Graph edges. Gate B does
-not block Diary, factual Explore, export or deterministic local queries.
+Publishing accepted inferred edges requires independent judgments and a passing
+run-bound `conclude`. Single-film analysis, Diary, factual Explore, export and
+deterministic local queries can proceed. The [quality summary](quality/analysis-v2-gate-b.md)
+records the development decision and the film API readback.
 
 ## Engineering principles
 

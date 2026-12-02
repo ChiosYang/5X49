@@ -1,8 +1,8 @@
 # Analysis V2 Persistence and Gate B
 
-- Status: Blocked
+- Status: Development evaluation closed (strict quality acceptance outstanding)
 - Owner: Backend / Analysis
-- Updated: 2026-12-01
+- Updated: 2026-12-02
 
 ## Goal
 
@@ -59,13 +59,14 @@ Status: Complete in Fresh Canonical v1.
 
 ### Slice 4 — Fixed evaluation and Gate B
 
-Status: Blocked; tooling complete.
+The fourth run completed tooling and live acceptance. The project owner skipped
+human scoring for this development iteration on 2026-12-02.
 
 - 36 public cases and human-adjudicated expected relationships are frozen.
 - Offline isolated rehearsal, scoring, rejected/revoked protection, restore and
   privacy checks pass.
-- A diagnostic pilot has run against the pinned model.
-- Strict 36-case live Evidence and complete post-output human review are missing.
+- A full 36-case strict live run completed on the pinned model.
+- Display precision and summary helpfulness require independent judgments for strict acceptance.
 
 ### Architecture pipeline hardening
 
@@ -138,8 +139,8 @@ against the same validated address, respecting denials and backoff instructions.
 The fourth strict run passed live acceptance with 36/36 successful cases,
 32/33 required relationships recovered and 9/11 priority relationships backed
 by qualifying evidence. The four independent runs are recorded in the
-[Gate B quality summary](../quality/analysis-v2-gate-b.md). Formal conclusion
-awaits the completed run-bound human review.
+[Gate B quality summary](../quality/analysis-v2-gate-b.md). The fourth run is
+closed for development with human review skipped. Its strict status is `blocked`.
 
 `gate-b-policy.v2` requires, among other frozen thresholds:
 
@@ -159,11 +160,11 @@ Missing live, pricing, Evidence or human evidence is `blocked`; complete evidenc
 that misses a threshold is `failed`. Only the strict `conclude` command may
 record Passed.
 
-## Remaining work
+## Strict acceptance and graph publication
 
-1. Complete `analysis-eval-human-review.v1` for the run that passed live acceptance.
-2. Run strict conclusion and update only the redacted quality summary.
-3. Start Film Graph UI only after Gate B passes and separate UI/product acceptance succeeds.
+Single-film analysis can proceed under the development decision. The Film Graph
+UI and publication of inferred graph edges require a passing strict conclusion
+and separate UI/product acceptance.
 
 ## Risks
 
