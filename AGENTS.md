@@ -149,6 +149,22 @@ explicitly requests it, including by invoking an applicable workflow Skill.
 
 ### Delivery for user-authorized development tasks
 
+For an Autonomous Development Loop, use the [Loop protocol](docs/features/autonomous-development-loop.md)
+and [candidate queue](docs/loop-queue.json). Read the journal with
+`python scripts/dev_loop.py status` before acting. A roadmap entry, queue
+entry, or previous run grants no authority to start a new run. Obtain human
+approval for the run and its exact task IDs and criteria. The approved Loop
+may delegate independent read-only review to a subagent. Keep one writer in
+the existing checkout. Worktrees still require task-specific permission.
+
+For a Loop, the delivery steps below stop before merge. Record separate human
+approval for the exact PR and reviewed commit before merging into `main`.
+Release, production deployment, paid services and major architecture changes
+each require explicit approval for that action. A green CI result, an approved
+task, or a completed Goal cannot supply that approval. Stop at any narrower
+boundary in the user's request. Never weaken tests, relax approved acceptance
+criteria, or record unexecuted checks as passing.
+
 For a development task the user has authorized, complete the following workflow
 without requesting repeated approval for commit, push, PR creation, or merge:
 

@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "tasks": [
+    {
+      "id": "LOOP-01",
+      "title": "Bring the database lifecycle guide up to date with the registered migrations",
+      "depends_on": [],
+      "scope": ["docs/database-migrations.md"],
+      "acceptance": [
+        "The guide names fresh-canonical-v1 and identifies the current version from the MIGRATIONS tuple (v14 at the audit).",
+        "The guide identifies each registered migration from v8 through v14 by its source filename and describes its effect accurately.",
+        "The diff against the task baseline contains only docs/database-migrations.md. Existing backup, epoch and recovery requirements remain intact."
+      ],
+      "checks": [
+        "python -c \"from pathlib import Path; d=Path('docs/database-migrations.md').read_text(encoding='utf-8'); p=Path('backend/app/migrations/versions'); files=[next(p.glob(f'v{i:04}_*.py')) for i in range(8,15)]; assert 'fresh-canonical-v1' in d and all(f.name in d for f in files)\"",
+        "git diff --check HEAD^ HEAD"
+      ]
+    },
+    {
+      "id": "LOOP-02",
+      "title": "Clarify which schema and recovery claims the RC operator runbook covers",
+      "depends_on": ["LOOP-01"],
+      "scope": ["docs/rc-operations.md"],
+      "acceptance": [
+        "The runbook links database-migrations.md and release-readiness.md and distinguishes the current registered schema from historical RC container evidence.",
+        "The runbook identifies the historical v1–v4 to v5 RC acceptance and the limits on claims for a newly distributed image. The reviewer verifies both against their sources.",
+        "The diff against the task baseline contains only docs/rc-operations.md. The stop-writers, verified-backup and restore instructions are preserved."
+      ],
+      "checks": [
+        "python -c \"from pathlib import Path; d=Path('docs/rc-operations.md').read_text(encoding='utf-8'); assert all(s in d for s in ('database-migrations.md','release-readiness.md','fresh-canonical-v1'))\"",
+        "git diff --check HEAD^ HEAD"
+      ]
+    }
+  ]
+}
