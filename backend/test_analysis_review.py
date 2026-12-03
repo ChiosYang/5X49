@@ -97,6 +97,46 @@ class AnalysisReviewTests(unittest.TestCase):
                     session.commit()
                     self.assertEqual(self._relation()["target"]["in_library"], visible)
 
+    def test_shared_relation_is_deduplicated_with_both_contributing_analyses(self):
+        row = self._relation()
+        opposite, = reviews.list(fixture.ANCESTOR_ID)["relations"]
+        self.assertEqual(opposite["id"], row["id"])
+        self.assertEqual(opposite["direction"], "target_to_subject")
+        self.assertEqual(opposite["analysis_film_ids"], [fixture.SUBJECT_ID])
+        self.assertEqual(opposite["target"]["entity_id"], fixture.SUBJECT_ID)
+        output = fixture.AnalysisV2Output.model_validate({
+            "subject_film_id": fixture.ANCESTOR_ID, "summary": "The earlier film.",
+            "assertions": [{"predicate": row["predicate"], "direction": "target_to_subject",
+                            "target": {"entity_type": "film", "entity_id": fixture.SUBJECT_ID},
+                            "rationale": "An influence on the later film."}],
+        })
+        AnalysisService(database_engine=self.engine, historian=fixture._Historian(output), tmdb=fixture._Tmdb(),
+                        evidence=fixture._Evidence()).analyze_film(fixture.ANCESTOR_ID)
+        page = reviews.list(fixture.ANCESTOR_ID, limit=1)
+        repeated, = page["relations"]
+        self.assertEqual((page["visible_relation_count"], page["next_offset"]), (1, None))
+        self.assertEqual(repeated["id"], row["id"])
+        self.assertEqual(repeated["analysis_film_ids"], sorted([fixture.SUBJECT_ID, fixture.ANCESTOR_ID]))
+        self.assertEqual(self._relation()["analysis_film_ids"], repeated["analysis_film_ids"])
+        historian = fixture._Historian(output.model_copy(update={"assertions": []}))
+        historian.analysis_configuration = lambda: AnalysisModelConfiguration("openrouter", "next-revision")
+        AnalysisService(database_engine=self.engine, historian=historian, tmdb=fixture._Tmdb(),
+                        evidence=fixture._Evidence()).analyze_film(fixture.ANCESTOR_ID)
+        remaining, = reviews.list(fixture.ANCESTOR_ID)["relations"]
+        self.assertEqual((remaining["id"], remaining["analysis_film_ids"]), (row["id"], [fixture.SUBJECT_ID]))
+
+    def test_shared_correction_and_rejection_apply_to_both_ends(self):
+        row = self._relation()
+        correction = {"predicate": "REMAKE_OF", "target_entity_id": fixture.SUBJECT_ID, "direction": "target_to_subject"}
+        result = reviews.decide(fixture.ANCESTOR_ID, row["id"], AssertionDecision(
+            revision=row["revision"], decision="rejected", correction=correction))
+        for film_id in (fixture.SUBJECT_ID, fixture.ANCESTOR_ID):
+            by_id = {r["id"]: r for r in reviews.list(film_id)["relations"]}
+            self.assertEqual(by_id[row["id"]]["review_status"], "rejected")
+            fixed = by_id[result["replacement_id"]]
+            self.assertEqual((fixed["source_scope"], fixed["review_status"], fixed["analysis_film_ids"]),
+                             ("curated", "accepted", []))
+
     def test_hide_and_show_are_profile_preferences_and_survive_reanalysis(self):
         self._decide(self._relation(), "accepted")
         row = self._relation()

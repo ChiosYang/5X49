@@ -1027,15 +1027,19 @@ display translation for the latest successful analysis shown on the film page
 and the corresponding 50-row review page. The locale is `zh` or `en`. The
 response contains `run_id`, `locale`, `model`, `status`, regional film
 `titles` by film ID, and `fields` keyed by display slot. A translated field
-contains its exact `original` and its translated `text`.
+contains its exact `original` and its translated `text`. A page with shared
+relationships can return `run_id: null` when the current film has no successful
+analysis. Its rationale and source claims reuse matching translations from the
+films whose analyses contributed the relationship. Reading that page does not
+enqueue a model call. Uncached fields are displayed in their original language.
 
 `POST` on the same URL enqueues missing translations. Repeated requests for the
 same snapshot join the active workflow. A client can poll `GET` while `pending`.
-`ready` supplies translations and `original` indicates that the source text
-already serves the requested language. On `unavailable` or `failed` the client
-displays the original. An explicit `POST` with `retry=true` can retry a failed
+`ready` supplies translations and `original` uses the stored source text.
+On `unavailable` or `failed`, cached fields remain readable and other fields
+use their originals. An explicit `POST` with `retry=true` can retry a failed
 snapshot. A read-only cache miss returns `missing`. A missing film returns 404
-and an analysis that cannot be displayed as successful returns 409.
+and a page without a successful analysis or any relationships returns 409.
 
 The translation worker uses the selected named free model at OpenRouter with a zero
 price limit. When the model selection is not a named free variant, translation
@@ -1060,6 +1064,10 @@ The review page returns `relations`, `reviews`, `visible_relation_count`,
 accepted relations visible to the local profile across all pages, including active corrections.
 Each relation includes `target.in_library`, true when its resolved target is a
 film visible in the library. Use `target.entity_id` to open that film's detail page.
+Either endpoint of a film-to-film relationship returns the same assertion ID
+once, with a direction relative to the requested film. `analysis_film_ids`
+lists the endpoint films whose analyses contributed the assertion. A purely
+personal correction has an empty list. Decisions apply to the shared assertion.
 Rows include `source_scope` and `hidden`. To hide or show a row, send
 `{"revision":"<current assertion revision>","hidden":true}` or the same payload with
 `false` to the visibility endpoint. This preference is independent of the assertion's

@@ -5,7 +5,7 @@ import { API } from "@/lib/api";
 
 type Translation = {
   status: "missing" | "pending" | "ready" | "original" | "unavailable" | "failed";
-  run_id: string;
+  run_id: string | null;
   locale: string;
   fields: Record<string, { original: string; text: string }>;
   titles: Record<string, string>;
@@ -17,7 +17,7 @@ async function read(url: string, method: "GET" | "POST"): Promise<Translation> {
   return response.json();
 }
 
-export function useAnalysisTranslation(filmId: string, runId: string, locale: string, offset: number, enabled: boolean) {
+export function useAnalysisTranslation(filmId: string, runId: string | null, locale: string, offset: number, enabled: boolean) {
   const url = API.filmAnalysisTranslation(filmId, locale, offset);
   const { data, error, mutate } = useSWR<Translation>(enabled ? [url, runId] : null, async () => {
     const view = await read(url, "GET");

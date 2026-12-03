@@ -41,12 +41,15 @@ class AnalysisReviewService:
 
     @staticmethod
     def _assertions(film_id):
+        endpoints = (Assertion.subject_entity_id, Assertion.object_entity_id)
         return (
             select(Assertion).join(AssertionProvenance)
             .outerjoin(AnalysisRun, AssertionProvenance.analysis_run_id == AnalysisRun.id)
-            .where(or_(AnalysisRun.film_id == film_id,
-                       AssertionProvenance.origin_ref == f"analysis-review:{film_id}"))
+            .where(or_(AnalysisRun.film_id.in_(endpoints),
+                       (AssertionProvenance.origin_kind == "user") &
+                       AssertionProvenance.origin_ref.in_(["analysis-review:" + endpoint for endpoint in endpoints])))
             .where(or_(Assertion.subject_entity_id == film_id, Assertion.object_entity_id == film_id))
+            .where(or_(AssertionProvenance.superseded_at.is_(None), Assertion.review_status != "proposed"))
             .where(Assertion.source_scope.in_(["inferred", "curated"]))
             .where(Assertion.predicate.in_([value.value for value in AnalysisPredicate]))
             .where(Assertion.superseded_at.is_(None)).distinct()
@@ -92,8 +95,18 @@ class AnalysisReviewService:
                                .order_by(AnalysisResolutionReview.created_at, AnalysisResolutionReview.id)
                                .offset(offset).limit(limit + 1)).all()
         page_ids = [row.id for row in assertions[:limit]]
+        origins = {assertion_id: set() for assertion_id in page_ids}
+        for assertion_id, origin in session.exec(
+            select(AssertionProvenance.assertion_id, AnalysisRun.film_id)
+            .join(AnalysisRun, AssertionProvenance.analysis_run_id == AnalysisRun.id)
+            .join(Assertion, Assertion.id == AssertionProvenance.assertion_id)
+            .where(AssertionProvenance.assertion_id.in_(page_ids),
+                   or_(AssertionProvenance.superseded_at.is_(None), Assertion.review_status != "proposed")).distinct()
+        ):
+            origins[assertion_id].add(origin)
         hidden = set(session.exec(hidden_ids.where(HiddenGenealogyRelation.assertion_id.in_(page_ids))).all())
         for row in relations:
+            row["analysis_film_ids"] = sorted(origins[row["id"]] & {film_id, row["target"]["entity_id"]})
             row["target"]["in_library"] = row["target"]["entity_id"] in visible_films
             row["hidden"] = row["id"] in hidden
         return {

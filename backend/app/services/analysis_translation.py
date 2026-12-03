@@ -78,45 +78,53 @@ def translate_batch(items, locale, model):
 
 @dataclass
 class Snapshot:
-    run_id: str
+    run_id: str | None
     fields: dict[str, str] = field(default_factory=dict)
     # Multiple cards can reference the same term or source claim.
     strings: dict[str, tuple[str, str]] = field(default_factory=dict)
     titles: dict[str, str] = field(default_factory=dict)
+    cache_owners: dict[str, set[str]] = field(default_factory=dict)
 
-    def add(self, slot, kind, source, model):
+    def add(self, slot, kind, source, model, owners):
         if not isinstance(source, str) or not source.strip():
             return
         digest = canonical_json_hash([VERSION, model, kind, source])
         self.fields[slot] = digest
         self.strings[digest] = (kind, source)
+        self.cache_owners.setdefault(digest, set()).update(owners)
+
+    def missing_local(self, film_id, cached):
+        return [key for key, owners in self.cache_owners.items()
+                if self.run_id and film_id in owners and key not in cached]
 
 
 def _snapshot(session, film_id, locale, offset, model):
-    analysis_review_service._film(session, film_id)
+    page = analysis_review_service.page(session, film_id, offset=offset)
     run = session.exec(select(AnalysisRun).where(AnalysisRun.film_id == film_id)
                        .order_by(AnalysisRun.updated_at.desc(), AnalysisRun.id.desc())).first()
-    if not run or run.status != "succeeded":
+    succeeded = run is not None and run.status == "succeeded"
+    if not succeeded and not page["relations"]:
         raise ReviewError("analysis_unavailable", 409)
-    snapshot = Snapshot(run.id)
-    snapshot.add("summary", "summary", run.result_summary, model)
-    page = analysis_review_service.page(session, film_id, offset=offset)
+    snapshot = Snapshot(run.id if succeeded else None)
+    if succeeded:
+        snapshot.add("summary", "summary", run.result_summary, model, [film_id])
     film_ids = {film_id}
     for row in page["relations"]:
         target = row["target"]
+        owners = row["analysis_film_ids"] or [film_id]
         if target.get("entity_type") == "film":
             film_ids.add(target["entity_id"])
         elif target.get("entity_type") == "concept":
-            snapshot.add("term:" + target["entity_id"], "term", target.get("display_name"), model)
-        snapshot.add("relation:" + row["id"], "rationale", row["rationale"], model)
+            snapshot.add("term:" + target["entity_id"], "term", target.get("display_name"), model, owners)
+        snapshot.add("relation:" + row["id"], "rationale", row["rationale"], model, owners)
         for source in row["evidence"]:
-            snapshot.add("claim:" + source["id"], "claim", source["claim"], model)
+            snapshot.add("claim:" + source["id"], "claim", source["claim"], model, owners)
     for row in page["reviews"]:
         candidate = row["candidate_summary"]
-        snapshot.add("review:" + row["id"], "rationale", candidate.get("rationale"), model)
+        snapshot.add("review:" + row["id"], "rationale", candidate.get("rationale"), model, [film_id])
         target = candidate.get("target") or {}
         if target.get("entity_type") == "concept":
-            snapshot.add("review-term:" + row["id"], "term", target.get("display_name"), model)
+            snapshot.add("review-term:" + row["id"], "term", target.get("display_name"), model, [film_id])
         elif target.get("entity_type") == "film" and target.get("entity_id"):
             film_ids.add(target["entity_id"])
     regional = "zh-cn" if locale == "zh" else "en-us"
@@ -131,11 +139,13 @@ def _snapshot(session, film_id, locale, offset, model):
 
 
 def _cached(session, film_id, locale, snapshot):
+    owners = set().union(*snapshot.cache_owners.values())
     rows = session.exec(select(AnalysisTextTranslation).where(
-        AnalysisTextTranslation.film_id == film_id, AnalysisTextTranslation.locale == locale,
+        AnalysisTextTranslation.film_id.in_(owners), AnalysisTextTranslation.locale == locale,
         AnalysisTextTranslation.content_hash.in_(list(snapshot.strings)),
-    )).all()
-    return {row.content_hash: row.translated_text for row in rows}
+    ).order_by(AnalysisTextTranslation.film_id == film_id, AnalysisTextTranslation.film_id)).all()
+    return {row.content_hash: row.translated_text for row in rows
+            if row.film_id in snapshot.cache_owners[row.content_hash]}
 
 
 def _dedupe_key(film_id, locale, snapshot):
@@ -153,7 +163,7 @@ def translation_view(film_id, locale, offset, *, enqueue=False, retry=False):
         fields = {slot: {"original": snapshot.strings[key][1], "text": cached[key]} for slot, key in snapshot.fields.items()
                   if cached.get(key) and cached[key] != snapshot.strings[key][1]}
         state = "ready" if fields else "original"
-        if snapshot.strings.keys() - cached.keys():
+        if snapshot.missing_local(film_id, cached):
             key = _dedupe_key(film_id, locale, snapshot)
             last = session.exec(select(WorkflowRun).where(WorkflowRun.dedupe_key == key)
                                 .order_by(WorkflowRun.created_at.desc(), WorkflowRun.id.desc())).first()
@@ -212,7 +222,7 @@ def execute_translation(payload, ctx):
         if _dedupe_key(film_id, locale, snapshot) != payload["snapshot_key"]:
             return {"status": "superseded"}
         cached = _cached(session, film_id, locale, snapshot)
-    for keys in _batches([k for k in snapshot.strings if k not in cached], snapshot.strings):
+    for keys in _batches(snapshot.missing_local(film_id, cached), snapshot.strings):
         ctx.raise_if_cancelled()
         items = [{"index": i, "kind": snapshot.strings[k][0], "text": snapshot.strings[k][1]} for i, k in enumerate(keys)]
         reply = translate_batch(items, locale, model)

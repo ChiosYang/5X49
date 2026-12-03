@@ -93,9 +93,7 @@ export default function MovieAnalysisSection({
         <InlineFeedback tone="error">{t(failureMessage)}</InlineFeedback>
       )}
 
-      {analysis && (
-        <AnalysisReviewPanel key={`${analysis.run.id}:${analysis.status}`} film={film} analysis={analysis} />
-      )}
+      <AnalysisReviewPanel key={`${filmId}:${analysis?.run.id ?? ""}:${analysis?.status ?? ""}`} film={film} analysis={analysis} />
     </section>
   );
 }

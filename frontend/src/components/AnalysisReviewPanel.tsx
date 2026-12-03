@@ -22,6 +22,7 @@ interface Relation {
   rationale?: string | null;
   review_status: "proposed" | "accepted" | "rejected";
   source_scope: "inferred" | "curated";
+  analysis_film_ids: string[];
   hidden: boolean;
   evidence: Array<{ id: string; source_title: string; source_uri: string; claim: string; stances: string[] }>;
 }
@@ -51,7 +52,7 @@ function needsIdentification(row: Review) {
 
 export default function AnalysisReviewPanel({ film, analysis }: {
   film: Pick<LibraryFilmSummary, "id" | "title" | "year">;
-  analysis: FilmAnalysisView;
+  analysis?: FilmAnalysisView | null;
 }) {
   const filmId = film.id;
   const t = useTranslations("AnalysisReview");
@@ -61,14 +62,16 @@ export default function AnalysisReviewPanel({ film, analysis }: {
   const panel = useRef<HTMLDivElement>(null);
   const [offset, setOffset] = useState<number>(() => genealogyReturn(filmId)?.offset ?? 0);
   const [showOriginal, setShowOriginal] = useState(false);
-  const analysisSucceeded = analysis.status === "succeeded";
-  const translation = useAnalysisTranslation(filmId, analysis.run.id, locale, offset, analysisSucceeded);
-  const localized = !translation.failed && !showOriginal && translation.data?.status === "ready" ? translation.data.fields : undefined;
+  const analysisSucceeded = analysis?.status === "succeeded";
+  const { data, error, isLoading, mutate: refresh } = useSWR<ReviewPage>(API.filmAnalysisReview(filmId, offset));
+  const hasRelations = Boolean(data?.relations.length);
+  const translation = useAnalysisTranslation(filmId, analysisSucceeded ? analysis.run.id : null, locale, offset, analysisSucceeded || hasRelations);
+  const localized = showOriginal ? undefined : translation.data?.fields;
+  const hasTranslatedFields = Object.keys(translation.data?.fields ?? {}).length > 0;
   const displayText = (slot: string, source: string) => {
     const entry = localized?.[slot];
     return entry?.original === source ? entry.text : source;
   };
-  const { data, error, isLoading, mutate: refresh } = useSWR<ReviewPage>(API.filmAnalysisReview(filmId, offset));
   const [editing, setEditing] = useState<Editing | null>(null);
   const [predicate, setPredicate] = useState(predicates[0]);
   const [direction, setDirection] = useState("subject_to_target");
@@ -118,8 +121,14 @@ export default function AnalysisReviewPanel({ film, analysis }: {
         await refresh();
         readingTitle.current?.focus({ preventScroll: true });
       } else {
-        await Promise.all([refresh(), mutate(API.filmAnalysis(filmId)), mutate(API.filmGraph(filmId)), mutate(API.libraryFilm(filmId))]);
-        void translation.refresh().catch(() => undefined);
+        // The old and corrected relationships can already be cached on other film pages.
+        await Promise.all([
+          mutate(key => {
+            const url = Array.isArray(key) ? key[0] : key;
+            return typeof url === "string" && /\/analysis-(review\?|translation\/)/.test(url);
+          }, undefined, { revalidate: true }),
+          mutate(API.filmAnalysis(filmId)), mutate(API.filmGraph(filmId)), mutate(API.libraryFilm(filmId)),
+        ]);
       }
     } catch (issue) {
       setFailure(issue instanceof Error ? issue.message : "failed");
@@ -152,8 +161,8 @@ export default function AnalysisReviewPanel({ film, analysis }: {
     const name = row.target.display_name || row.target.entity_id;
     const target = datedTitle(titles?.[row.target.entity_id] || termLabel("term:" + row.target.entity_id, name), row.target.release_year);
     const incoming = row.direction === "target_to_subject";
-    const message = `statements.${row.predicate}`;
-    const parts = { subject: () => incoming ? target : currentTitle, object: () => incoming ? currentTitle : target };
+    const message = `${incoming ? "incomingStatements" : "statements"}.${row.predicate}`;
+    const parts = { subject: () => currentTitle, object: () => target };
     const statement = t.markup(message, parts);
     const linkedTitle = () => <Link href={`/library/${row.target.entity_id}`} data-relation-id={row.id}
       onNavigate={() => window.history.replaceState({ ...window.history.state, genealogyReturn: { filmId, relationId: row.id, offset } }, "")}
@@ -169,7 +178,7 @@ export default function AnalysisReviewPanel({ film, analysis }: {
                 && <> · {t(`states.${row.review_status}`)}</>}
             </p>
             <h4 className="break-words font-bold">{row.target.entity_type === "film" && row.target.in_library
-              ? t.rich(message, { ...parts, [incoming ? "subject" : "object"]: linkedTitle })
+              ? t.rich(message, { ...parts, object: linkedTitle })
               : statement}</h4>
           </div>
           {!row.hidden && row.review_status !== "rejected" &&
@@ -178,6 +187,8 @@ export default function AnalysisReviewPanel({ film, analysis }: {
               <Button data-more-close="" variant="ghost" className="w-full justify-start" disabled={busy} onClick={() => void setHidden(row, true)}>{t("hide")}</Button>
             </MoreActions>}
         </div>
+        {row.source_scope === "inferred" && row.target.entity_type === "film" && row.analysis_film_ids.includes(row.target.entity_id) &&
+          <p className="type-meta break-words">{t(row.analysis_film_ids.includes(filmId) ? "fromBothFilms" : "fromFilm", { film: target })}</p>}
         {row.rationale && <p className="break-words text-sm text-ink-muted">{displayText("relation:" + row.id, row.rationale)}</p>}
         {row.evidence.length ? (
           <div className="space-y-2">
@@ -223,20 +234,21 @@ export default function AnalysisReviewPanel({ film, analysis }: {
     );
   };
 
+  if (!analysis && !hasRelations && !data?.reviews.length && !data?.next_offset && offset === 0 && !error) return null;
   return (
     <>
-      {(analysisSucceeded || analysis.summary) && <div className="space-y-3">
-        {analysis.summary && <>
+      {(analysisSucceeded || analysis?.summary || hasRelations) && <div className="space-y-3">
+        {analysis?.summary && <>
           <p className="max-w-4xl break-words type-editorial-lead text-ink-muted">{displayText("summary", analysis.summary)}</p>
           <p className="type-meta break-words text-ink-subtle">{g("generatedBy", { model: analysis.run.model })}</p>
         </>}
-        {!translation.failed && translation.data?.status === "ready" && <div className="flex flex-wrap items-center gap-3 text-sm">
+        {hasTranslatedFields && <div className="flex flex-wrap items-center gap-3 text-sm">
           <span>{g(showOriginal ? "originalText" : "machineTranslated")}</span>
           <Button size="sm" onClick={() => setShowOriginal(!showOriginal)}>{g(showOriginal ? "showTranslation" : "showOriginal")}</Button>
         </div>}
         {translation.data?.status === "pending" && <p role="status" className="text-sm text-ink-subtle">{g("translating")}</p>}
         {translation.failed && <div className="flex flex-wrap items-center gap-3 text-sm text-ink-subtle">
-          <span>{g("translationFallback")}</span>
+          <span>{g(hasTranslatedFields ? "partialTranslation" : "translationFallback")}</span>
           <Button size="sm" onClick={() => void translation.retry().catch(() => undefined)}>{g("retryTranslation")}</Button>
         </div>}
       </div>}

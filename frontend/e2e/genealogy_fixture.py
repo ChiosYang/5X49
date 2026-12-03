@@ -54,11 +54,6 @@ def seed_genealogy_details():
         })
         _analyze(output)
         films[case.case_id] = case.input.film_id
-    _analyze(AnalysisV2Output.model_validate({
-        "subject_film_id": remake_id, "summary": "Detail fixture for the 2010 remake.",
-        "assertions": [{"predicate": "REMAKE_OF", "target": {"entity_type": "film",
-                        "entity_id": films["eval_a_better_tomorrow_1986"]}, "rationale": "Fixture remake of the original."}],
-    }))
     films["remake_2010"] = remake_id
     return films
 
