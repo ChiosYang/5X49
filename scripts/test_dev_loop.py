@@ -93,10 +93,12 @@ class LoopTests(unittest.TestCase):
     def history(self):
         return json.loads(self.ok("history"))
 
-    def start_args(self, *ids, run="drill"):
+    def start_args(self, *ids, run="drill", delivery="local"):
         queue_blob = self.git("rev-parse", "HEAD:docs/loop-queue.json")
         args = ["start", run, "--owner", self.owner, "--approval", "fixture-user-message-1",
                 "--queue-blob", queue_blob]
+        if delivery is not None:
+            args.extend(["--delivery", delivery])
         for task_id in ids:
             args.extend(["--task", task_id])
         return args
@@ -185,6 +187,57 @@ class LoopTests(unittest.TestCase):
         self.ok(*self.action("next"))
         self.denied(*self.outcome("verify", "T2", self.git("rev-parse", "HEAD"), "out of scope"))
         self.assertEqual(self.status()["active"], "T1")
+
+    def test_default_batch_requires_the_merged_reviewed_pr_on_origin_main(self):
+        base = self.git("rev-parse", "HEAD")
+        self.ok(*self.start_args("T1", "T2", delivery=None))
+        self.assertEqual(self.status()["delivery"], "pull-request")
+        self.ok(*self.action("next"))
+        self.finish_marker("T1")
+        self.ok(*self.action("next"))
+        head = self.marker("T2", "ready")
+        self.check_marker("T2", head, should_pass=True)
+        self.review_marker("T2", head)
+        done = self.outcome("done", "T2", head, "accepted marker")
+        self.denied(*done)
+        merge = self.git("commit-tree", self.git("rev-parse", "HEAD^{tree}"), "-p", base, "-m", "Squash test PR")
+        self.git("update-ref", "refs/remotes/origin/main", base)
+        module = importlib.import_module(f"{__package__}.dev_loop" if __package__ else "dev_loop")
+        args = module.parse_args(["--repo", str(self.root), *done, "--pr", "17"])
+        pr = {"state": "MERGED", "baseRefName": "main", "headRefName": self.git("branch", "--show-current"),
+              "isCrossRepository": False, "headRefOid": head, "mergeCommit": {"oid": merge},
+              "url": "https://github.com/ChiosYang/5X49/pull/17"}
+        with patch.object(module.subprocess, "check_output", return_value=json.dumps(pr)):
+            with self.assertRaisesRegex(ValueError, "on it"):
+                module.execute(args)
+        self.git("update-ref", "refs/remotes/origin/main", merge)
+        for mismatch in ({"state": "OPEN"}, {"headRefOid": base}, {"baseRefName": "other"},
+                         {"isCrossRepository": True}, {"headRefName": "other-branch"}):
+            with self.subTest(mismatch=mismatch), patch.object(
+                    module.subprocess, "check_output", return_value=json.dumps(pr | mismatch)):
+                with self.assertRaises(ValueError):
+                    module.execute(args)
+        with patch.object(module.subprocess, "check_output", return_value=json.dumps(pr)) as lookup:
+            module.execute(args)
+            self.assertIn("github.com/ChiosYang/5X49", lookup.call_args.args[0])
+        self.ok(*self.action("next"))
+        self.assertEqual(self.status()["state"], "finished")
+        self.assertEqual(self.status()["merged_pr"], {"url": pr["url"], "head": head, "merge_commit": merge})
+
+    def test_legacy_start_keeps_local_delivery_on_replay(self):
+        self.ok(*self.start_args("T1"))
+        events = self.history()
+        del events[0]["data"]["run_update"]["delivery"]
+        module = importlib.import_module(f"{__package__}.dev_loop" if __package__ else "dev_loop")
+        self.assertEqual(module.replay(events)["drill"]["delivery"], "local")
+        self.assertNotIn("delivery", events[0]["data"]["run_update"])
+        self.ok(*self.action("next"))
+        done = self.outcome("done", "T1", self.git("rev-parse", "HEAD"), "local task")
+        args = module.parse_args(["--repo", str(self.root), *done, "--pr", "17"])
+        with patch.object(module.subprocess, "check_output") as lookup:
+            with self.assertRaisesRegex(ValueError, "pull-request run"):
+                module.execute(args)
+            lookup.assert_not_called()
 
     def test_dependency_order_and_three_tasks_exhaust_selection(self):
         self.tasks[0]["depends_on"] = ["T2"]

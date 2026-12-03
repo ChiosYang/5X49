@@ -157,13 +157,14 @@ approval for the run and its exact task IDs and criteria. The approved Loop
 may delegate independent read-only review to a subagent. Keep one writer in
 the existing checkout. Worktrees still require task-specific permission.
 
-For a Loop, the delivery steps below stop before merge. Record separate human
-approval for the exact PR and reviewed commit before merging into `main`.
-Release, production deployment, paid services and major architecture changes
-each require explicit approval for that action. A green CI result, an approved
-task, or a completed Goal cannot supply that approval. Stop at any narrower
-boundary in the user's request. Never weaken tests, relax approved acceptance
-criteria, or record unexecuted checks as passing.
+Approving a new Loop batch authorizes the agent to push its task branch to
+`ChiosYang/5X49`, open one PR targeting `main`, and merge the exact reviewed
+head after CI and repository review requirements pass. Follow the delivery
+steps below without another merge prompt. For an explicitly local-only run,
+start with `--delivery local` and finish in the checkout. Honor any narrower
+owner instruction. Release, production deployment, paid services and major
+architecture changes each require separate approval. Never weaken tests,
+relax approved acceptance criteria, or record unexecuted checks as passing.
 
 For a development task the user has authorized, complete the following workflow
 without requesting repeated approval for commit, push, PR creation, or merge:

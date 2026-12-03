@@ -18,6 +18,7 @@ from pathlib import Path, PurePosixPath
 
 MAX_TASKS = 3
 MAX_REPAIRS = 3
+DELIVERY_REPO = "github.com/ChiosYang/5X49"
 TERMINAL = {"finished", "stopped"}
 TASK_COMMANDS = {"test", "verify", "review", "done"}
 CONTROL = {"note", "pause", "block", "stop", "resume", "takeover"}
@@ -112,7 +113,8 @@ def replay(events):
     runs = {}
     for event in events:
         data = event["data"]
-        run = runs.setdefault(event["run"], {"id": event["run"]})
+        # Runs approved before PR delivery was introduced keep their original boundary.
+        run = runs.setdefault(event["run"], {"id": event["run"], "delivery": "local"})
         run.update(copy.deepcopy(data.get("run_update", {})))
         if "task_update" in data:
             run["tasks"][data["id"]].update(data["task_update"])
@@ -215,7 +217,7 @@ def start(args, repo, runs, now):
     return {"approval": args.approval, "run_update": {
         "state": "running", "owner": args.owner, "owners": [args.owner], "active": None,
         "tasks": tasks, "order": list(tasks), "branch": task_branch(repo),
-        "baseline": baseline, "next_base": baseline, "queue_blob": blob,
+        "baseline": baseline, "next_base": baseline, "queue_blob": blob, "delivery": args.delivery,
         "deadline": (now + timedelta(minutes=args.minutes)).isoformat(),
     }}
 
@@ -288,6 +290,19 @@ def task_event(args, repo, run):
                 "completion requires current passing verification and independent review")
         data.update(task_update={"state": "done", "scope_digest": scope_digest(repo, args.rev, item["spec"]["scope"])},
                     run_update={"active": None, "next_base": args.rev})
+        last_task = all(other == task or entry["state"] == "done" for other, entry in run["tasks"].items())
+        if run["delivery"] == "pull-request" and last_task:
+            pr = args.pr_details
+            require(pr and pr.get("state") == "MERGED", "final task needs a merged PR; pass --pr NUMBER")
+            require(pr.get("baseRefName") == "main" and pr.get("isCrossRepository") is False
+                    and pr.get("headRefName") == run["branch"] and pr.get("headRefOid") == args.rev,
+                    "merged PR must target main from the reviewed branch and exact head")
+            merged = (pr.get("mergeCommit") or {}).get("oid")
+            require(merged and ancestor(repo, merged, "refs/remotes/origin/main"),
+                    "fetch origin main and verify the PR merge commit is on it")
+            data["run_update"]["merged_pr"] = {"url": pr["url"], "head": args.rev, "merge_commit": merged}
+        else:
+            require(args.pr is None, "--pr applies only to the last task in a pull-request run")
         return data
     if action == "review":
         require((item["state"] == "verified" or (item["state"] == "reviewed" and args.result == "fail"))
@@ -355,6 +370,10 @@ def parse_args(argv):
             cmd.add_argument("--task", required=True, action="append")
             cmd.add_argument("--queue-blob", required=True, help="exact Git queue blob in the owner's approval")
             cmd.add_argument("--minutes", default=60, type=int)
+            cmd.add_argument("--delivery", choices=("pull-request", "local"), default="pull-request",
+                             help="deliver via a reviewed PR by default; use local for a local-only approval")
+        if name == "done":
+            cmd.add_argument("--pr", type=int, help="merged 5X49 PR number for the final task")
         if name in TASK_COMMANDS:
             cmd.add_argument("id", help="active task id")
             cmd.add_argument("--rev", required=True, help="full verified local commit hash")
@@ -474,6 +493,19 @@ def execute(args):
     uri = db.resolve().as_uri() + ("?mode=ro" if reading else "?mode=rwc")
     connection = sqlite3.connect(uri, uri=True, isolation_level=None, timeout=10)
     try:
+        if args.command == "done":
+            args.pr_details = None
+            if args.pr is not None:
+                run = replay(read_events(connection)).get(args.run)
+                require(run and run["delivery"] == "pull-request" and run["owner"] == args.owner
+                        and run["state"] == "running" and run["active"] == args.id,
+                        "PR lookup requires the active owner and a pull-request run")
+                require(args.pr > 0, "expected a positive PR number")
+                # Resolve the GitHub receipt before taking the SQLite write lock.
+                fields = "url,state,baseRefName,isCrossRepository,headRefName,headRefOid,mergeCommit"
+                args.pr_details = json.loads(subprocess.check_output(
+                    ["gh", "pr", "view", str(args.pr), "--repo", DELIVERY_REPO, "--json", fields],
+                    cwd=repo, timeout=20, text=True, encoding="utf-8"))
         if not reading:
             connection.execute("BEGIN IMMEDIATE")
             connection.execute("""CREATE TABLE IF NOT EXISTS events (
@@ -499,7 +531,7 @@ def execute(args):
 def main(argv=None):
     try:
         print(json.dumps(execute(parse_args(argv)), indent=2, ensure_ascii=True))
-    except (ValueError, OSError, OverflowError, sqlite3.Error, subprocess.CalledProcessError) as error:
+    except (ValueError, OSError, OverflowError, sqlite3.Error, subprocess.SubprocessError) as error:
         print(f"dev-loop: {error}", file=sys.stderr)
         return 1
     return 0

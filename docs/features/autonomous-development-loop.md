@@ -28,7 +28,10 @@ media, raw provider output and environment values out of evidence.
    takes precedence over selecting another one.
 2. The owner approves a unique run name and specific task IDs against the
    identified queue revision, including scope, criteria, checks, budget and
-   independent review. A single message can approve the whole batch. Record
+   independent review. Approval includes automatic PR delivery to
+   `ChiosYang/5X49:main` by default. Pass `--delivery local` for an explicit
+   local-only instruction. The journal freezes this choice at start. Runs
+   created before this setting keep local delivery. Record
    a retrievable message or decision reference. Queue edits, task titles and
    a proposed Goal in this document do not confer approval. If a criterion
    needs changing, stop and send the change to the owner as a new proposal.
@@ -58,7 +61,7 @@ queue, the owner can send this example as a single approval and start command.
 If the reviewed contract has changed since that decision, stop for approval.
 
 ```text
-/goal 我批准启动 5X49 的 docs-run-01，仅执行队列 Git blob fc5c6dfd1a94b0f3a77fe09754be30b7b158fc47 中的 LOOP-01、LOOP-02。依 AGENTS.md 和 Loop 手册按依赖顺序开发、测试、独立审查并记录证据。限时 60 分钟，每项最多三轮修复。两项完成、阻塞或预算耗尽即停止报告。合并 main、发布、部署生产、引入付费服务及重大架构变更须另行批准。
+/goal 我批准启动示例批次 docs-run-example，执行队列 Git blob fc5c6dfd1a94b0f3a77fe09754be30b7b158fc47 中的 LOOP-01、LOOP-02。按依赖开发、测试、独立审查，自动推送任务分支并在 CI 和仓库审查通过后通过 PR 合并到 ChiosYang/5X49 的 main。记录 PR 和合并提交。限时 60 分钟，每项最多三轮修复。合并验证完成、阻塞或超时即停止报告。
 ```
 
 Verify the cited blob with `git rev-parse HEAD:docs/loop-queue.json`.
@@ -74,7 +77,7 @@ initial task checks use root-relative paths.
 | Working → testing → verified | Implement within the approved paths. Commit the task delta on the ordinary branch. Run the frozen commands with `test` on that source. Run any additional applicable AGENTS checks. Keep the command, exit code, observed result and evidence pointer. |
 | Verified → reviewed | A different, read-only subagent or human inspects the base-to-candidate diff, tests and frozen criteria. Use the [project review checklist](../../skills/5x49-review/SKILL.md). Record identity, exact SHA, findings, disposition and a retrievable review reference. If no independent reviewer can participate, block. |
 | Failed verification or review → repair | Record failed checks and findings first. Fix the cause within scope, commit, rerun the checks and obtain independent review on the resulting SHA. Old approval of the code cannot cover a new revision. |
-| Reviewed → done | Link each criterion to observed evidence, recheck the revision and record completion. Call `next` for another approved eligible item or to close the exhausted run. Record subsequent PR CI, human merge authorization and final integration SHA on the PR or in its feature record, linked to the local run ID. |
+| Reviewed → done | Link each criterion to evidence at the reviewed revision. For PR delivery follow the steps below before recording completion. The final task requires a merged PR receipt. Call `next` to select another approved item or close the run. |
 
 The commands below illustrate a passing path. Substitute **actual results**
 before recording review or completion. Write queue checks as individual argv
@@ -94,6 +97,43 @@ python scripts/dev_loop.py review docs-run-01 LOOP-01 --owner chat-A --rev $revi
 python scripts/dev_loop.py done docs-run-01 LOOP-01 --owner chat-A --rev $revision --evidence "Criteria mapped to evidence, remaining limitations"
 python scripts/dev_loop.py next docs-run-01 --owner chat-A
 ```
+
+### Automatic PR delivery
+
+The active Codex agent carries out the following steps for a
+`pull-request` run. A local-only run ends after local verification and review.
+PR delivery requires push access to the task branch, permission to merge a
+ready PR, and an authenticated GitHub CLI for reading the final receipt.
+
+1. After a task passes independent review, check the push URL for `origin`,
+   the branch history and the full PR diff against current `origin/main`.
+   Only the approved batch belongs on this PR. Push the ordinary task branch
+   to `ChiosYang/5X49` and open or reuse its draft PR to `main`. Include the
+   run ID, scope, verification evidence and limitations. Keep local branch
+   deletion disabled until the ledger has accepted the merged PR.
+2. Wait for CI on the pushed revision. Inspect all required checks, including
+   the project's Backend, Frontend and Real API E2E jobs. On failure, record
+   the finding on the active task, repair within its existing budget, retest
+   and obtain a fresh independent review before pushing the new head. If the
+   fix exceeds the active scope, block and record the reason.
+3. After CI passes, record intermediate tasks as done and extend the same PR
+   with the next approved task. Keep the final task open at `reviewed`.
+   Mark the PR ready, verify the reviewed head, green checks, repository
+   review requirements and resolved blocking feedback. A missing check,
+   outstanding required review, conflict or deadline prevents merging.
+4. Merge the ready PR with the expected head SHA, for example
+   `gh pr merge NUMBER --repo github.com/ChiosYang/5X49 --squash --match-head-commit REVIEWED_SHA`.
+   Use regular repository permissions. Keep the local task branch at that
+   SHA. Fetch `origin main`, then add `--pr NUMBER` to the last task's
+   `done` command. The CLI reads the merged PR via authenticated `gh`,
+   checks its repository, branch, base and reviewed SHA, and verifies that
+   its merge commit is on the fetched `origin/main`. The receipt is stored
+   in `status RUN` and `history RUN`. Finish with `next`.
+
+After interruption, inspect the existing PR and current checks before taking
+any external action. If GitHub already merged the exact head, fetch and
+finish recording its receipt. Never push directly to `main`, force-push,
+override protection or leave a deferred merge active after a stop.
 
 Record additional failed verification (e.g. a separate CI result) with
 `verify RUN ID --owner CHAT --rev SHA --result fail --evidence "..."`;
@@ -141,9 +181,8 @@ together, then verify status and history. A clean clone has no local approvals.
 
 - The writer may select named eligible work, implement, run local checks,
   obtain an independent review and repair within the approved limits. Apply
-  repository PR delivery rules where authorized. Get distinct approval for
-  the exact PR/head before merge. Record the decision and recheck CI, review
-  requirements and head at execution. Release, production deployment, new
+  the frozen delivery mode and recheck CI, review requirements and the head
+  at merge time. Release, production deployment, new
   paid services and major architecture changes each require separate approval.
 - Tests and acceptance criteria are part of the contract. Altering a test
   to mask a regression, lowering thresholds, skipping checks, fabricating
