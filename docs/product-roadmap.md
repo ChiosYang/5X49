@@ -1,6 +1,6 @@
 # 5X49 Product Roadmap
 
-- Updated: 2026-10-01
+- Updated: 2026-12-03
 - Product: self-hosted personal cinema knowledge and viewing system
 - Current architecture: Fresh Canonical v1
 
@@ -127,6 +127,43 @@ Publishing accepted inferred edges requires independent judgments and a passing
 run-bound `conclude`. Single-film analysis, Diary, factual Explore, export and
 deterministic local queries can proceed. The [quality summary](quality/analysis-v2-gate-b.md)
 records the development decision and the film API readback.
+
+## December development baseline and next candidate
+
+On 2026-12-03, remote `main` was `512e36e` (PR #75). Since the W11 RC,
+film genealogy gained direction and per-relation sources, cached translations,
+readable suggestions and links to related films already in the library. The
+registered Fresh Canonical migrations now reach v14. The operator runbook
+still describes v1–v6 and the migration guide labels v7 as current. The
+backend regression suite exercises synthetic upgrades from each v1–v13 to
+v14. The published W11 acceptance record applies to its named candidate.
+[Migration registry](../backend/app/migrations/versions/__init__.py) ·
+[Upgrade tests](../backend/test_database_migrations.py) ·
+[RC acceptance record](release-readiness.md)
+
+The baseline CI run passed all three jobs. Backend ran Python 3.13 unittest
+discovery, compilation and script tests. Frontend ran the dependency audit,
+unit tests, lint, typecheck and production build. Real API E2E rendered the
+Compose defaults and ran Chromium against a local FastAPI backend with an
+isolated database and media fixtures. Stable publication separately pushes
+versioned and `latest` images and can push a Git tag. The RC publication path
+pushes versioned images. Neither operation is part of these CI jobs.
+[Baseline CI run](https://github.com/ChiosYang/5X49/actions/runs/46807156724) ·
+[Workflow](../.github/workflows/ci.yml) · [Release entry point](../publish.sh)
+
+| Milestone | Next evidence or decision |
+| --- | --- |
+| Next RC candidate preparation | Proposed **LOOP-01** aligns the migration guide with the registered versions. Proposed **LOOP-02** depends on that guide and reconciles the operator runbook with the tested RC boundary. Both are documentation work awaiting task approval. |
+| W12 Beta readiness | An owner identifies the exact candidate build and reviews its installation and recovery evidence. Independent Alpha participants supply the import and comprehension observations for Gate C and repeat-use evidence for Gate D. |
+| W13–W14 follow-up | Measure returning participants after their individual observation windows, subject to consent. The existing [Beta protocol](beta-validation.md) defines denominators and missing observations. |
+| Inferred graph publication | Keep the independent Gate B scoring and run-bound conclusion with the quality owner. The fourth run's development waiver left the strict gate open. [Gate B evidence](quality/analysis-v2-gate-b.md) |
+
+Previously an operator had to choose a slice from prose, reconstruct its
+dependencies from feature records, select relevant checks and carry the result
+to the next chat. The development loop can carry these steps between approved
+tasks. Release selection, quality judgments and participant evidence still
+need the people named at each milestone. The next public version and date
+remain undecided.
 
 ## Engineering principles
 
