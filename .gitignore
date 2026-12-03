@@ -44,6 +44,8 @@ backend/data/
 plan.md
 .codex
 .plan
+# Checkout-local development Loop journal and SQLite transaction files
+/.dev-loop/
 # Browser verification artifacts (synthetic fixtures only)
 frontend/e2e-artifacts/
 frontend/test-results/
