@@ -36,6 +36,38 @@ class TranslationTests(unittest.TestCase):
         with Session(self.engine) as session:
             return session.exec(select(Job).where(Job.type == tr.WORKFLOW).order_by(Job.created_at.desc())).first()
 
+    def test_unanalyzed_endpoint_reuses_only_contributing_cached_text_without_a_job(self):
+        def mirror():
+            return tr.translation_view(fixtures.ANCESTOR_ID, "zh", 0, enqueue=True)
+
+        rationale = fixtures.AnalysisRuntimeTests._output().assertions[0].rationale
+        with Session(self.engine) as session:
+            session.add(AnalysisTextTranslation(film_id=fixtures.DESCENDANT_ID, locale="zh",
+                        content_hash=tr.canonical_json_hash([tr.VERSION, tr.DEFAULT_MODEL, "rationale", rationale]),
+                        translated_text="另一部电影的译文"))
+            session.commit()
+        self.assertEqual(mirror()["status"], "original")
+        self.assertIsNone(self.job())
+        self.view(enqueue=True)
+        job = self.job()
+
+        def translate(items, locale, model):
+            return tr.TranslationReply(items=[tr.TranslatedItem(index=i["index"], source_language="en",
+                                                               text="共享译文" + str(i["index"])) for i in items])
+        with patch.object(tr, "translate_batch", side_effect=translate) as provider:
+            tr.execute_translation(job.payload, Mock())
+            self.available.return_value = False
+            origin, opposite = self.view(), mirror()
+        self.assertIsNone(opposite["run_id"])
+        self.assertEqual(opposite["status"], "ready")
+        self.assertEqual({key.split(":")[0] for key in opposite["fields"]}, {"relation", "claim"})
+        for slot, value in opposite["fields"].items():
+            self.assertEqual(origin["fields"][slot], value)
+        provider.assert_called_once()
+        with Session(self.engine) as session:
+            self.assertEqual(len(session.exec(select(Job)).all()), 1)
+            self.assertIsNone(session.exec(select(AnalysisRun).where(AnalysisRun.film_id == fixtures.ANCESTOR_ID)).first())
+
     def test_dedupe_cache_privacy_original_and_content_invalidation(self):
         self.assertEqual(self.view()["status"], "missing")
         self.assertIsNone(self.job())

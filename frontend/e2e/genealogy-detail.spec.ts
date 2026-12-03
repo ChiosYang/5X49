@@ -36,6 +36,10 @@ for (const locale of ["zh", "en"] as const) {
         const laterTitle = locale === "zh" ? "A Better Tomorrow（2010）" : "A Better Tomorrow (2010)";
         await visit(films.remake_2010);
         const originalLink = detail.getByRole("heading").getByRole("link", { name: originalTitle, exact: true });
+        await expect(detail.getByText(copy.fromFilm.replace("{film}", originalTitle), { exact: true })).toBeVisible();
+        await expect(detail.getByText("Fixture analysis for the film detail page.", { exact: true })).toBeVisible();
+        await expect(detail.getByText("Catalog note for this relationship.", { exact: true })).toBeVisible();
+        expect(await (await request.get(`${process.env.E2E_BACKEND}/films/${films.remake_2010}/analysis`)).json()).toBeNull();
         await expect(originalLink).toHaveAttribute("href", `${libraryPath}/${films.eval_a_better_tomorrow_1986}`);
         await originalLink.focus();
         await page.keyboard.press("Enter");
@@ -55,8 +59,8 @@ for (const locale of ["zh", "en"] as const) {
         await expect(overlayLink).toBeFocused();
         await visit(films.eval_a_better_tomorrow_1986);
         const remakeTitle = locale === "zh"
-          ? "A Better Tomorrow（2010）翻拍自英雄本色（1986）"
-          : "A Better Tomorrow (2010) is a remake of 英雄本色 (1986)";
+          ? "英雄本色（1986）后来被翻拍为A Better Tomorrow（2010）"
+          : "英雄本色 (1986) was later remade as A Better Tomorrow (2010)";
         const remake = detail.getByRole("article").filter({ has: page.locator("h4", { hasText: remakeTitle }) });
         await expect(remake.getByRole("heading").getByRole("link", { name: laterTitle, exact: true }))
           .toHaveAttribute("href", `${libraryPath}/${films.remake_2010}`);

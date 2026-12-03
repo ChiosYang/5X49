@@ -153,6 +153,19 @@ relationship direction. External films, unresolved references and concepts
 remain text. Returning to the source detail restores the originating card and
 its keyboard focus, including when browsing from the library overlay.
 
+Both films' detail pages show the same stored assertion. Each page describes
+the relationship from the current film's perspective and identifies the other
+film when its analysis contributed the relationship. Reading from a film with
+no analysis of its own reuses cached rationale and source translations and
+shows the original for uncached fields. Corrections and rejections affect
+the shared assertion. Hiding remains local to the profile and film.
+
+The bilingual browser suite checks the 2010 remake without a local analysis at
+390px and 1280px. On a separate copy of the fourth live run, the remake displayed
+the 1986 film's cached Chinese rationale and supporting claim with provider
+access disabled. Following the link showed the same assertion from the original
+film's perspective, and returning restored focus to the original link.
+
 ## Remaining risks
 
 - The [Gate B quality record](../quality/analysis-v2-gate-b.md) documents live

@@ -374,6 +374,14 @@
       "HAS_VISUAL_STYLE": "<subject></subject>采用了<object></object>的视觉风格",
       "HAS_MICRO_GENRE": "<subject></subject>属于“<object></object>”这一微类型"
     },
+    "incomingStatements": {
+      "REMAKE_OF": "<subject></subject>后来被翻拍为<object></object>",
+      "INFLUENCED_BY": "<subject></subject>影响了<object></object>",
+      "ADAPTED_FROM": "<object></object>改编自<subject></subject>",
+      "VISUALLY_SIMILAR_TO": "<subject></subject>与<object></object>在视觉上相似"
+    },
+    "fromFilm": "来自《{film}》的 AI 分析",
+    "fromBothFilms": "本片与《{film}》的 AI 分析均提到了这条关系",
     "referenceHelp": "将未解析引用关联到已有对象。此操作不会创建关系，也不会将证据标记为有效。",
     "title": "电影谱系",
     "hide": "隐藏这条关系",
@@ -1098,6 +1106,7 @@
     "showTranslation": "查看译文",
     "translating": "正在翻译，当前显示原文。",
     "translationFallback": "翻译暂不可用，当前显示原文。",
+    "partialTranslation": "部分内容暂时只有原文。",
     "retryTranslation": "重试翻译",
     "bilingualTerm": "{term}（{original}）",
     "generatedBy": "生成模型 · {model}",

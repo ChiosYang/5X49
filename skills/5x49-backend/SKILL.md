@@ -490,6 +490,7 @@ TMDB 功能需要 `TMDB_API_KEY` 环境变量或托管设置；读取设置只�
 - `GET /films/{film_id}/analysis-translation/{locale}?offset=0` 读取当前分析与对应复核页的展示文本。支持 `zh`、`en`，返回运行 ID、地区片名、状态和含原文的译文。
 - `missing` 时向同一地址发起 `POST`，`pending` 时轮询 GET。失败后用户可用 `retry=true` 明确重试。`original` 使用原文，`ready` 使用匹配原文和运行的译文，`failed`、`unavailable` 回退原文。
 - 译文按影片、语言、模型、提示词版本及原文内容持久缓存。复核写入仍使用原有关系 ID 和 revision，来源仍使用原始网页标题和 URL。
+- 只有共享关系可读时，`run_id` 为 null。理由与来源说明复用贡献影片的匹配译文，缺少缓存的字段显示原文，读取共享关系无需调用模型。
 
 ### 本地审核与纠错
 
@@ -497,6 +498,7 @@ TMDB 功能需要 `TMDB_API_KEY` 环境变量或托管设置；读取设置只�
   `relations`、`reviews` 和 `next_offset`，包含拒绝记录与用户修正关系；最大页长 100。
   `visible_relation_count` 统计所有页中当前可见的待确认和已接受关系。关系返回 `source_scope` 和个人显示偏好 `hidden`。
   当关系目标是片库中可见的影片时，`target.in_library` 为真，可按 `target.entity_id` 打开影片详情。
+  同一条影片间关系可从两端读取，ID 相同，方向相对当前影片。 `analysis_film_ids` 列出贡献该关系的影片。纠正和拒绝在两端生效，隐藏偏好按影片保存。
   每条关系的 `evidence` 提供当前关联的 `id`、`source_title`、`source_uri`、`claim` 和已记录的 `stances`。
 - `PUT /films/{film_id}/assertions/{assertion_id}/visibility` 接收当前 `revision` 和布尔值 `hidden`，用于隐藏或恢复显示。审核决定和事实图谱仍按原有规则读取。
 - 每条记录包含 `revision`；写入前读取当前记录，过期版本返回 `409 stale_review`。

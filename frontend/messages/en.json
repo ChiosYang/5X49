@@ -374,6 +374,14 @@
       "HAS_VISUAL_STYLE": "<subject></subject> uses the visual style <object></object>",
       "HAS_MICRO_GENRE": "<subject></subject> belongs to the microgenre <object></object>"
     },
+    "incomingStatements": {
+      "REMAKE_OF": "<subject></subject> was later remade as <object></object>",
+      "INFLUENCED_BY": "<subject></subject> influenced <object></object>",
+      "ADAPTED_FROM": "<subject></subject> was adapted into <object></object>",
+      "VISUALLY_SIMILAR_TO": "<subject></subject> and <object></object> share visual similarities"
+    },
+    "fromFilm": "From the AI analysis of {film}",
+    "fromBothFilms": "The AI analyses of this film and {film} both identified this relationship",
     "referenceHelp": "Link this unresolved reference to an existing entity. This does not create a relationship or validate its evidence.",
     "title": "Film genealogy",
     "hide": "Hide relationship",
@@ -1098,6 +1106,7 @@
     "showTranslation": "Show translation",
     "translating": "Translating. Showing the original text.",
     "translationFallback": "Translation unavailable. Showing the original text.",
+    "partialTranslation": "Some fields are available only in their original language.",
     "retryTranslation": "Retry translation",
     "bilingualTerm": "{term} ({original})",
     "generatedBy": "Model · {model}",
