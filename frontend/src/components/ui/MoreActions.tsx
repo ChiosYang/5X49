@@ -55,8 +55,17 @@ export default function MoreActions({ label, modalOpen, compact = false, handleN
         requestAnimationFrame(() => panel.current?.querySelector<HTMLButtonElement>("button:not([disabled])")?.focus());
       }
     }}>
-      <IconButton ref={trigger} aria-label={label} title={label} variant={compact ? "ghost" : "secondary"} className="rounded-full" aria-expanded={open} aria-controls={id}
-        onClick={() => setOpen((value) => !value)} icon={<MoreHorizontal className="h-4 w-4 shrink-0" />} />
+      <IconButton
+        ref={trigger}
+        aria-label={label}
+        title={label}
+        variant={compact ? "ghost" : "secondary"}
+        className={compact ? "h-9 w-9 rounded-full border border-transparent text-ink-subtle hover:border-line hover:bg-surface-raised hover:text-ink" : "rounded-full"}
+        aria-expanded={open}
+        aria-controls={id}
+        onClick={() => setOpen((value) => !value)}
+        icon={<MoreHorizontal className="h-4 w-4 shrink-0" />}
+      />
       <div ref={panel} id={id} role="group" aria-label={label} onClick={(event) => {
         if ((event.target as HTMLElement).closest("[data-more-close]")) {
           if (panel.current?.contains(document.activeElement)) trigger.current?.focus({ preventScroll: true });
