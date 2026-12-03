@@ -2,7 +2,7 @@
 
 import { Loader2, Network } from "lucide-react";
 import { useTranslations } from "next-intl";
-import { useSWRConfig } from "swr";
+import useSWR, { useSWRConfig } from "swr";
 import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/Button";
@@ -24,6 +24,12 @@ export default function MovieAnalysisSection({
   const { mutate } = useSWRConfig();
   const { data: film = initialFilm } = useFilm(filmId, initialFilm);
   const { data: analysis, error } = useFilmAnalysis(filmId);
+  const { data: reviewSummary } = useSWR<{
+    relations: unknown[];
+    reviews: unknown[];
+    visible_relation_count: number;
+    next_offset: number | null;
+  }>(API.filmAnalysisReview(filmId, 0));
   const { trigger: analyze, isMutating } = useAnalyzeFilm(filmId);
   const { data: workflows } = useWorkflows();
   const { upsertWorkflow } = useWorkflowCache();
@@ -63,21 +69,26 @@ export default function MovieAnalysisSection({
   };
 
   const hasAnalysis = Boolean(analysis);
+  const hasSharedContent = Boolean(
+    reviewSummary &&
+      (reviewSummary.relations.length > 0 || reviewSummary.reviews.length > 0 || reviewSummary.next_offset != null),
+  );
+  const expanded = hasAnalysis || hasSharedContent;
 
   return (
     <section
       id="film-analysis"
       tabIndex={-1}
       className={
-        hasAnalysis
+        expanded
           ? "space-y-8 border-b border-line-strong px-8 py-12 md:px-16 md:py-14"
           : "space-y-4 border-b border-line-strong px-8 py-7 md:px-16 md:py-8"
       }
     >
-      <div className={hasAnalysis ? "flex flex-wrap items-end justify-between gap-6 border-b border-line-strong pb-6" : "flex flex-wrap items-center justify-between gap-4"}>
-        <div className={hasAnalysis ? undefined : "flex flex-wrap items-center gap-x-5 gap-y-2"}>
-          <h2 className={hasAnalysis ? "type-section-title text-ink" : "text-lg font-semibold tracking-tight text-ink"}>{t("title")}</h2>
-          {!hasAnalysis && !error && (
+      <div className={expanded ? "flex flex-wrap items-center justify-between gap-6 border-b border-line pb-6" : "flex flex-wrap items-center justify-between gap-4"}>
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+          <h2 className={expanded ? "type-section-title text-ink" : "text-lg font-semibold tracking-tight text-ink"}>{t("title")}</h2>
+          {(!expanded || running) && !error && (
             <div className="flex items-center gap-2 text-ink-subtle">
               {running ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Network className="h-3.5 w-3.5" />}
               <span className="type-meta">{running ? t("analyzing") : t("pendingStatus")}</span>
