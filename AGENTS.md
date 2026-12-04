@@ -150,21 +150,33 @@ explicitly requests it, including by invoking an applicable workflow Skill.
 ### Delivery for user-authorized development tasks
 
 For an Autonomous Development Loop, use the [Loop protocol](docs/features/autonomous-development-loop.md)
-and [candidate queue](docs/loop-queue.json). Read the journal with
-`python scripts/dev_loop.py status` before acting. A roadmap entry, queue
-entry, or previous run grants no authority to start a new run. Obtain human
-approval for the run and its exact task IDs and criteria. The approved Loop
-may delegate independent read-only review to a subagent. Keep one writer in
-the existing checkout. Worktrees still require task-specific permission.
+and [candidate queue](docs/loop-queue.json) (or an approved external `--queue-file`).
+Inspect status and eligibility with `python scripts/dev_loop.py status` and
+`python scripts/dev_loop.py plan` before acting; inspect captured failure/review
+logs with `python scripts/dev_loop.py logs` and render PR-ready summaries with
+`python scripts/dev_loop.py summary`. A roadmap entry, queue entry, or previous
+run grants no authority to start a new run. Obtain human approval for the run
+and its exact task IDs, queue blob, delivery mode, and criteria. Prefer
+harness-executed independent read-only review (`review-exec`) and automated
+batch orchestration (`python scripts/dev_loop.py run`) where a worker/reviewer
+adapter is configured; manual `review` remains available for subagent or human
+reviews unless `--require-executed-review` is frozen at start. Keep one writer
+in the existing checkout. Worktrees still require task-specific permission.
 
 Approving a new Loop batch authorizes the agent to push its task branch to
-`ChiosYang/5X49`, open one PR targeting `main`, and merge the exact reviewed
-head after CI and repository review requirements pass. Follow the delivery
+`ChiosYang/5X49`, open one PR targeting `main`, verify required CI checks
+(`Backend`, `Frontend`, `Real API E2E`) via `deliver-check`, and merge the exact
+reviewed head after CI and repository review requirements pass. Batch PR runs
+default to running local checks and independent review per task and pushing for
+GitHub CI once at batch completion (`--ci-strategy batch`). Follow the delivery
 steps below without another merge prompt. For an explicitly local-only run,
-start with `--delivery local` and finish in the checkout. Honor any narrower
-owner instruction. Release, production deployment, paid services and major
-architecture changes each require separate approval. Never weaken tests,
-relax approved acceptance criteria, or record unexecuted checks as passing.
+start with `--delivery local` and finish in the checkout (unmerged local
+completions can later be promoted into a `pull-request` run when absent from
+`HEAD`/`origin/main`). Honor any narrower owner instruction. Release, production
+deployment, paid services and major architecture changes each require separate
+approval. Never weaken tests, relax approved acceptance criteria, touch
+forbidden files (`.env*`, databases, media), or record unexecuted checks as
+passing.
 
 For a development task the user has authorized, complete the following workflow
 without requesting repeated approval for commit, push, PR creation, or merge:
