@@ -100,6 +100,15 @@ class AnalysisCompletion:
 
 
 class AnalysisRuntimePersistence:
+    def snapshot(self, session, film_id, provider, model, prompt_version):
+        analysis_input = self.build_input(session, film_id)
+        dimensions = dict(film_id=film_id, analysis_kind=ANALYSIS_KIND, provider=provider, model=model,
+                          prompt_version=prompt_version, schema_version=ANALYSIS_SCHEMA_VERSION,
+                          resolver_version=ANALYSIS_RESOLVER_VERSION, policy_version=ANALYSIS_POLICY_VERSION,
+                          app_version=ANALYSIS_APP_VERSION,
+                          input_hash=canonical_json_hash(analysis_input.model_dump(mode="json")))
+        return analysis_input, dimensions
+
     def start(
         self,
         session: Session,
@@ -112,20 +121,8 @@ class AnalysisRuntimePersistence:
     ) -> AnalysisStart:
         if session.get(Film, film_id) is None:
             raise AnalysisRuntimeError("Film does not exist")
-        analysis_input = self.build_input(session, film_id)
-        input_hash = canonical_json_hash(analysis_input.model_dump(mode="json"))
-        dimensions = dict(
-            film_id=film_id,
-            analysis_kind=ANALYSIS_KIND,
-            provider=provider,
-            model=model,
-            prompt_version=prompt_version,
-            schema_version=ANALYSIS_SCHEMA_VERSION,
-            resolver_version=ANALYSIS_RESOLVER_VERSION,
-            policy_version=ANALYSIS_POLICY_VERSION,
-            app_version=ANALYSIS_APP_VERSION,
-            input_hash=input_hash,
-        )
+        analysis_input, dimensions = self.snapshot(session, film_id, provider, model, prompt_version)
+        input_hash = dimensions["input_hash"]
         idempotency_key = analysis_run_idempotency_key(**dimensions)
         latest_first = (AnalysisRun.updated_at.desc(), AnalysisRun.id.desc())
         run = session.exec(select(AnalysisRun).filter_by(**dimensions).order_by(*latest_first)).first()

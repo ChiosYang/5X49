@@ -56,6 +56,8 @@ class AnalysisService:
         try:
             self._progress(ctx, "build_input", "Building Canonical analysis input")
             configuration = self.historian.analysis_configuration()
+            if ctx is not None and hasattr(ctx, "check_configuration"):
+                ctx.check_configuration(configuration)
             job_id = self._job_id(ctx, film_id)
             with Session(self.database_engine) as session:
                 start = analysis_runtime_persistence.start(

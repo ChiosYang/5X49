@@ -58,7 +58,7 @@ PROJECTION_VERSIONS = {
     "explore_films": "factual-explore-film.v1",
     "explore_facets": "factual-explore-facet.v1",
     "graph_nodes": "graph-node.v1",
-    "graph_edges": "graph-edge.v1",
+    "graph_edges": "graph-edge.v2",
 }
 _TABLES = {
     "cinema_dna": CinemaDnaFilmReadModel,
@@ -383,19 +383,17 @@ class ProjectionCoordinator:
                 .where(AssertionProvenance.assertion_id == assertion.id)
                 .where(AssertionProvenance.superseded_at.is_(None))
             ).all()
-            evidence_count = len(
-                session.exec(
-                    select(AssertionEvidence.id)
-                    .where(AssertionEvidence.assertion_id == assertion.id)
-                    .where(AssertionEvidence.link_status == "active")
-                ).all()
-            )
+            stances = dict(session.exec(select(AssertionEvidence.stance, func.count())
+                .where(AssertionEvidence.assertion_id == assertion.id, AssertionEvidence.link_status == "active")
+                .group_by(AssertionEvidence.stance)).all())
             payload = {
                 "assertion_id": assertion.id,
                 "review_status": assertion.review_status,
+                "review_method": assertion.review_method,
                 "source_scope": assertion.source_scope,
                 "source_kinds": sorted({item.origin_kind for item in provenances}),
-                "evidence_count": evidence_count,
+                "evidence_count": sum(stances.values()),
+                "evidence_stances": stances,
                 "conflicted": False,
             }
             self._upsert_graph_edge(

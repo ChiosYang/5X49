@@ -7,6 +7,7 @@ from typing import Callable
 
 from app.services.event_bus import library_event_bus
 from app.services.analysis import analysis_service
+from app.services.genealogy_batch import execute as execute_genealogy_batch
 from app.services.analysis_translation import execute_translation
 from app.services.external_scores import external_score_service
 from app.services.library import library_manager
@@ -448,6 +449,7 @@ JOB_HANDLERS: dict[str, Callable[[dict, object], dict]] = {
     "organizer.organize_root": organize_root,
     "organizer.confirm_root_video": confirm_root_video,
     "analysis.analyze_film": analyze_film,
+    "analysis.genealogy_batch": execute_genealogy_batch,
     "analysis.translate_film": execute_translation,
     "external_scores.refresh_film": refresh_film_external_scores,
     "external_scores.refresh_library": refresh_library_external_scores,

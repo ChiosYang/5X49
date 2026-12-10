@@ -47,6 +47,16 @@ export function isFilmGraphCacheKey(key: unknown, filmId?: string): boolean {
   return /^\/api\/films\/[^/]+\/graph(?:\?.*)?$/.test(url);
 }
 
+export function isGlobalGraphCacheKey(key: unknown): boolean {
+  const url = Array.isArray(key) ? key[0] : key;
+  return typeof url === "string" && /^\/api\/graph\/(?:explore|path|films)(?:\?.*)?$/.test(url);
+}
+
+export function isAffectedGraphCacheKey(key: unknown, filmId?: string): boolean {
+  // Either endpoint or an intermediate film can affect any cached search.
+  return isGlobalGraphCacheKey(key) || isFilmGraphCacheKey(key, filmId);
+}
+
 export function filterFilmGraph(
   graph: FilmGraphView,
   requestedFilter: GraphLayerFilter,

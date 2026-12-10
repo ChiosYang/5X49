@@ -29,6 +29,16 @@ GENEALOGY_SOURCE_KINDS = FACTUAL_SOURCE_KINDS | {"analysis_run"}
 class GraphQueryService:
     """Serve a bounded one-hop film graph exclusively from synchronous read models."""
 
+    def explore(self, seed_id, mode, relations, hops, node_limit, edge_limit):
+        from app.services.global_graph import GraphReader, query_budget
+        with Session(engine) as session, query_budget(session):
+            return GraphReader(session, mode, relations).run("explore", seed_id, hops, node_limit, edge_limit)
+
+    def paths(self, from_film_id, to_film_id, mode, relations, hops, k):
+        from app.services.global_graph import GraphReader, query_budget
+        with Session(engine) as session, query_budget(session):
+            return GraphReader(session, mode, relations).run("paths", from_film_id, to_film_id, hops, k)
+
     def get_film_graph(self, film_id: str, *, include_genealogy: bool = False) -> dict[str, Any] | None:
         with Session(engine) as session:
             self._require(session, "graph_nodes")

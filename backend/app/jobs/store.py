@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from typing import Optional
 from uuid import uuid4
 
-from sqlalchemy import or_
+from sqlalchemy import and_, or_, update
 from sqlmodel import Session, select, delete
 
 from app.database import engine
@@ -86,13 +86,11 @@ class JobStore:
             if not job:
                 return None
 
-            job.status = "running"
-            job.attempts += 1
-            job.started_at = now
-            job.updated_at = now
-            job.error = None
-            job.cancel_requested = False
-            session.add(job)
+            claimed = session.execute(update(Job).where(Job.id == job.id, Job.status == "queued",
+                Job.cancel_requested.is_(False)).values(status="running", attempts=Job.attempts+1,
+                started_at=now, updated_at=now, error=None))
+            if claimed.rowcount != 1:
+                return None
             session.commit()
             session.refresh(job)
             return job.model_dump()
@@ -201,9 +199,13 @@ class JobStore:
         now = utc_now_iso()
         updated = 0
         with Session(engine) as session:
-            statement = select(Job).where(Job.status == "running")
+            statement = select(Job).where(or_(Job.status == "running", and_(
+                Job.status == "cancelling", Job.type == "analysis.genealogy_batch")))
             for job in session.exec(statement).all():
-                if job.attempts < job.max_attempts:
+                if job.type == "analysis.genealogy_batch" and (job.cancel_requested or job.status == "cancelling"):
+                    job.status = "cancelled"
+                    job.finished_at = now
+                elif job.attempts < job.max_attempts:
                     job.status = "queued"
                     job.error = "Interrupted by backend restart"
                 else:
