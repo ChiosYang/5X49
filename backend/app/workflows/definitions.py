@@ -59,6 +59,7 @@ WORKFLOW_DEFINITIONS = {
         ),
         _definition("external_scores.refresh_film", "resolve_subject", "fetch", "persist", "finalize"),
         _definition("analysis.translate_film", "translate", max_attempts=1),
+        _definition("analysis.genealogy_batch", "finalize", max_attempts=1),
         _definition("external_scores.refresh_library", "resolve_subject", "fetch", "persist", "finalize"),
     )
 }

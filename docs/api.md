@@ -596,6 +596,69 @@ expose canonical `subject_id`/`object_id`, `source_scope` (`factual`, `curated`
 or `inferred`), `review_status` (`accepted` or `proposed`), public `source_kinds`,
 active Evidence count and conflict state, never internal provenance references.
 
+## Global film connections
+
+These local reads use `global-genealogy.v1`. They do not invoke an analysis
+provider. Film Detail and Explore remain the entry points. User validation
+and the strict Gate B conclusion are unchanged.
+
+| Endpoint | Input and result |
+| --- | --- |
+| `GET /graph/films` | Optional title substring `q` (up to 80 characters). Returns up to 25 owned, visible film choices in title and ID order. |
+| `GET /graph/explore` | Required `seed_id` of a film, person or concept. `hops` is 1–2 (default 1), `node_limit` 2–64 (default 40), `edge_limit` 1–96 (default 64). Returns nodes and canonically directed edges. |
+| `GET /graph/path` | Required distinct `from_film_id` and `to_film_id`. `max_hops` is 1–6 (default 4) and `k` 1–5 (default 3). Returns ranked simple paths, ordered nodes, traversal direction, cost factors and the destination detail link where available. |
+
+Both graph queries accept repeated `relation` filters for graph predicates
+and `source_mode` of `facts`, `reviewed` (default) or `preview`. The first
+shows selected credits and accepted factual genre. The second adds accepted
+genealogy with a recorded user review. Explicit preview also admits proposed
+inferred genealogy with active model provenance. Without a provider key the
+effective mode is `facts`. Both requested and effective modes are returned.
+A hide at either incident film suppresses that assertion throughout the search.
+Superseded, rejected and unresolved relationships cannot connect a path.
+Evidence summaries report active links by stance and public provenance kinds.
+
+Ordering uses positive additive costs. Each hop starts at 100, with trust
+penalties of 0 for facts, 12 for reviewed genealogy and 180 for proposals.
+Leaving an intermediate node adds `round(70 × log2(max(1, visible_degree)))`.
+Entering an owned, navigable film subtracts 10 and watched status subtracts
+another 5. These adjustments do not change the edge's source or predicate.
+Equal totals use the sequence of stable edge IDs. Reverse traversal preserves
+the original subject and object.
+
+Each request reads at most 24 visible neighbours per direction and one
+lookahead per direction. A request expands at most 64 nodes and generates at
+most 2,048 path states. SQLite receives an additional instruction budget.
+Filtered degree is a lower bound when adjacency is capped. Inspect
+`degree_capped`, `limits`, `stats` and `truncated` before treating a ranking
+as exhaustive. An empty path result distinguishes `no_path` within the
+requested depth, `insufficient_graph_data` at an endpoint and `truncated`.
+Unknown endpoints return 404 and stale projections return 503.
+
+### Explicit batch analysis
+
+`POST /graph/analysis-batches/preview` takes a required `max_films` of 1–8
+and either distinct `film_ids` or one `collection` with a `kind` and `key`.
+Supported kinds are director, person, genre, country and decade. Director
+selection uses directing credits only. An oversized collection returns 422
+with `batch_budget_exceeded`. A preview never starts work. It returns film
+IDs and titles, current analyses to skip, provider, model, maximum potential
+film count, an unknown-cost indicator and a `preview_hash`.
+
+After confirmation, `POST /graph/analysis-batches` takes the same selection,
+its `preview_hash` and a UUID `request_id`. A new request returns 202 and
+`workflow_id`. Repeat the identical request to retrieve the same workflow,
+including after completion. Changed previews or reused IDs with changed
+contents return 409. Without a key the preview carries `analysis_key_missing`
+and submission returns 503. Exact charges depend on provider usage.
+
+Read `GET /workflows/{workflow_id}` for per-film steps and safe failure codes.
+Cancellation and retry use the existing workflow endpoints. Cancellation is
+cooperative between analysis stages and films. It cannot recall an in-flight
+provider request. A partial failure keeps completed steps and allows the
+remaining films to finish. An explicit retry preserves successes and skips.
+No graph read or application startup schedules a batch.
+
 ## Factual Explore
 
 ### Addressable local collections

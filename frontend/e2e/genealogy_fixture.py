@@ -11,6 +11,29 @@ from app.models import utc_now_iso
 from app.services.analysis import AnalysisService
 
 
+_batch_patches = None
+
+
+def set_batch_fixture(film_id):
+    from contextlib import ExitStack
+    from unittest.mock import patch
+    from app.services import genealogy_batch
+    global _batch_patches
+    if _batch_patches is not None:
+        _batch_patches.close()
+        _batch_patches = None
+    if film_id:
+        output = AnalysisV2Output.model_validate(dict(subject_film_id=film_id,
+            summary="Offline batch acceptance.", assertions=[], unresolved_references=[]))
+        historian = gate_b._FixtureHistorian("offline-batch-fixture", output)
+        service = AnalysisService(database_engine=engine, historian=historian,
+                                  evidence=gate_b._FixtureEvidence(), tmdb=gate_b._UnconfiguredTMDB())
+        _batch_patches = ExitStack()
+        _batch_patches.enter_context(patch.object(genealogy_batch, "_configuration", historian.analysis_configuration))
+        _batch_patches.enter_context(patch.object(genealogy_batch, "analysis_service", service))
+    return {"fixture_active": bool(film_id)}
+
+
 def seed_genealogy_details():
     fixture = Path(gate_b.__file__).resolve().parents[2] / "fixtures/analysis_v2/gate-b-v1.json"
     dataset = gate_b.load_dataset(fixture)

@@ -7,6 +7,7 @@ import { fetcher, responseError } from "@/lib/fetcher";
 import { refreshViewingReadCaches } from "@/lib/viewing-write";
 import { isDnaCacheKey } from "@/lib/cinema-dna";
 import { isMetadataReadCache } from "@/lib/film-metadata";
+import { isGlobalGraphCacheKey } from "@/lib/film-graph";
 import { notifyExploreWrite } from "@/lib/explore-refresh";
 import type {
   FilmAnalysisView,
@@ -134,6 +135,7 @@ export async function invalidateViewingCaches(filmId: string, cacheKeys?: Iterab
     const directKeys = new Set([API.filmViewings(filmId), API.filmProfileState(filmId), API.libraryFilm(filmId), API.libraryFilms()]);
     const keys = [...cacheKeys].filter((key) => directKeys.has(key) || key.startsWith(`${API.libraryFilmPage()}?`)
       || (metadata && isMetadataReadCache(key))
+      || isGlobalGraphCacheKey(key)
       || isDnaCacheKey(key, API.cinemaDna())
       || key === API.profileViewings() || key.startsWith(`${API.profileViewings()}?`));
     // SWR revalidation resolves with stale data on HTTP errors. Supply an explicit
@@ -145,6 +147,7 @@ export async function invalidateViewingCaches(filmId: string, cacheKeys?: Iterab
   }
   await Promise.all([
     mutate((key) => isDnaCacheKey(key, API.cinemaDna()), undefined, { revalidate: true }),
+    mutate(isGlobalGraphCacheKey, undefined, { revalidate: true }),
     mutate(API.filmViewings(filmId)),
     mutate(API.filmProfileState(filmId)),
     mutate(API.libraryFilm(filmId)),

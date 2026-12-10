@@ -98,7 +98,8 @@ export default function CollectionBrowse({ catalog, locale, category = "all", of
   }
   return <div className="page-x min-h-screen bg-canvas pb-24 pt-32 text-ink md:pt-36">
     <header className="flex flex-col gap-4 border-b border-line pb-8 lg:flex-row lg:items-start lg:justify-between lg:gap-8">
-      <h1 className="type-display-editorial shrink-0">{t("homeTitle")}</h1>
+      <div><h1 className="type-display-editorial shrink-0">{t("homeTitle")}</h1>
+        <Link href="/explore/graph" className="focus-ring mt-3 inline-block underline underline-offset-4">{t("graphLink")}</Link></div>
       <div className="w-full lg:max-w-xl lg:pt-3">
         <UnifiedSearchInput />
       </div>

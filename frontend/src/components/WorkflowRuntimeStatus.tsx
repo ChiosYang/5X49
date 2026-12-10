@@ -13,6 +13,8 @@ import type { WorkflowRunView } from "@/types/movie";
 import { useSettingsScanGuard } from "@/hooks/useSettingsScanGuard";
 import { settingsScanBlocked } from "@/lib/settings-scan-guard";
 import { isLibraryScanWorkflow } from "@/lib/workflow-status";
+import { useSWRConfig } from "swr";
+import { isGlobalGraphCacheKey } from "@/lib/film-graph";
 
 const TERMINAL_STATUSES = new Set(["succeeded", "failed", "cancelled"]);
 const WORKFLOW_EVENTS = [
@@ -34,6 +36,7 @@ export function workflowLabel(type: string, translate: (key: string) => string) 
     "organizer.organize_root": "types.rootOrganization",
     "organizer.confirm_root_video": "types.rootConfirmation",
     "analysis.analyze_film": "types.filmAnalysis",
+    "analysis.genealogy_batch": "types.graphBatch",
     "analysis.translate_film": "types.filmTranslation",
     "external_scores.refresh_film": "types.scoreRefresh",
     "external_scores.refresh_library": "types.scoreRefresh",
@@ -75,6 +78,7 @@ function progressPercent(workflow: WorkflowRunView) {
 }
 
 export default function WorkflowRuntimeStatus() {
+  const { mutate } = useSWRConfig();
   const t = useTranslations("WorkflowStatus");
   const scanBlocked = useSettingsScanGuard();
   const { data: workflows = [], error: loadError } = useWorkflows();
@@ -102,6 +106,7 @@ export default function WorkflowRuntimeStatus() {
       if (refreshTimer.current) window.clearTimeout(refreshTimer.current);
       refreshTimer.current = window.setTimeout(() => {
         refreshWorkflows();
+        void mutate(isGlobalGraphCacheKey, undefined, { revalidate: true }).catch(() => undefined);
       }, 750);
     };
 
@@ -127,7 +132,7 @@ export default function WorkflowRuntimeStatus() {
       WORKFLOW_EVENTS.forEach((eventName) => eventSource.removeEventListener(eventName, handleWorkflowEvent));
       eventSource.close();
     };
-  }, [refreshWorkflows, upsertWorkflow]);
+  }, [refreshWorkflows, upsertWorkflow, mutate]);
 
   useEffect(() => {
     if (!open) return;

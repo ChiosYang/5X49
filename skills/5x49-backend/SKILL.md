@@ -354,6 +354,16 @@ curl -s -X POST http://127.0.0.1:8000/library/items/lib_0123456789abcdef01234567
   `include_genealogy=true`（`graph-visibility.v2`）分层附带已解析的 `curated`
   与有效 `inferred` 电影谱系边（携带 `source_scope` 与 `review_status`，并在服务端
   过滤已拒绝和按片隐藏的关系）。
+- 全库局部图谱可用 `GET /graph/explore?seed_id=…&hops=1`。两片连接用
+  `GET /graph/path?from_film_id=…&to_film_id=…&max_hops=4&k=3`。
+  `facts` 仅含事实，默认 `reviewed` 加入人工接受的谱系，`preview` 需要显式选择。
+  无密钥时降级为事实。沿任一方向都尊重两端的隐藏记录。
+  读取逐跳成本、来源、证据摘要、方向和 `truncated`，不要把共用类型解释为历史影响。
+- 批量分析先 `POST /graph/analysis-batches/preview`，传明确的 `film_ids`
+  或单个 `collection` 和 `max_films`（1–8）。核对跳过项、模型和费用提示后，
+  提交到 `POST /graph/analysis-batches`，附同一选择、`preview_hash` 与
+  UUID `request_id`。沿 `workflow_id` 查看每片结果、取消或重试。
+  不自动扩大选片，不为浏览图谱启动模型。
 - `POST /library/scan` 与 `/library/reconcile` 返回 queued Job。
 - `POST /library/scan-folder?folder_path=...` 只允许媒体根内目标。
 - `GET /library/missing` 返回缺失 LibraryItem 的安全摘要与准确数量，不暴露路径。

@@ -591,6 +591,7 @@ export interface WorkflowProgress {
 }
 
 export interface WorkflowStepView {
+  film_label?: string;
   id: string;
   step_key: string;
   position: number;

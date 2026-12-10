@@ -131,6 +131,9 @@ def control(payload: dict, x_e2e_token: str = Header(default='')):
     if action == 'genealogy_detail_fixture':
         from genealogy_fixture import seed_genealogy_details
         return seed_genealogy_details()
+    if action in ('graph_batch_fixture', 'graph_batch_reset'):
+        from genealogy_fixture import set_batch_fixture
+        return set_batch_fixture(payload.get("film_id") if action == 'graph_batch_fixture' else None)
     if action in ('translation_fixture', 'translation_stats'):
         global translation_calls
         from app.services import analysis_translation as translation

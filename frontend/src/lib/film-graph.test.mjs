@@ -4,6 +4,7 @@ import {
   filterFilmGraph,
   graphEdgeTier,
   isFilmGraphCacheKey,
+  isAffectedGraphCacheKey,
   isGenealogyEdge,
   isIncomingEdge,
   trimEdgeSegment,
@@ -80,6 +81,14 @@ test('matches film graph cache keys with or without query strings', () => {
   assert.equal(isFilmGraphCacheKey('/api/films/film_2/graph?include_genealogy=true'), true);
   assert.equal(isFilmGraphCacheKey('/api/films/film_1/graphx', 'film_1'), false);
   assert.equal(isFilmGraphCacheKey(['/api/films/film_1/graph?include_genealogy=true']), true);
+});
+
+test('a hide clears global searches even when the hidden film is not a seed', () => {
+  for (const url of ['/api/graph/explore?seed_id=film_other', '/api/graph/path?from_film_id=a&to_film_id=b']) {
+    assert.equal(isAffectedGraphCacheKey([url], 'film_hidden'), true);
+  }
+  assert.equal(isAffectedGraphCacheKey('/api/films/film_other/graph', 'film_hidden'), false);
+  assert.equal(isAffectedGraphCacheKey('/api/graph/analysis-batches/preview'), false);
 });
 
 test('trims directed SVG edge endpoints cleanly outside node circles', () => {

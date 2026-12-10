@@ -4,12 +4,15 @@ import hashlib
 import json
 import re
 from datetime import datetime, timedelta, timezone
+from dataclasses import replace
+from sqlalchemy import text
 from typing import Any
 from uuid import uuid4
 
 from sqlmodel import Session, select
 
 from app.database import engine
+from app.canonical_models import GraphNodeReadModel
 from app.models import Job, WorkflowRun, WorkflowStep
 from app.workflows.definitions import WorkflowDefinition, workflow_definition
 
@@ -93,6 +96,8 @@ class WorkflowStore:
                     raise RuntimeError("active workflow is missing its execution job")
                 return existing, job, False
         payload = dict(payload or {})
+        if workflow_type == "analysis.genealogy_batch":
+            definition = replace(definition, steps=(*payload["film_ids"], "finalize"))
         resolved_type, resolved_id = self._subject(payload, subject_type, subject_id)
         input_hash = _hash(payload)
         run = WorkflowRun(
@@ -164,7 +169,7 @@ class WorkflowStore:
             run.status = "running"
             run.started_at = run.started_at or now
             run.updated_at = now
-            if step is not None:
+            if step is not None and step.status != "succeeded":
                 step.status = "running"
                 step.attempt = max(step.attempt + 1, int(job.attempts or 1))
                 step.started_at = step.started_at or now
@@ -265,7 +270,7 @@ class WorkflowStore:
             now = _now()
             status = "cancelled" if cancelled else "failed"
             step = self._current_step(session, run)
-            if step is not None:
+            if step is not None and not (run.type == "analysis.genealogy_batch" and step.status == "succeeded"):
                 step.status = status
                 step.result_summary = (
                     "Workflow cancelled"
@@ -292,6 +297,7 @@ class WorkflowStore:
 
     def request_cancel(self, workflow_id: str) -> dict[str, Any] | None:
         with Session(engine) as session:
+            session.execute(text("BEGIN IMMEDIATE"))
             run = session.get(WorkflowRun, workflow_id)
             if run is None:
                 return None
@@ -326,6 +332,7 @@ class WorkflowStore:
 
     def retry(self, workflow_id: str) -> dict[str, Any] | None:
         with Session(engine) as session:
+            session.execute(text("BEGIN IMMEDIATE"))
             run = session.get(WorkflowRun, workflow_id)
             if run is None:
                 return None
@@ -340,7 +347,9 @@ class WorkflowStore:
                 resume = next((step for step in steps if step.status != "succeeded"), steps[-1])
             now = _now()
             for step in steps:
-                if step.position >= resume.position:
+                if step.position >= resume.position and not (
+                    run.type == "analysis.genealogy_batch" and step.status == "succeeded"
+                ):
                     step.status = "pending"
                     step.output_hash = None
                     step.result_summary = None
@@ -396,11 +405,28 @@ class WorkflowStore:
                         step.lease_expires_at = None
                         step.updated_at = now
                         session.add(step)
+                elif job.status == "succeeded" and run.type == "analysis.genealogy_batch":
+                    run.status = "succeeded"
+                    run.current_step_key = "finalize"
+                    run.finished_at = now
+                    step = self._current_step(session, run)
+                    if step:
+                        step.status = "succeeded"
+                        step.finished_at = now
+                        step.lease_expires_at = None
+                        step.output_hash = _hash(job.result or {})
+                        session.add(step)
                 elif job.status in {"failed", "cancelled"}:
                     run.status = job.status
                     run.error_code = "workflow_interrupted"
                     run.error_message = "Workflow execution was interrupted"
                     run.finished_at = now
+                    step = self._current_step(session, run)
+                    if run.type == "analysis.genealogy_batch" and step and step.status != "succeeded":
+                        step.status = job.status
+                        step.finished_at = now
+                        step.lease_expires_at = None
+                        session.add(step)
                 run.updated_at = now
                 session.add(run)
                 recovered += 1
@@ -419,6 +445,13 @@ class WorkflowStore:
             if key in {"stage", "current", "total", "percent", "counts"}
             and isinstance(value, (str, int, float, bool, dict))
         }
+        steps = [self._step_view(step) for step in self._steps(session, run.id)]
+        if run.type == "analysis.genealogy_batch":
+            labels = dict(session.exec(select(GraphNodeReadModel.entity_id, GraphNodeReadModel.display_label)
+                                .where(GraphNodeReadModel.entity_id.in_([s["step_key"] for s in steps]))).all())
+            for step in steps:
+                if step["step_key"] in labels:
+                    step["film_label"] = labels[step["step_key"]]
         return {
             "id": run.id,
             "type": run.type,
@@ -436,7 +469,7 @@ class WorkflowStore:
             "updated_at": run.updated_at,
             "started_at": run.started_at,
             "finished_at": run.finished_at,
-            "steps": [self._step_view(step) for step in self._steps(session, run.id)],
+            "steps": steps,
         }
 
     @staticmethod
