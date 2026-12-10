@@ -991,15 +991,45 @@
   },
   "FilmGraph": {
     "eyebrow": "电影知识",
-    "title": "事实图谱",
-    "loading": "正在读取事实关系",
-    "error": "事实图谱读取失败。",
-    "empty": "当前还没有已接受的事实关系。",
-    "factualPolicy": "仅展示已接受事实",
-    "diagramLabel": "一跳电影事实关系图",
+    "title": "关系图谱",
+    "loading": "正在读取关系图谱",
+    "error": "关系图谱读取失败。",
+    "empty": "当前还没有可展示的关系。",
+    "factualPolicy": "仅事实关系",
+    "previewGenealogy": "预览谱系关系（含未经审核的 AI 建议）",
+    "genealogyOnlyPolicy": "仅电影谱系",
+    "layerFilterLabel": "图谱图层",
+    "filters": {
+      "all": "全部 ({count})",
+      "genealogy": "电影谱系 ({count})",
+      "factual": "仅事实 ({count})"
+    },
+    "legend": {
+      "factual": "事实关系",
+      "confirmed": "已确认谱系",
+      "inferred": "AI 推断",
+      "externalFilm": "未在片库"
+    },
+    "tiers": {
+      "curated": "个人修正",
+      "accepted": "已确认",
+      "inferred": "AI 推断"
+    },
+    "notInLibrary": "未在片库",
+    "datedTitle": "{title}（{year}）",
+    "diagramLabel": "一跳电影关系图",
     "relations": "完整关系列表",
     "source": "来源：{source}",
     "structured": "结构化元数据",
+    "sourceKinds": {
+      "analysis_run": "AI 分析",
+      "curated": "人工策展",
+      "user": "个人修正",
+      "rule": "规则",
+      "nfo": "NFO",
+      "tmdb": "TMDB",
+      "filename": "文件名"
+    },
     "evidence": "{count} 条证据",
     "truncated": "图谱已按优先级截断，仅显示最重要的关系。",
     "relationsMap": {
@@ -1013,6 +1043,12 @@
       "INFLUENCED_BY": "受其影响",
       "REMAKE_OF": "翻拍自",
       "ADAPTED_FROM": "改编自",
+      "VISUALLY_SIMILAR_TO": "视觉相似"
+    },
+    "incomingRelationsMap": {
+      "INFLUENCED_BY": "影响了",
+      "REMAKE_OF": "被翻拍为",
+      "ADAPTED_FROM": "被改编为",
       "VISUALLY_SIMILAR_TO": "视觉相似"
     }
   },

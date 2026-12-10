@@ -39,8 +39,8 @@ export function useFilmAnalysis(filmId: string) {
   });
 }
 
-export function useFilmGraph(filmId: string) {
-  return useSWR<FilmGraphView>(filmId ? API.filmGraph(filmId) : null);
+export function useFilmGraph(filmId: string, options?: { includeGenealogy?: boolean }) {
+  return useSWR<FilmGraphView>(filmId ? API.filmGraph(filmId, options) : null);
 }
 
 export function useFilmProfileState(filmId: string) {

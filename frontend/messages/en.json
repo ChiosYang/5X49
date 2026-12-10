@@ -991,15 +991,45 @@
   },
   "FilmGraph": {
     "eyebrow": "Cinema Knowledge",
-    "title": "Factual Graph",
-    "loading": "Loading factual relationships",
-    "error": "The factual graph could not be loaded.",
-    "empty": "No accepted factual relationships are available yet.",
-    "factualPolicy": "Accepted facts only",
-    "diagramLabel": "One-hop factual relationship diagram",
+    "title": "Film Graph",
+    "loading": "Loading relationship graph",
+    "error": "The relationship graph could not be loaded.",
+    "empty": "No relationships are available yet.",
+    "factualPolicy": "Factual metadata only",
+    "previewGenealogy": "Preview genealogy relationships, including unreviewed AI suggestions",
+    "genealogyOnlyPolicy": "Genealogy only",
+    "layerFilterLabel": "Graph layers",
+    "filters": {
+      "all": "All ({count})",
+      "genealogy": "Genealogy ({count})",
+      "factual": "Facts ({count})"
+    },
+    "legend": {
+      "factual": "Fact",
+      "confirmed": "Confirmed genealogy",
+      "inferred": "AI inferred",
+      "externalFilm": "Not in library"
+    },
+    "tiers": {
+      "curated": "Curated",
+      "accepted": "Confirmed",
+      "inferred": "AI inferred"
+    },
+    "notInLibrary": "Not in library",
+    "datedTitle": "{title} ({year})",
+    "diagramLabel": "One-hop film relationship diagram",
     "relations": "Relationships",
     "source": "Source: {source}",
     "structured": "structured metadata",
+    "sourceKinds": {
+      "analysis_run": "AI analysis",
+      "curated": "Curated",
+      "user": "User",
+      "rule": "Rule",
+      "nfo": "NFO",
+      "tmdb": "TMDB",
+      "filename": "Filename"
+    },
     "evidence": "{count, plural, one {# evidence item} other {# evidence items}}",
     "truncated": "The graph was truncated to its highest-priority relationships.",
     "relationsMap": {
@@ -1013,6 +1043,12 @@
       "INFLUENCED_BY": "Influenced by",
       "REMAKE_OF": "Remake of",
       "ADAPTED_FROM": "Adapted from",
+      "VISUALLY_SIMILAR_TO": "Visually similar to"
+    },
+    "incomingRelationsMap": {
+      "INFLUENCED_BY": "Influenced",
+      "REMAKE_OF": "Remade as",
+      "ADAPTED_FROM": "Adapted into",
       "VISUALLY_SIMILAR_TO": "Visually similar to"
     }
   },

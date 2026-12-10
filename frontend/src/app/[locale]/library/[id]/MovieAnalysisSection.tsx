@@ -10,6 +10,7 @@ import { InlineFeedback } from "@/components/ui/Feedback";
 import { useAnalyzeFilm, useFilm, useFilmAnalysis } from "@/hooks/useFilm";
 import { useWorkflowCache, useWorkflows } from "@/hooks/useWorkflows";
 import { API } from "@/lib/api";
+import { isFilmGraphCacheKey } from "@/lib/film-graph";
 import type { LibraryFilmDetail } from "@/types/movie";
 import AnalysisReviewPanel from "@/components/AnalysisReviewPanel";
 
@@ -53,7 +54,8 @@ export default function MovieAnalysisSection({
     observedActiveFilm.current = null;
     void Promise.all([
       mutate(API.libraryFilm(filmId)), mutate(API.filmAnalysis(filmId)),
-      mutate(API.filmAnalysisReview(filmId)), mutate(API.filmGraph(filmId)),
+      mutate(API.filmAnalysisReview(filmId)),
+      mutate(key => isFilmGraphCacheKey(key), undefined, { revalidate: true }),
     ]).catch(() => undefined);
   }, [filmId, mutate, workflow?.id, workflow?.status, workflowActive]);
 

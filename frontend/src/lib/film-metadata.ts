@@ -17,7 +17,7 @@ export function metadataRequestKey(random: Pick<Crypto, "getRandomValues"> = cry
   return Array.from(random.getRandomValues(new Uint8Array(16)), value => value.toString(16).padStart(2, "0")).join("");
 }
 export function isMetadataReadCache(key: string) {
-  return /^\/api\/films\/[^/]+\/(graph|metadata)$/.test(key)
+  return /^\/api\/films\/[^/]+\/(?:graph(?:\?.*)?|metadata)$/.test(key)
     || key === "/api/library/missing" || key === "/api/explore" || key.startsWith("/api/explore/");
 }
 export function metadataDraft(view: MetadataView) {

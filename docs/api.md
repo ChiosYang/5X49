@@ -568,16 +568,33 @@ back to live Canonical joins.
 
 ### `GET /films/{film_id}/graph`
 
-Returns a one-hop `FilmGraphView` assembled only from Graph read models. Under
-`graph-visibility.v1`, the service includes Resolver-selected Director/Actor
-Credits and active, accepted, factual Assertions. Proposed, rejected,
-superseded and inferred Assertions are excluded server-side.
+Returns a one-hop `FilmGraphView` assembled only from Graph read models. Accepts
+optional query parameter `include_genealogy=false` (default `false`):
+
+- `include_genealogy=false` (`graph-visibility.v1`, default): includes only
+  Resolver-selected Director/Actor Credits and active, accepted, factual
+  Assertions. Proposed, rejected, superseded and inferred Assertions are
+  excluded server-side.
+- `include_genealogy=true` (`graph-visibility.v2`): additionally includes
+  active curated (`source_scope=curated`) and AI-inferred
+  (`source_scope=inferred`) genealogy Assertions across the eight
+  `AnalysisPredicate` relations whose review status is `accepted` or active
+  `proposed`. Rejected Assertions, inferred `HAS_GENRE` Assertions, unresolved
+  entity references and per-film `HiddenGenealogyRelation` entries are excluded
+  server-side.
+
+Film Detail requests the factual graph on entry. A per-film preview control
+explicitly includes genealogy and labels unreviewed AI suggestions. The preview
+does not change the recorded Gate B result or authorize a release.
 
 The response is bounded to 65 nodes and 64 edges, uses stable Genre/Director/
-other-fact/Actor priority, and reports `truncated`, `visibility_policy` and
-`projection_version`. Nodes expose only public identity and display fields;
-edges expose public source kinds, review status, active Evidence count and
-conflict state, never internal provenance references.
+genealogy-or-fact/Actor priority (ordering curated/accepted and higher-evidence
+genealogy ahead of zero-evidence proposals under `v2`), and reports `truncated`,
+`visibility_policy` and `projection_version`. Nodes expose only public identity
+and display fields (`in_library` distinguishes owned vs. external films); edges
+expose canonical `subject_id`/`object_id`, `source_scope` (`factual`, `curated`
+or `inferred`), `review_status` (`accepted` or `proposed`), public `source_kinds`,
+active Evidence count and conflict state, never internal provenance references.
 
 ## Factual Explore
 

@@ -250,6 +250,9 @@ export interface GraphNode {
   in_library: boolean;
 }
 
+export type GraphEdgeSourceScope = "factual" | "curated" | "inferred";
+export type GraphEdgeReviewStatus = "accepted" | "proposed";
+
 export interface GraphEdge {
   id: string;
   edge_kind: "credit" | "assertion";
@@ -257,7 +260,8 @@ export interface GraphEdge {
   object_id: string;
   relation: string;
   direction: "subject_to_object";
-  review_status: "accepted";
+  source_scope?: GraphEdgeSourceScope;
+  review_status: GraphEdgeReviewStatus;
   source_kinds: string[];
   active_evidence_count: number;
   conflicted: boolean;
