@@ -11,6 +11,7 @@ import { Dialog } from "@/components/ui/Dialog";
 import { FormField, Select, TextInput } from "@/components/ui/FormControls";
 import { InlineFeedback } from "@/components/ui/Feedback";
 import { API } from "@/lib/api";
+import { isFilmGraphCacheKey } from "@/lib/film-graph";
 import { Link } from "@/i18n/routing";
 import { useAnalysisTranslation } from "@/hooks/useAnalysisTranslation";
 import type { FilmAnalysisTarget, FilmAnalysisView, LibraryFilmSummary } from "@/types/movie";
@@ -119,7 +120,10 @@ export default function AnalysisReviewPanel({ film, analysis }: {
       }
       setEditing(null); setSaved(true);
       if (visibilityOnly) {
-        await refresh();
+        await Promise.all([
+          refresh(),
+          mutate(key => isFilmGraphCacheKey(key, filmId), undefined, { revalidate: true }),
+        ]);
         readingTitle.current?.focus({ preventScroll: true });
       } else {
         // The old and corrected relationships can already be cached on other film pages.
@@ -128,7 +132,8 @@ export default function AnalysisReviewPanel({ film, analysis }: {
             const url = Array.isArray(key) ? key[0] : key;
             return typeof url === "string" && /\/analysis-(review\?|translation\/)/.test(url);
           }, undefined, { revalidate: true }),
-          mutate(API.filmAnalysis(filmId)), mutate(API.filmGraph(filmId)), mutate(API.libraryFilm(filmId)),
+          mutate(key => isFilmGraphCacheKey(key), undefined, { revalidate: true }),
+          mutate(API.filmAnalysis(filmId)), mutate(API.libraryFilm(filmId)),
         ]);
       }
     } catch (issue) {

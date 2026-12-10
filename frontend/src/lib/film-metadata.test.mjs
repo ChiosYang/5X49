@@ -10,8 +10,8 @@ test('request keys work without secure-context randomUUID and stay within the AP
   assert.equal(key, 'ff'.repeat(16));
 });
 test('metadata refresh covers graph, missing and explore reads without changing write caches', () => {
-  for (const key of ['/api/films/a/graph', '/api/films/b/metadata', '/api/library/missing', '/api/explore', '/api/explore/concept/a']) assert.equal(isMetadataReadCache(key), true);
-  for (const key of ['/api/films/a/scrape', '/api/operations/a', '/api/settings']) assert.equal(isMetadataReadCache(key), false);
+  for (const key of ['/api/films/a/graph', '/api/films/a/graph?include_genealogy=true', '/api/films/b/metadata', '/api/library/missing', '/api/explore', '/api/explore/concept/a']) assert.equal(isMetadataReadCache(key), true);
+  for (const key of ['/api/films/a/graphx', '/api/films/a/scrape', '/api/operations/a', '/api/settings']) assert.equal(isMetadataReadCache(key), false);
 });
 test('unchanged fields are omitted; only typed/manual fields are protected', () => {
   const draft = metadataDraft(view), modes = metadataModes(view);

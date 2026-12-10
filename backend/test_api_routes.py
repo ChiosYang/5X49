@@ -354,10 +354,14 @@ class ApiRouteContractTests(unittest.TestCase):
         with patch(
             "app.api.library.graph_query_service.get_film_graph",
             return_value={"root": {"id": film_id}, "nodes": [], "edges": []},
-        ):
+        ) as get_graph:
             response = self.client.get(f"/films/{film_id}/graph")
+            v2_response = self.client.get(f"/films/{film_id}/graph?include_genealogy=true")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["root"]["id"], film_id)
+        self.assertEqual(v2_response.status_code, 200)
+        self.assertEqual(get_graph.call_args_list[0].kwargs, {"include_genealogy": False})
+        self.assertEqual(get_graph.call_args_list[1].kwargs, {"include_genealogy": True})
 
     def test_collection_routes_validate_identity_and_separate_temporary_view(self):
         for path in ("/explore/catalog?category=series", "/explore/catalog?limit=25", "/explore/catalog?offset=-1",

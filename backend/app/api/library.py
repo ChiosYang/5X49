@@ -344,9 +344,9 @@ def get_film_analysis(film_id: str):
 
 
 @router.get("/films/{film_id}/graph")
-def get_film_graph(film_id: str):
+def get_film_graph(film_id: str, include_genealogy: bool = Query(default=False)):
     _validate_id(film_id, "film")
-    graph = graph_query_service.get_film_graph(film_id)
+    graph = graph_query_service.get_film_graph(film_id, include_genealogy=include_genealogy)
     if graph is None:
         raise HTTPException(status_code=404, detail="Film not found")
     return graph

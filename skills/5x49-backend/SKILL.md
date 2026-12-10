@@ -349,8 +349,11 @@ curl -s -X POST http://127.0.0.1:8000/library/items/lib_0123456789abcdef01234567
 - 同目录独立视频按版本导入，匹配同名 NFO 后再用 `movie.nfo`；多视频目录不借用
   另一个视频的 NFO。常见附属视频后缀不导入；从 1 开始的连续 CD／Disc／Disk／Part
   分段视为一个版本，各段都有独立 NFO 时分开。`video.part_files` 只包含文件名。
-- `GET /films/{film_id}/graph` 只从同步 Read Model 返回一跳、定长的
-  accepted factual 图谱；Gate B 前不会暴露 inferred/proposed 关系。
+- `GET /films/{film_id}/graph` 只从同步 Read Model 返回一跳、定长图谱：默认
+  `include_genealogy=false`（`graph-visibility.v1`）仅返回已接受的事实关系；传
+  `include_genealogy=true`（`graph-visibility.v2`）分层附带已解析的 `curated`
+  与有效 `inferred` 电影谱系边（携带 `source_scope` 与 `review_status`，并在服务端
+  过滤已拒绝和按片隐藏的关系）。
 - `POST /library/scan` 与 `/library/reconcile` 返回 queued Job。
 - `POST /library/scan-folder?folder_path=...` 只允许媒体根内目标。
 - `GET /library/missing` 返回缺失 LibraryItem 的安全摘要与准确数量，不暴露路径。
