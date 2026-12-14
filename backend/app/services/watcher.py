@@ -25,6 +25,12 @@ except ImportError:
 
 
 from app.services.media_roots import configured_root, safe_path, is_link, directory_status, root_id
+from app.services.scanner import (
+    _folder_has_movie_content,
+    _open_safe_scandir,
+    is_extras_directory,
+    is_in_extras_directory,
+)
 
 
 class _RootWatcher:
@@ -180,19 +186,27 @@ class _RootWatcher:
 
     def _build_snapshot(self, media_dir: Path) -> dict[str, tuple[float, int, bool]]:
         snapshot = {}
-        pending = [media_dir]
-        safe_path(media_dir.absolute(), media_dir.absolute())
+        root_abs = media_dir.absolute()
+        pending: list[tuple[Path, bool]] = [(root_abs, False)]
+        safe_path(root_abs, root_abs)
         while pending:
-            directory = pending.pop()
-            with os.scandir(directory) as entries:
+            directory, ancestor_has_movie = pending.pop()
+            child_ancestor_has_movie = ancestor_has_movie
+            if directory != root_abs and not child_ancestor_has_movie:
+                child_ancestor_has_movie = _folder_has_movie_content(directory, root_abs)
+            with _open_safe_scandir(directory, root_abs) as entries:
                 for entry in entries:
-                    path = Path(entry.path).absolute()
-                    if entry.name.startswith('.') or is_link(path):
+                    if entry.name.startswith('.'):
                         continue
-                    safe_path(path, media_dir.absolute())
+                    path = directory / entry.name
+                    if is_link(path):
+                        continue
+                    safe_path(path, root_abs)
                     is_directory = entry.is_dir(follow_symlinks=False)
                     if is_directory:
-                        pending.append(path)
+                        if is_extras_directory(path, root_abs, ancestor_has_movie=child_ancestor_has_movie):
+                            continue
+                        pending.append((path, child_ancestor_has_movie))
                     if is_directory or path.suffix.lower() in self.tracked_extensions:
                         stat = entry.stat(follow_symlinks=False)
                         snapshot[str(path)] = (stat.st_mtime, stat.st_size, is_directory)
@@ -338,6 +352,8 @@ class _RootWatcher:
             configured_root(path_obj.absolute())
         except (ValueError, OSError):
             return False
+        if change == Change.deleted and str(path_obj.absolute()) in self._path_types:
+            return True
         if self._is_ignored_path(path_obj):
             return False
         if path_obj.exists() and path_obj.is_dir():
@@ -349,7 +365,9 @@ class _RootWatcher:
     def _is_ignored_path(self, path: Path) -> bool:
         try:
             root = configured_root(path.absolute())
-            return any(part.startswith(".") for part in path.absolute().relative_to(root).parts)
+            if any(part.startswith(".") for part in path.absolute().relative_to(root).parts):
+                return True
+            return is_in_extras_directory(path.absolute(), root)
         except (ValueError, OSError):
             return True
 
