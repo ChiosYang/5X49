@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Generic, Iterable, TypeVar
+from typing import Generic, Iterable, Sequence, TypeVar
 from uuid import uuid4
 
 from sqlmodel import Session, select
@@ -156,53 +156,80 @@ class ProvenanceResolver:
         originals = [item for item, row in zip(display, rows) if row.title_type == "original"]
         return self._select_single(display), self._select_single(originals)
 
+    @staticmethod
+    def _chunks(values: Sequence[str], size: int = 400):
+        for offset in range(0, len(values), size):
+            yield values[offset:offset + size]
+
     def resolve_countries(self, session: Session, film_id: str) -> ResolvedValue[tuple[str, ...]]:
         values: list[_OwnedValue[str]] = []
         countries = session.exec(select(FilmCountry).where(FilmCountry.film_id == film_id)).all()
-        for country in countries:
-            for provenance in session.exec(
-                select(FilmCountryProvenance)
-                .where(FilmCountryProvenance.film_country_id == country.id)
-                .where(FilmCountryProvenance.superseded_at.is_(None))
-            ).all():
-                values.append(
-                    _OwnedValue(
-                        value=country.iso_3166_1,
-                        normalized=country.iso_3166_1,
-                        source_kind=provenance.origin_kind,
-                        source_ref=provenance.origin_ref,
-                        observed_at=provenance.observed_at,
-                        stable_id=provenance.id,
-                        order=(country.iso_3166_1,),
-                    )
+        if not countries:
+            return ResolvedValue((), None, None)
+        country_by_id = {country.id: country for country in countries}
+        country_ids = list(country_by_id)
+        provenances: list[FilmCountryProvenance] = []
+        for chunk in self._chunks(country_ids):
+            provenances.extend(
+                session.exec(
+                    select(FilmCountryProvenance)
+                    .where(FilmCountryProvenance.film_country_id.in_(chunk))
+                    .where(FilmCountryProvenance.superseded_at.is_(None))
+                ).all()
+            )
+        for provenance in provenances:
+            country = country_by_id.get(provenance.film_country_id)
+            if country is None:
+                continue
+            values.append(
+                _OwnedValue(
+                    value=country.iso_3166_1,
+                    normalized=country.iso_3166_1,
+                    source_kind=provenance.origin_kind,
+                    source_ref=provenance.origin_ref,
+                    observed_at=provenance.observed_at,
+                    stable_id=provenance.id,
+                    order=(country.iso_3166_1,),
                 )
+            )
         return self._select_collection(values)
 
     def resolve_credits(self, session: Session, film_id: str) -> ResolvedValue[tuple[str, ...]]:
         values: list[_OwnedValue[str]] = []
         credits = session.exec(select(Credit).where(Credit.film_id == film_id)).all()
-        for credit in credits:
-            for provenance in session.exec(
-                select(CreditProvenance)
-                .where(CreditProvenance.credit_id == credit.id)
-                .where(CreditProvenance.superseded_at.is_(None))
-            ).all():
-                values.append(
-                    _OwnedValue(
-                        value=credit.id,
-                        normalized=credit.semantic_key,
-                        source_kind=provenance.origin_kind,
-                        source_ref=provenance.origin_ref,
-                        observed_at=provenance.observed_at,
-                        stable_id=provenance.id,
-                        order=(
-                            credit.department.casefold(),
-                            credit.job.casefold(),
-                            credit.billing_order if credit.billing_order is not None else 2**31,
-                            credit.semantic_key,
-                        ),
-                    )
+        if not credits:
+            return ResolvedValue((), None, None)
+        credit_by_id = {credit.id: credit for credit in credits}
+        credit_ids = list(credit_by_id)
+        provenances: list[CreditProvenance] = []
+        for chunk in self._chunks(credit_ids):
+            provenances.extend(
+                session.exec(
+                    select(CreditProvenance)
+                    .where(CreditProvenance.credit_id.in_(chunk))
+                    .where(CreditProvenance.superseded_at.is_(None))
+                ).all()
+            )
+        for provenance in provenances:
+            credit = credit_by_id.get(provenance.credit_id)
+            if credit is None:
+                continue
+            values.append(
+                _OwnedValue(
+                    value=credit.id,
+                    normalized=credit.semantic_key,
+                    source_kind=provenance.origin_kind,
+                    source_ref=provenance.origin_ref,
+                    observed_at=provenance.observed_at,
+                    stable_id=provenance.id,
+                    order=(
+                        credit.department.casefold(),
+                        credit.job.casefold(),
+                        credit.billing_order if credit.billing_order is not None else 2**31,
+                        credit.semantic_key,
+                    ),
                 )
+            )
         selected=self._select_collection(values)
         if selected.source_kind=="curated":return selected
         from app.metadata_source_models import FilmMetadataSourceSnapshot
@@ -210,14 +237,18 @@ class ProvenanceResolver:
             FilmMetadataSourceSnapshot.film_id==film_id,FilmMetadataSourceSnapshot.field_kind=="cast",
             FilmMetadataSourceSnapshot.origin_kind=="tmdb")).all()
         owners={r.origin_ref for r in snapshots}
+        actor_credit_ids = {c.id for c in credits if (c.department, c.job) == ("Acting", "Actor")}
         supplemental=[v for v in values if v.source_kind=="tmdb" and v.source_ref in owners
-            and any(c.id==v.value and (c.department,c.job)==("Acting","Actor") for c in credits)]
+            and v.value in actor_credit_ids]
         if not supplemental:return selected
         # Preserve NFO facts and every curated set. A complete provider cast can
         # supplement the old short NFO list, never replace its director facts.
         identifiers=list(selected.value)
+        seen_identifiers = set(identifiers)
         for value in sorted(supplemental,key=lambda v:(v.order,v.stable_id)):
-            if value.value not in identifiers:identifiers.append(value.value)
+            if value.value not in seen_identifiers:
+                identifiers.append(value.value)
+                seen_identifiers.add(value.value)
         return ResolvedValue(tuple(identifiers),"tmdb" if selected.source_kind=="tmdb" else "mixed",
             max([x for x in [selected.observed_at,*[r.observed_at for r in snapshots]] if x],default=None),
             policy_version="complete-source-cast.v1",conflicted=selected.conflicted)
@@ -229,18 +260,36 @@ class ProvenanceResolver:
         *,
         department: str | None = None,
         job: str | None = None,
+        resolved: ResolvedValue[tuple[str, ...]] | None = None,
     ) -> tuple[str, ...]:
-        resolved = self.resolve_credits(session, film_id)
-        names: list[tuple[int, str, str]] = []
+        resolved = resolved if resolved is not None else self.resolve_credits(session, film_id)
+        if not resolved.value:
+            return ()
+        credits_by_id: dict[str, Credit] = {}
+        for chunk in self._chunks(list(resolved.value)):
+            for credit in session.exec(select(Credit).where(Credit.id.in_(chunk))).all():
+                credits_by_id[credit.id] = credit
+        matched_credits: list[Credit] = []
+        person_ids: set[str] = set()
         for credit_id in resolved.value:
-            credit = session.get(Credit, credit_id)
+            credit = credits_by_id.get(credit_id)
             if credit is None:
                 continue
             if department is not None and credit.department != department:
                 continue
             if job is not None and credit.job != job:
                 continue
-            person = session.get(Person, credit.person_id)
+            matched_credits.append(credit)
+            person_ids.add(credit.person_id)
+        if not matched_credits:
+            return ()
+        people_by_id: dict[str, Person] = {}
+        for chunk in self._chunks(sorted(person_ids)):
+            for person in session.exec(select(Person).where(Person.id.in_(chunk))).all():
+                people_by_id[person.id] = person
+        names: list[tuple[int, str, str]] = []
+        for credit in matched_credits:
+            person = people_by_id.get(credit.person_id)
             if person is not None and person.lifecycle_status == "active":
                 names.append((credit.billing_order or 0, person.canonical_name, credit.id))
         names.sort(key=lambda item: (item[0], item[1].casefold(), item[2]))
@@ -264,27 +313,45 @@ class ProvenanceResolver:
             .where(Assertion.review_status == "accepted")
             .where(Assertion.superseded_at.is_(None))
         ).all()
+        if not assertions:
+            return ResolvedValue((), None, None)
+        concept_ids = sorted({assertion.object_entity_id for assertion in assertions})
+        concepts_by_id: dict[str, Concept] = {}
+        for chunk in self._chunks(concept_ids):
+            for concept in session.exec(select(Concept).where(Concept.id.in_(chunk))).all():
+                concepts_by_id[concept.id] = concept
+        valid_assertions: dict[str, Concept] = {}
         for assertion in assertions:
-            concept = session.get(Concept, assertion.object_entity_id)
+            concept = concepts_by_id.get(assertion.object_entity_id)
             if concept is None or concept.kind != kind or concept.lifecycle_status != "active":
                 continue
-            provenances = session.exec(
-                select(AssertionProvenance)
-                .where(AssertionProvenance.assertion_id == assertion.id)
-                .where(AssertionProvenance.superseded_at.is_(None))
-            ).all()
-            for provenance in provenances:
-                values.append(
-                    _OwnedValue(
-                        value=concept.canonical_name,
-                        normalized=normalize_metadata_text(concept.canonical_name),
-                        source_kind=provenance.origin_kind,
-                        source_ref=provenance.origin_ref,
-                        observed_at=provenance.last_observed_at,
-                        stable_id=provenance.id,
-                        order=(normalize_metadata_text(concept.canonical_name), concept.id),
-                    )
+            valid_assertions[assertion.id] = concept
+        if not valid_assertions:
+            return ResolvedValue((), None, None)
+        provenances: list[AssertionProvenance] = []
+        for chunk in self._chunks(list(valid_assertions)):
+            provenances.extend(
+                session.exec(
+                    select(AssertionProvenance)
+                    .where(AssertionProvenance.assertion_id.in_(chunk))
+                    .where(AssertionProvenance.superseded_at.is_(None))
+                ).all()
+            )
+        for provenance in provenances:
+            concept = valid_assertions.get(provenance.assertion_id)
+            if concept is None:
+                continue
+            values.append(
+                _OwnedValue(
+                    value=concept.canonical_name,
+                    normalized=normalize_metadata_text(concept.canonical_name),
+                    source_kind=provenance.origin_kind,
+                    source_ref=provenance.origin_ref,
+                    observed_at=provenance.last_observed_at,
+                    stable_id=provenance.id,
+                    order=(normalize_metadata_text(concept.canonical_name), concept.id),
                 )
+            )
         return self._select_collection(values)
 
     @staticmethod

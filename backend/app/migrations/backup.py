@@ -66,6 +66,8 @@ def create_verified_backup(
         try:
             with closing(sqlite3.connect(temporary_path)) as target:
                 source.backup(target)
+                # Normalize copied WAL headers so verified backup snapshots are self-contained.
+                target.execute("PRAGMA journal_mode=DELETE")
 
             backup_snapshot = inspect_database(temporary_path)
 

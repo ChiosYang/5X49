@@ -31,15 +31,23 @@ def build_factual_facets(
         .order_by(Assertion.object_entity_id, Assertion.id)
     ).all()
     genres: dict[str, Concept] = {}
-    for assertion in genre_assertions:
-        concept = session.get(Concept, assertion.object_entity_id)
-        if (
-            concept is not None
-            and concept.kind == "genre"
-            and concept.lifecycle_status == "active"
-            and concept.canonical_name in genre_names
-        ):
-            genres[concept.id] = concept
+    if genre_assertions and genre_names:
+        concept_ids = sorted({assertion.object_entity_id for assertion in genre_assertions})
+        concepts_by_id: dict[str, Concept] = {}
+        for offset in range(0, len(concept_ids), 400):
+            for concept in session.exec(
+                select(Concept).where(Concept.id.in_(concept_ids[offset:offset + 400]))
+            ).all():
+                concepts_by_id[concept.id] = concept
+        for assertion in genre_assertions:
+            concept = concepts_by_id.get(assertion.object_entity_id)
+            if (
+                concept is not None
+                and concept.kind == "genre"
+                and concept.lifecycle_status == "active"
+                and concept.canonical_name in genre_names
+            ):
+                genres[concept.id] = concept
     for concept in genres.values():
         add(
             dimension="genre",
@@ -55,22 +63,42 @@ def build_factual_facets(
         )
 
     people: dict[str, dict[str, Any]] = {}
-    for credit_id in resolved.credits.value:
-        credit = session.get(Credit, credit_id)
-        if credit is None:
-            continue
-        role = None
-        if (credit.department, credit.job) == ("Directing", "Director"):
-            role = "director"
-        elif (credit.department, credit.job) == ("Acting", "Actor"):
-            role = "actor"
-        if role is None:
-            continue
-        person = session.get(Person, credit.person_id)
-        if person is None or person.lifecycle_status != "active":
-            continue
-        item = people.setdefault(person.id, {"person": person, "roles": set()})
-        item["roles"].add(role)
+    if resolved.credits.value:
+        credit_ids = list(resolved.credits.value)
+        credits_by_id: dict[str, Credit] = {}
+        for offset in range(0, len(credit_ids), 400):
+            for credit in session.exec(
+                select(Credit).where(Credit.id.in_(credit_ids[offset:offset + 400]))
+            ).all():
+                credits_by_id[credit.id] = credit
+        role_credits: list[tuple[Credit, str]] = []
+        person_ids: set[str] = set()
+        for credit_id in credit_ids:
+            credit = credits_by_id.get(credit_id)
+            if credit is None:
+                continue
+            role = None
+            if (credit.department, credit.job) == ("Directing", "Director"):
+                role = "director"
+            elif (credit.department, credit.job) == ("Acting", "Actor"):
+                role = "actor"
+            if role is None:
+                continue
+            role_credits.append((credit, role))
+            person_ids.add(credit.person_id)
+        people_by_id: dict[str, Person] = {}
+        sorted_person_ids = sorted(person_ids)
+        for offset in range(0, len(sorted_person_ids), 400):
+            for person in session.exec(
+                select(Person).where(Person.id.in_(sorted_person_ids[offset:offset + 400]))
+            ).all():
+                people_by_id[person.id] = person
+        for credit, role in role_credits:
+            person = people_by_id.get(credit.person_id)
+            if person is None or person.lifecycle_status != "active":
+                continue
+            item = people.setdefault(person.id, {"person": person, "roles": set()})
+            item["roles"].add(role)
     for person_id in sorted(people):
         person = people[person_id]["person"]
         add(

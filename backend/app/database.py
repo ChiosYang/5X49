@@ -1,8 +1,10 @@
 import os
+import sqlite3
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 from sqlalchemy import event, inspect, text
+from sqlalchemy.exc import OperationalError as SQLAlchemyOperationalError
 from sqlmodel import create_engine, Session
 
 from app.canonical_models import FRESH_SCHEMA_EPOCH
@@ -32,8 +34,20 @@ def _enable_sqlite_foreign_keys(dbapi_connection, _connection_record) -> None:
     cursor = dbapi_connection.cursor()
     try:
         cursor.execute("PRAGMA foreign_keys = ON")
+        cursor.execute("PRAGMA busy_timeout = 30000")
+        cursor.execute("PRAGMA synchronous = NORMAL")
     finally:
         cursor.close()
+
+
+def enable_sqlite_wal(sqlite_engine) -> str | None:
+    """Enable persistent WAL mode on a validated writable SQLite database."""
+    try:
+        with sqlite_engine.connect() as connection:
+            mode = connection.exec_driver_sql("PRAGMA journal_mode = WAL").scalar_one_or_none()
+            return str(mode).lower() if mode is not None else None
+    except (sqlite3.OperationalError, SQLAlchemyOperationalError):
+        return None
 
 
 configure_sqlite_engine(engine)
@@ -53,6 +67,7 @@ def create_db_and_tables(*, initialize_projections: bool = True):
         backup_required=existing_database,
     )
     _assert_fresh_schema_epoch()
+    enable_sqlite_wal(engine)
     if initialize_projections:
         projection_coordinator.bootstrap(engine)
 
