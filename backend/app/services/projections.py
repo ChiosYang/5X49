@@ -109,6 +109,11 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _chunks(values: list[str], size: int = 400):
+    for offset in range(0, len(values), size):
+        yield values[offset:offset + size]
+
+
 class ProjectionCoordinator:
     def refresh_film(
         self,
@@ -120,11 +125,22 @@ class ProjectionCoordinator:
         from app.services.library import library_manager
 
         film = effective_film(session, session.get(Film, film_id))
-        detail = library_manager._canonical_film_view(session, film_id, include_editions=True)
+        resolved = (
+            provenance_resolver.resolve_film(session, film_id)
+            if film is not None and film.lifecycle_status == "active"
+            else None
+        )
+        detail = library_manager._canonical_film_view(
+            session,
+            film_id,
+            include_editions=True,
+            resolved_metadata=resolved,
+        )
         if detail is None:
             self._delete_film_views(session, film_id)
         else:
-            resolved = provenance_resolver.resolve_film(session, film_id)
+            if resolved is None:
+                resolved = provenance_resolver.resolve_film(session, film_id)
             sources = display_sources(session, film_id, resolved.public_sources())
             from app.services.language_metadata import resolved_languages
             languages = resolved_languages(session, film_id)
@@ -133,20 +149,28 @@ class ProjectionCoordinator:
             summary_payload = {key: value for key, value in detail.items() if key != "editions"}
             self._upsert_library(session, film_id, summary_payload, visible=visible)
             self._upsert_detail(session, film_id, detail)
-            self._upsert_search(session, film_id, detail)
+            self._upsert_search(session, film_id, detail, resolved=resolved)
             if not visible or film is None:
                 self._delete_explore_views(session, film_id)
             else:
                 self._refresh_explore(session, film, summary_payload, resolved)
-        self._refresh_cinema_dna(session, film_id, film)
+        self._refresh_cinema_dna(session, film_id, film, resolved=resolved)
         if film is None or film.lifecycle_status != "active":
             session.exec(delete(GraphEdgeReadModel).where(GraphEdgeReadModel.subject_entity_id == film_id))
             session.exec(delete(GraphNodeReadModel).where(GraphNodeReadModel.entity_id == film_id))
         else:
-            self._refresh_graph(session, film_id)
+            self._refresh_graph(session, film_id, resolved=resolved)
         session.flush()
         if update_states:
             self.refresh_states(session)
+
+    def refresh_film_search(self, session: Session, film_id: str) -> bool:
+        detail_row = session.get(FilmDetailReadModel, film_id)
+        if detail_row is None:
+            self.refresh_film(session, film_id, update_states=False)
+            return True
+        self._upsert_search(session, film_id, detail_row.payload)
+        return False
 
     def rebuild_all(self, session: Session) -> dict[str, Any]:
         session.info["skip_projection_hook"] = True
@@ -196,9 +220,16 @@ class ProjectionCoordinator:
             for name, version in PROJECTION_VERSIONS.items()
         )
 
-    def refresh_states(self, session: Session, *, rebuilt: bool = False) -> None:
+    def refresh_states(
+        self,
+        session: Session,
+        *,
+        rebuilt: bool = False,
+        names: Iterable[str] | None = None,
+    ) -> None:
         now = _now()
-        for name, model in _TABLES.items():
+        selected = _TABLES.items() if names is None else [(name, _TABLES[name]) for name in names]
+        for name, model in selected:
             # Match the compact UTF-8 JSON of sorted (stable ID, hash) pairs
             # used by verify_session. SQLite already owns both strings.
             first, *rest = model.__table__.primary_key.columns
@@ -289,19 +320,54 @@ class ProjectionCoordinator:
         row.projected_at = _now()
         session.add(row)
 
-    def _upsert_search(self, session: Session, film_id: str, detail: dict[str, Any]) -> None:
+    def _upsert_search(
+        self,
+        session: Session,
+        film_id: str,
+        detail: dict[str, Any],
+        *,
+        resolved=None,
+    ) -> None:
         titles = [detail.get("title"), detail.get("original_title"), *session.exec(
             select(FilmTitle.title).where(FilmTitle.film_id == film_id,
                 FilmTitle.superseded_at.is_(None),
                 FilmTitle.origin_kind.in_(("curated", "nfo", "tmdb", "filename")))).all()]
-        credit_ids = provenance_resolver.resolve_credits(session, film_id).value
-        people = select(Credit.person_id).where(Credit.id.in_(credit_ids))
-        names = session.exec(select(Person.canonical_name).where(Person.id.in_(people),
-            Person.lifecycle_status == "active")).all()
-        aliases = session.exec(select(PersonAlias.name).join(Person, PersonAlias.person_id == Person.id)
-            .join(ExternalIdentity, PersonAlias.identity_id == ExternalIdentity.id)
-            .where(PersonAlias.person_id.in_(people), PersonAlias.superseded_at.is_(None),
-                Person.lifecycle_status == "active", ExternalIdentity.identity_status == "active")).all()
+        credit_ids = list(
+            resolved.credits.value
+            if resolved is not None
+            else provenance_resolver.resolve_credits(session, film_id).value
+        )
+        names: list[str] = []
+        aliases: list[str] = []
+        if credit_ids:
+            person_ids: set[str] = set()
+            for chunk in _chunks(credit_ids):
+                person_ids.update(
+                    session.exec(select(Credit.person_id).where(Credit.id.in_(chunk))).all()
+                )
+            sorted_person_ids = sorted(person_ids)
+            for chunk in _chunks(sorted_person_ids):
+                names.extend(
+                    session.exec(
+                        select(Person.canonical_name).where(
+                            Person.id.in_(chunk),
+                            Person.lifecycle_status == "active",
+                        )
+                    ).all()
+                )
+                aliases.extend(
+                    session.exec(
+                        select(PersonAlias.name)
+                        .join(Person, PersonAlias.person_id == Person.id)
+                        .join(ExternalIdentity, PersonAlias.identity_id == ExternalIdentity.id)
+                        .where(
+                            PersonAlias.person_id.in_(chunk),
+                            PersonAlias.superseded_at.is_(None),
+                            Person.lifecycle_status == "active",
+                            ExternalIdentity.identity_status == "active",
+                        )
+                    ).all()
+                )
         searchable = [
             *titles, *names, *aliases, detail.get("overview"),
             *(detail.get("countries") or []),
@@ -318,7 +384,14 @@ class ProjectionCoordinator:
             "search_text": search_text,
         }
         source_hash = _hash(source)
-        row = session.get(FilmSearchReadModel, film_id) or FilmSearchReadModel(
+        existing = session.get(FilmSearchReadModel, film_id)
+        if (
+            existing is not None
+            and existing.source_hash == source_hash
+            and existing.projection_version == PROJECTION_VERSIONS["search"]
+        ):
+            return
+        row = existing or FilmSearchReadModel(
             film_id=film_id,
             normalized_title=source["normalized_title"],
             search_text=search_text,
@@ -334,33 +407,79 @@ class ProjectionCoordinator:
         row.projected_at = _now()
         session.add(row)
 
-    def _refresh_graph(self, session: Session, film_id: str) -> None:
+    def _refresh_graph(self, session: Session, film_id: str, *, resolved=None) -> None:
         session.exec(delete(GraphEdgeReadModel).where(GraphEdgeReadModel.subject_entity_id == film_id))
-        self._upsert_graph_node(session, film_id)
-        selected_credit_ids = set(provenance_resolver.resolve_credits(session, film_id).value)
-        for credit_id in sorted(selected_credit_ids):
-            credit = session.get(Credit, credit_id)
+        selected_credit_ids = sorted(
+            set(
+                resolved.credits.value
+                if resolved is not None
+                else provenance_resolver.resolve_credits(session, film_id).value
+            )
+        )
+        credits_by_id: dict[str, Credit] = {}
+        for chunk in _chunks(selected_credit_ids):
+            for credit in session.exec(select(Credit).where(Credit.id.in_(chunk))).all():
+                credits_by_id[credit.id] = credit
+        eligible_credits: list[Credit] = []
+        for credit_id in selected_credit_ids:
+            credit = credits_by_id.get(credit_id)
             if credit is None or (credit.department, credit.job) not in {
                 ("Directing", "Director"),
                 ("Acting", "Actor"),
             }:
                 continue
-            self._upsert_graph_node(session, credit.person_id)
-            provenances = session.exec(
-                select(CreditProvenance)
-                .where(CreditProvenance.credit_id == credit.id)
+            eligible_credits.append(credit)
+        credit_sources: dict[str, set[str]] = {}
+        eligible_credit_ids = [credit.id for credit in eligible_credits]
+        for chunk in _chunks(eligible_credit_ids):
+            for credit_id, origin_kind in session.exec(
+                select(CreditProvenance.credit_id, CreditProvenance.origin_kind)
+                .where(CreditProvenance.credit_id.in_(chunk))
                 .where(CreditProvenance.superseded_at.is_(None))
-            ).all()
+            ).all():
+                credit_sources.setdefault(credit_id, set()).add(origin_kind)
+
+        assertions = session.exec(
+            select(Assertion)
+            .where(Assertion.subject_entity_id == film_id)
+            .where(Assertion.superseded_at.is_(None))
+            .order_by(Assertion.predicate, Assertion.id)
+        ).all()
+        assertion_sources: dict[str, set[str]] = {}
+        assertion_stances: dict[str, dict[str, int]] = {}
+        assertion_ids = [assertion.id for assertion in assertions]
+        for chunk in _chunks(assertion_ids):
+            for assertion_id, origin_kind in session.exec(
+                select(AssertionProvenance.assertion_id, AssertionProvenance.origin_kind)
+                .where(AssertionProvenance.assertion_id.in_(chunk))
+                .where(AssertionProvenance.superseded_at.is_(None))
+            ).all():
+                assertion_sources.setdefault(assertion_id, set()).add(origin_kind)
+            for assertion_id, stance, cnt in session.exec(
+                select(AssertionEvidence.assertion_id, AssertionEvidence.stance, func.count())
+                .where(AssertionEvidence.assertion_id.in_(chunk))
+                .where(AssertionEvidence.link_status == "active")
+                .group_by(AssertionEvidence.assertion_id, AssertionEvidence.stance)
+            ).all():
+                assertion_stances.setdefault(assertion_id, {})[stance] = cnt
+
+        node_ids = {film_id}
+        node_ids.update(credit.person_id for credit in eligible_credits)
+        node_ids.update(assertion.object_entity_id for assertion in assertions)
+        self._upsert_graph_nodes(session, sorted(node_ids))
+
+        now = _now()
+        for credit in eligible_credits:
             relation = "DIRECTED_BY" if credit.job == "Director" else "FEATURES_ACTOR"
             payload = {
                 "review_status": "accepted",
                 "source_scope": "factual",
-                "source_kinds": sorted({item.origin_kind for item in provenances}),
+                "source_kinds": sorted(credit_sources.get(credit.id, ())),
                 "evidence_count": 0,
                 "billing_order": credit.billing_order,
                 "character": credit.character or None,
             }
-            self._upsert_graph_edge(
+            self._insert_graph_edge(
                 session,
                 edge_id=f"credit:{credit.id}",
                 edge_kind="credit",
@@ -369,34 +488,21 @@ class ProjectionCoordinator:
                 relation=relation,
                 priority=10 if relation == "DIRECTED_BY" else 30,
                 payload=payload,
+                projected_at=now,
             )
-        assertions = session.exec(
-            select(Assertion)
-            .where(Assertion.subject_entity_id == film_id)
-            .where(Assertion.superseded_at.is_(None))
-            .order_by(Assertion.predicate, Assertion.id)
-        ).all()
         for assertion in assertions:
-            self._upsert_graph_node(session, assertion.object_entity_id)
-            provenances = session.exec(
-                select(AssertionProvenance)
-                .where(AssertionProvenance.assertion_id == assertion.id)
-                .where(AssertionProvenance.superseded_at.is_(None))
-            ).all()
-            stances = dict(session.exec(select(AssertionEvidence.stance, func.count())
-                .where(AssertionEvidence.assertion_id == assertion.id, AssertionEvidence.link_status == "active")
-                .group_by(AssertionEvidence.stance)).all())
+            stances = assertion_stances.get(assertion.id, {})
             payload = {
                 "assertion_id": assertion.id,
                 "review_status": assertion.review_status,
                 "review_method": assertion.review_method,
                 "source_scope": assertion.source_scope,
-                "source_kinds": sorted({item.origin_kind for item in provenances}),
+                "source_kinds": sorted(assertion_sources.get(assertion.id, ())),
                 "evidence_count": sum(stances.values()),
                 "evidence_stances": stances,
                 "conflicted": False,
             }
-            self._upsert_graph_edge(
+            self._insert_graph_edge(
                 session,
                 edge_id=f"assertion:{assertion.id}",
                 edge_kind="assertion",
@@ -405,6 +511,7 @@ class ProjectionCoordinator:
                 relation=assertion.predicate,
                 priority=0 if assertion.predicate == "HAS_GENRE" else 20,
                 payload=payload,
+                projected_at=now,
             )
 
     def _refresh_explore(
@@ -437,7 +544,14 @@ class ProjectionCoordinator:
         for facet in build_factual_facets(session, film, resolved):
             self._add_explore_facet(session, **facet)
 
-    def _refresh_cinema_dna(self, session: Session, film_id: str, film: Film | None) -> None:
+    def _refresh_cinema_dna(
+        self,
+        session: Session,
+        film_id: str,
+        film: Film | None,
+        *,
+        resolved=None,
+    ) -> None:
         # Historical Films can have no Library/Detail projection at all.
         session.exec(delete(CinemaDnaFilmReadModel).where(CinemaDnaFilmReadModel.film_id == film_id))
         if film is None or film.lifecycle_status != "active":
@@ -453,7 +567,7 @@ class ProjectionCoordinator:
             counts[viewing.profile_id] = counts.get(viewing.profile_id, 0) + 1
         if not counts:
             return
-        resolved = provenance_resolver.resolve_film(session, film_id)
+        resolved = resolved if resolved is not None else provenance_resolver.resolve_film(session, film_id)
         facets = build_factual_facets(session, film, resolved)
         conflicts = {
             "genre": resolved.genres.conflicted,
@@ -533,63 +647,159 @@ class ProjectionCoordinator:
             )
         )
 
-    def _upsert_graph_node(self, session: Session, entity_id: str) -> None:
-        graph = session.get(GraphEntity, entity_id)
-        if graph is None or graph.lifecycle_status != "active":
+    def _upsert_graph_nodes(self, session: Session, entity_ids: list[str]) -> None:
+        if not entity_ids:
             return
-        label = entity_id
-        secondary: str | None = None
-        owned = False
-        payload: dict[str, Any] = {}
-        if graph.entity_type == "film":
-            film = effective_film(session, session.get(Film, entity_id))
-            if film is None:
-                return
-            label = film.canonical_title
-            secondary = str(film.release_year) if film.release_year else None
-            owned = session.exec(
-                select(LibraryItem.id)
-                .where(LibraryItem.film_id == entity_id)
-                .where(LibraryItem.availability_status.notin_(("retired", "ignored")))
-            ).first() is not None
-            payload = {"release_year": film.release_year}
-        elif graph.entity_type == "person":
-            person = session.get(Person, entity_id)
-            if person is None:
-                return
-            label = person.canonical_name
-            secondary = person.sort_name
-        elif graph.entity_type == "concept":
-            concept = session.get(Concept, entity_id)
-            if concept is None:
-                return
-            label = concept.canonical_name
-            secondary = concept.kind
-            payload = {"kind": concept.kind}
+        graphs_by_id: dict[str, GraphEntity] = {}
+        for chunk in _chunks(entity_ids):
+            for graph in session.exec(select(GraphEntity).where(GraphEntity.id.in_(chunk))).all():
+                if graph.lifecycle_status == "active":
+                    graphs_by_id[graph.id] = graph
+        if not graphs_by_id:
+            return
+        film_ids: list[str] = []
+        person_ids: list[str] = []
+        concept_ids: list[str] = []
+        for entity_id, graph in graphs_by_id.items():
+            if graph.entity_type == "film":
+                film_ids.append(entity_id)
+            elif graph.entity_type == "person":
+                person_ids.append(entity_id)
+            elif graph.entity_type == "concept":
+                concept_ids.append(entity_id)
+
+        films_by_id: dict[str, Film] = {}
+        owned_films: set[str] = set()
+        for chunk in _chunks(film_ids):
+            for film in session.exec(select(Film).where(Film.id.in_(chunk))).all():
+                resolved_film = effective_film(session, film)
+                if resolved_film is not None:
+                    films_by_id[film.id] = resolved_film
+            owned_films.update(
+                session.exec(
+                    select(LibraryItem.film_id)
+                    .where(LibraryItem.film_id.in_(chunk))
+                    .where(LibraryItem.availability_status.notin_(("retired", "ignored")))
+                    .distinct()
+                ).all()
+            )
+        people_by_id: dict[str, Person] = {}
+        for chunk in _chunks(person_ids):
+            for person in session.exec(select(Person).where(Person.id.in_(chunk))).all():
+                people_by_id[person.id] = person
+        concepts_by_id: dict[str, Concept] = {}
+        for chunk in _chunks(concept_ids):
+            for concept in session.exec(select(Concept).where(Concept.id.in_(chunk))).all():
+                concepts_by_id[concept.id] = concept
+
+        existing_nodes: dict[str, GraphNodeReadModel] = {}
+        active_ids = sorted(graphs_by_id)
+        for chunk in _chunks(active_ids):
+            for node in session.exec(
+                select(GraphNodeReadModel).where(GraphNodeReadModel.entity_id.in_(chunk))
+            ).all():
+                existing_nodes[node.entity_id] = node
+
+        now = _now()
+        version = PROJECTION_VERSIONS["graph_nodes"]
+        for entity_id in active_ids:
+            graph = graphs_by_id[entity_id]
+            label = entity_id
+            secondary: str | None = None
+            owned = False
+            payload: dict[str, Any] = {}
+            if graph.entity_type == "film":
+                film = films_by_id.get(entity_id)
+                if film is None:
+                    continue
+                label = film.canonical_title
+                secondary = str(film.release_year) if film.release_year else None
+                owned = entity_id in owned_films
+                payload = {"release_year": film.release_year}
+            elif graph.entity_type == "person":
+                person = people_by_id.get(entity_id)
+                if person is None:
+                    continue
+                label = person.canonical_name
+                secondary = person.sort_name
+            elif graph.entity_type == "concept":
+                concept = concepts_by_id.get(entity_id)
+                if concept is None:
+                    continue
+                label = concept.canonical_name
+                secondary = concept.kind
+                payload = {"kind": concept.kind}
+            source = {
+                "entity_type": graph.entity_type,
+                "display_label": label,
+                "secondary_label": secondary,
+                "owned": owned,
+                "payload": payload,
+            }
+            source_hash = _hash(source)
+            existing = existing_nodes.get(entity_id)
+            if (
+                existing is not None
+                and existing.source_hash == source_hash
+                and existing.projection_version == version
+            ):
+                continue
+            row = existing or GraphNodeReadModel(
+                entity_id=entity_id,
+                entity_type=graph.entity_type,
+                display_label=label,
+                source_hash=source_hash,
+                projection_version=version,
+            )
+            row.entity_type = graph.entity_type
+            row.display_label = label
+            row.secondary_label = secondary
+            row.owned = owned
+            row.payload = payload
+            row.source_hash = source_hash
+            row.projection_version = version
+            row.projected_at = now
+            session.add(row)
+
+    def _upsert_graph_node(self, session: Session, entity_id: str) -> None:
+        self._upsert_graph_nodes(session, [entity_id])
+
+    def _insert_graph_edge(
+        self,
+        session: Session,
+        *,
+        edge_id: str,
+        edge_kind: str,
+        subject: str,
+        object_id: str,
+        relation: str,
+        priority: int,
+        payload: dict[str, Any],
+        projected_at: str,
+    ) -> None:
         source = {
-            "entity_type": graph.entity_type,
-            "display_label": label,
-            "secondary_label": secondary,
-            "owned": owned,
+            "edge_kind": edge_kind,
+            "subject_entity_id": subject,
+            "object_entity_id": object_id,
+            "relation": relation,
+            "priority": priority,
             "payload": payload,
         }
         source_hash = _hash(source)
-        row = session.get(GraphNodeReadModel, entity_id) or GraphNodeReadModel(
-            entity_id=entity_id,
-            entity_type=graph.entity_type,
-            display_label=label,
-            source_hash=source_hash,
-            projection_version=PROJECTION_VERSIONS["graph_nodes"],
+        session.add(
+            GraphEdgeReadModel(
+                edge_id=edge_id,
+                edge_kind=edge_kind,
+                subject_entity_id=subject,
+                object_entity_id=object_id,
+                relation=relation,
+                priority=priority,
+                payload=payload,
+                source_hash=source_hash,
+                projection_version=PROJECTION_VERSIONS["graph_edges"],
+                projected_at=projected_at,
+            )
         )
-        row.entity_type = graph.entity_type
-        row.display_label = label
-        row.secondary_label = secondary
-        row.owned = owned
-        row.payload = payload
-        row.source_hash = source_hash
-        row.projection_version = PROJECTION_VERSIONS["graph_nodes"]
-        row.projected_at = _now()
-        session.add(row)
 
     def _upsert_graph_edge(
         self,
@@ -840,6 +1050,18 @@ projection_reader = ProjectionReader()
 
 _HOOKS_INSTALLED = False
 
+_PROJECTION_MODELS = (
+    ProjectionState,
+    CinemaDnaFilmReadModel,
+    LibraryFilmReadModel,
+    FilmDetailReadModel,
+    FilmSearchReadModel,
+    ExploreFilmReadModel,
+    ExploreFacetReadModel,
+    GraphNodeReadModel,
+    GraphEdgeReadModel,
+)
+
 
 def install_projection_hooks() -> None:
     global _HOOKS_INSTALLED
@@ -847,99 +1069,278 @@ def install_projection_hooks() -> None:
         return
     event.listen(Session, "before_flush", _collect_projection_changes)
     event.listen(Session, "before_commit", _refresh_before_commit)
+    event.listen(Session, "after_transaction_end", _clear_projection_pending)
     _HOOKS_INSTALLED = True
+
+
+def _pending_changes(session: Session) -> dict[str, set]:
+    pending = session.info.get("projection_pending")
+    if pending is None:
+        pending = {
+            "film_ids": set(),
+            "search_film_ids": set(),
+            "library_item_ids": set(),
+            "credit_ids": set(),
+            "country_ids": set(),
+            "assertion_ids": set(),
+            "new_person_ids": set(),
+            "person_ids": set(),
+            "new_ext_person_ids": set(),
+            "alias_new_active": set(),
+            "alias_mutated_people": set(),
+            "concept_ids": set(),
+        }
+        session.info["projection_pending"] = pending
+    return pending
+
+
+def _clear_projection_pending(session: Session, transaction) -> None:
+    session.info.pop("genre_vocabulary_ensured", None)
+    if getattr(transaction, "nested", False) or getattr(transaction, "parent", None) is not None:
+        return
+    session.info.pop("projection_pending", None)
+    session.info.pop("projection_affected_films", None)
+
+
+def _attr_values(session: Session, value: Any, attr_name: str, *, include_deleted: bool) -> list[Any]:
+    values: list[Any] = []
+    current = getattr(value, attr_name, None)
+    if current is not None:
+        values.append(current)
+    if include_deleted:
+        state = inspect(value)
+        attr = state.attrs.get(attr_name)
+        if attr is not None:
+            history = attr.history
+            for previous in history.deleted:
+                if previous is not None and previous not in values:
+                    values.append(previous)
+            if history.has_changes() and not history.deleted and state.has_identity:
+                mapper = state.mapper
+                column = mapper.columns.get(attr_name)
+                if column is not None:
+                    pk_filters = [
+                        pk_col == pk_val
+                        for pk_col, pk_val in zip(mapper.primary_key, state.identity, strict=True)
+                    ]
+                    with session.no_autoflush:
+                        previous = session.exec(select(column).where(*pk_filters)).first()
+                    if previous is not None and previous not in values:
+                        values.append(previous)
+    return values
+
+
+def _record_unit_of_work(session: Session) -> None:
+    pending = _pending_changes(session)
+    for bucket_name, bucket in (
+        ("new", session.new),
+        ("dirty", session.dirty),
+        ("deleted", session.deleted),
+    ):
+        include_previous = bucket_name == "dirty"
+        for value in bucket:
+            if isinstance(value, _PROJECTION_MODELS):
+                continue
+            if include_previous and not session.is_modified(value, include_collections=False):
+                continue
+            if isinstance(value, Film):
+                pending["film_ids"].add(value.id)
+                continue
+            if isinstance(value, PersonAlias):
+                if bucket_name == "new" and value.superseded_at is None:
+                    pending["alias_new_active"].add(
+                        (value.id, value.person_id, value.normalized_name, value.film_id)
+                    )
+                else:
+                    for person_id in _attr_values(session, value, "person_id", include_deleted=include_previous):
+                        if isinstance(person_id, str):
+                            pending["alias_mutated_people"].add(person_id)
+                    for film_id in _attr_values(session, value, "film_id", include_deleted=include_previous):
+                        if isinstance(film_id, str):
+                            pending["search_film_ids"].add(film_id)
+                continue
+            for direct in _attr_values(session, value, "film_id", include_deleted=include_previous):
+                if isinstance(direct, str):
+                    pending["film_ids"].add(direct)
+            if isinstance(value, Assertion):
+                for subject_id in _attr_values(session, value, "subject_entity_id", include_deleted=include_previous):
+                    if isinstance(subject_id, str):
+                        pending["film_ids"].add(subject_id)
+            elif isinstance(value, ExternalIdentity):
+                for entity_id in _attr_values(session, value, "entity_id", include_deleted=include_previous):
+                    if not isinstance(entity_id, str):
+                        continue
+                    if entity_id.startswith("film_"):
+                        pending["film_ids"].add(entity_id)
+                    elif entity_id.startswith("person_"):
+                        if bucket_name == "new":
+                            pending["new_ext_person_ids"].add(entity_id)
+                        else:
+                            pending["person_ids"].add(entity_id)
+            elif isinstance(value, MediaAsset):
+                for item_id in _attr_values(session, value, "library_item_id", include_deleted=include_previous):
+                    if isinstance(item_id, str):
+                        pending["library_item_ids"].add(item_id)
+            elif isinstance(value, CreditProvenance):
+                for credit_id in _attr_values(session, value, "credit_id", include_deleted=include_previous):
+                    if isinstance(credit_id, str):
+                        pending["credit_ids"].add(credit_id)
+            elif isinstance(value, FilmCountryProvenance):
+                for country_id in _attr_values(session, value, "film_country_id", include_deleted=include_previous):
+                    if isinstance(country_id, str):
+                        pending["country_ids"].add(country_id)
+            elif isinstance(value, (AssertionProvenance, AssertionEvidence)):
+                for assertion_id in _attr_values(session, value, "assertion_id", include_deleted=include_previous):
+                    if isinstance(assertion_id, str):
+                        pending["assertion_ids"].add(assertion_id)
+            elif isinstance(value, Person):
+                if bucket_name == "new":
+                    pending["new_person_ids"].add(value.id)
+                else:
+                    pending["person_ids"].add(value.id)
+            elif isinstance(value, Concept):
+                if bucket_name != "new":
+                    pending["concept_ids"].add(value.id)
 
 
 def _collect_projection_changes(session: Session, _flush_context, _instances) -> None:
     if session.info.get("skip_projection_hook") or session.info.get("projection_hook_active"):
         return
-    affected = session.info.setdefault("projection_affected_films", set())
-    affected.update(_affected_film_ids(session))
+    _record_unit_of_work(session)
+
+
+def _resolve_pending_changes(session: Session, pending: dict[str, set]) -> tuple[set[str], set[str]]:
+    full_film_ids: set[str] = set(pending["film_ids"])
+    search_film_ids: set[str] = set(pending["search_film_ids"])
+
+    library_item_ids = sorted(pending["library_item_ids"])
+    for chunk in _chunks(library_item_ids):
+        full_film_ids.update(
+            session.exec(select(LibraryItem.film_id).where(LibraryItem.id.in_(chunk))).all()
+        )
+    credit_ids = sorted(pending["credit_ids"])
+    for chunk in _chunks(credit_ids):
+        full_film_ids.update(
+            session.exec(select(Credit.film_id).where(Credit.id.in_(chunk))).all()
+        )
+    country_ids = sorted(pending["country_ids"])
+    for chunk in _chunks(country_ids):
+        full_film_ids.update(
+            session.exec(select(FilmCountry.film_id).where(FilmCountry.id.in_(chunk))).all()
+        )
+    assertion_ids = sorted(pending["assertion_ids"])
+    for chunk in _chunks(assertion_ids):
+        full_film_ids.update(
+            session.exec(select(Assertion.subject_entity_id).where(Assertion.id.in_(chunk))).all()
+        )
+
+    person_ids = set(pending["person_ids"])
+    person_ids.update(pending["new_ext_person_ids"] - pending["new_person_ids"])
+    for chunk in _chunks(sorted(person_ids)):
+        full_film_ids.update(
+            session.exec(select(Credit.film_id).where(Credit.person_id.in_(chunk))).all()
+        )
+
+    for chunk in _chunks(sorted(pending["concept_ids"])):
+        full_film_ids.update(
+            session.exec(select(Assertion.subject_entity_id).where(Assertion.object_entity_id.in_(chunk))).all()
+        )
+
+    alias_changed_people = set(pending["alias_mutated_people"])
+    new_alias_candidates = [
+        item for item in pending["alias_new_active"]
+        if item[1] not in pending["new_person_ids"]
+    ]
+    if new_alias_candidates:
+        candidate_people = sorted({item[1] for item in new_alias_candidates})
+        canonical_norm: dict[str, str] = {}
+        for chunk in _chunks(candidate_people):
+            for person_id, canonical_name, status in session.exec(
+                select(Person.id, Person.canonical_name, Person.lifecycle_status)
+                .where(Person.id.in_(chunk))
+            ).all():
+                if status == "active":
+                    canonical_norm[person_id] = normalize_metadata_text(canonical_name)
+        distinct_candidates = [
+            item for item in new_alias_candidates
+            if item[1] not in alias_changed_people
+            and canonical_norm.get(item[1]) != item[2]
+        ]
+        if distinct_candidates:
+            new_alias_ids = {item[0] for item in pending["alias_new_active"]}
+            check_people = sorted({item[1] for item in distinct_candidates})
+            already_covered: set[tuple[str, str]] = set()
+            for chunk in _chunks(check_people):
+                for alias_id, person_id, norm_name in session.exec(
+                    select(PersonAlias.id, PersonAlias.person_id, PersonAlias.normalized_name)
+                    .join(ExternalIdentity, PersonAlias.identity_id == ExternalIdentity.id)
+                    .where(
+                        PersonAlias.person_id.in_(chunk),
+                        PersonAlias.superseded_at.is_(None),
+                        ExternalIdentity.identity_status == "active",
+                    )
+                ).all():
+                    if alias_id not in new_alias_ids:
+                        already_covered.add((person_id, norm_name))
+            for _alias_id, person_id, norm_name, alias_film_id in distinct_candidates:
+                if (person_id, norm_name) not in already_covered:
+                    alias_changed_people.add(person_id)
+                    if isinstance(alias_film_id, str):
+                        search_film_ids.add(alias_film_id)
+
+    for chunk in _chunks(sorted(alias_changed_people)):
+        search_film_ids.update(
+            session.exec(select(Credit.film_id).where(Credit.person_id.in_(chunk))).all()
+        )
+
+    valid_full = {film_id for film_id in full_film_ids if isinstance(film_id, str) and film_id.startswith("film_")}
+    valid_search = {
+        film_id for film_id in search_film_ids
+        if isinstance(film_id, str) and film_id.startswith("film_") and film_id not in valid_full
+    }
+    return valid_full, valid_search
 
 
 def _refresh_before_commit(session: Session) -> None:
     if session.info.get("skip_projection_hook") or session.info.get("projection_hook_active"):
         return
+    if session.in_nested_transaction():
+        return
     if not projection_coordinator.tables_available(session):
         return
-    film_ids = set(session.info.pop("projection_affected_films", set()))
-    film_ids.update(_affected_film_ids(session))
-    if not film_ids:
+    _record_unit_of_work(session)
+    pending = session.info.pop("projection_pending", None)
+    legacy_film_ids = session.info.pop("projection_affected_films", None)
+    if pending is None and not legacy_film_ids:
         return
+    if pending is None:
+        pending = _pending_changes(session)
+        session.info.pop("projection_pending", None)
+    if legacy_film_ids:
+        pending["film_ids"].update(legacy_film_ids)
+
     session.info["projection_hook_active"] = True
     try:
         session.flush()
-        for film_id in sorted(film_ids):
+        full_film_ids, search_only_film_ids = _resolve_pending_changes(session, pending)
+        if not full_film_ids and not search_only_film_ids:
+            return
+        for film_id in sorted(full_film_ids):
             projection_coordinator.refresh_film(session, film_id, update_states=False)
+        fallback_full = False
+        for film_id in sorted(search_only_film_ids):
+            if projection_coordinator.refresh_film_search(session, film_id):
+                fallback_full = True
         session.flush()
-        projection_coordinator.refresh_states(session)
+        if full_film_ids or fallback_full:
+            projection_coordinator.refresh_states(session)
+        else:
+            projection_coordinator.refresh_states(session, names=("search",))
         session.flush()
     finally:
         session.info.pop("projection_hook_active", None)
+        session.info.pop("projection_pending", None)
         session.info.pop("projection_affected_films", None)
-
-
-def _affected_film_ids(session: Session) -> set[str]:
-    values = list(session.new) + list(session.dirty) + list(session.deleted)
-    film_ids: set[str] = set()
-    with session.no_autoflush:
-        for value in values:
-            if isinstance(value, (
-                ProjectionState,
-                CinemaDnaFilmReadModel,
-                LibraryFilmReadModel,
-                FilmDetailReadModel,
-                FilmSearchReadModel,
-                ExploreFilmReadModel,
-                ExploreFacetReadModel,
-                GraphNodeReadModel,
-                GraphEdgeReadModel,
-            )):
-                continue
-            if isinstance(value, Film):
-                film_ids.add(value.id)
-                continue
-            direct = getattr(value, "film_id", None)
-            if isinstance(direct, str):
-                film_ids.add(direct)
-            if isinstance(value, Assertion):
-                film_ids.add(value.subject_entity_id)
-            elif isinstance(value, ExternalIdentity):
-                film_ids.add(value.entity_id)
-                if value.entity_id.startswith("person_"):
-                    film_ids.update(session.exec(select(Credit.film_id).where(Credit.person_id == value.entity_id)).all())
-            elif isinstance(value, MediaAsset) and value.library_item_id:
-                item = session.get(LibraryItem, value.library_item_id)
-                if item is not None:
-                    film_ids.add(item.film_id)
-            elif isinstance(value, CreditProvenance):
-                credit = session.get(Credit, value.credit_id)
-                if credit is not None:
-                    film_ids.add(credit.film_id)
-            elif isinstance(value, FilmCountryProvenance):
-                country = session.get(FilmCountry, value.film_country_id)
-                if country is not None:
-                    film_ids.add(country.film_id)
-            elif isinstance(value, AssertionProvenance):
-                assertion = session.get(Assertion, value.assertion_id)
-                if assertion is not None:
-                    film_ids.add(assertion.subject_entity_id)
-            elif isinstance(value, AssertionEvidence):
-                assertion = session.get(Assertion, value.assertion_id)
-                if assertion is not None:
-                    film_ids.add(assertion.subject_entity_id)
-            elif isinstance(value, (Person, PersonAlias)):
-                film_ids.update(
-                    session.exec(select(Credit.film_id).where(Credit.person_id ==
-                        (value.person_id if isinstance(value, PersonAlias) else value.id))).all()
-                )
-            elif isinstance(value, Concept):
-                film_ids.update(
-                    session.exec(
-                        select(Assertion.subject_entity_id).where(Assertion.object_entity_id == value.id)
-                    ).all()
-                )
-    return {film_id for film_id in film_ids if isinstance(film_id, str) and film_id.startswith("film_")}
 
 
 __all__ = [

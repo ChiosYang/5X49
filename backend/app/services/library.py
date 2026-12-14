@@ -872,6 +872,7 @@ class LibraryManager:
         *,
         include_editions: bool,
         apply_manual: bool = True,
+        resolved_metadata=None,
     ) -> dict[str, Any] | None:
         from app.services.film_metadata import effective_film
 
@@ -909,7 +910,8 @@ class LibraryManager:
             .where(AnalysisRun.film_id == film_id)
             .order_by(AnalysisRun.updated_at.desc(), AnalysisRun.id.desc())
         ).first()
-        resolved_metadata = provenance_resolver.resolve_film(session, film_id)
+        if resolved_metadata is None:
+            resolved_metadata = provenance_resolver.resolve_film(session, film_id)
         genre_names = list(resolved_metadata.genres.value)
         micro_genres = self._concept_names(session, film_id, "HAS_MICRO_GENRE", "micro_genre")
         scores = [self._score_view(score) for score in session.exec(
@@ -937,6 +939,7 @@ class LibraryManager:
                     film_id,
                     department="Directing",
                     job="Director",
+                    resolved=resolved_metadata.credits,
                 )
             ),
             "micro_genre": micro_genres[0] if micro_genres else None,
