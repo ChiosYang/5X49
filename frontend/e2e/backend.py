@@ -379,6 +379,8 @@ def control(payload: dict, x_e2e_token: str = Header(default='')):
                    ('Orbit Else', 2000, 95, None), ('Orbit Unknown', None, None, None),
                    ('Orbit Measured', 2000, 120, 5401)]
         entries += [(f'Shelf {i:02}', 1980, 80, None) for i in range(42)]
+        if payload.get('mode') == 'scroll':
+            entries += [(f'Archive {i:03}', 1990, 60 + i, None) for i in range(201)]
         for title, year, runtime, seconds in entries:
             video = root / (title + '.mkv')
             video.write_bytes(('filter-fixture-' + title).encode())

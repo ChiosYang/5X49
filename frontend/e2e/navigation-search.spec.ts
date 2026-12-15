@@ -95,7 +95,7 @@ for (const locale of ['en', 'zh'] as const) {
   }
 }
 
-test('sidebar omits Search; navigation search, history, pagination and filters keep committed keywords', async ({ page }) => {
+test('sidebar omits Search; navigation search, history, scrolling and filters keep committed keywords', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/en/explore');
   await nav(page).getByRole('button', { name: 'Menu', exact: true }).click();
@@ -108,9 +108,12 @@ test('sidebar omits Search; navigation search, history, pagination and filters k
   await input.fill('Shelf');
   await input.press('Enter');
   await expect(cards(page)).toHaveCount(40);
-  await page.getByRole('link', { name: 'Next page', exact: true }).click();
-  await expect(cards(page)).toHaveCount(2);
+  const initial = page.url();
+  await cards(page).last().scrollIntoViewIfNeeded();
+  await expect(cards(page)).toHaveCount(42);
+  await expect(cards(page).last()).toContainText('Shelf 41');
   const paged = page.url();
+  expect(paged).toBe(initial);
   expect(new URL(paged).searchParams.get('q')).toBe('Shelf');
   await page.getByRole('button', { name: 'Filter', exact: true }).click();
   await expect(page.getByRole('dialog').getByRole('searchbox')).toHaveValue('Shelf');
@@ -120,7 +123,9 @@ test('sidebar omits Search; navigation search, history, pagination and filters k
   await expect(cards(page)).toHaveCount(5);
   await page.goBack();
   await expect(page).toHaveURL(paged);
-  await expect(cards(page)).toHaveCount(2);
+  await expect(cards(page).first()).toContainText('Shelf 00');
+  await page.getByRole('slider').press('End');
+  await expect(cards(page).last()).toContainText('Shelf 41');
   await expect(await open(page)).toHaveValue('Shelf');
   await page.goForward(); // Navigation discards the unsubmitted search state.
   await expect(cards(page)).toHaveCount(5);
@@ -176,14 +181,16 @@ test('legacy search links preserve locale and explicit page and ignore unsafe ex
     await page.goto(`${prefix}/search?q=${query}&page=2&view=offline&favorite=true&redirect=https://example.com`);
     await expect.poll(() => new URL(page.url()).pathname).toBe(prefix === '/en' ? '/en/library' : '/library');
     await expect.poll(() => new URL(page.url()).search).toBe('?q=Shelf&page=2');
-    await expect(cards(page)).toHaveCount(2);
+    await expect(cards(page).last()).toContainText('Shelf 41');
+    await expect(cards(page).last()).toBeInViewport();
     await expect(page.locator('html')).toHaveAttribute('lang', prefix === '/en' ? 'en' : 'zh');
   }
   await page.goto('/en/search?q=%20%20&page=99');
   await expect(page).toHaveURL(/\/en\/library$/);
   await page.goto('/en/search?q=Shelf&page=9');
   await expect.poll(() => new URL(page.url()).searchParams.get('page')).toBe('2');
-  await expect(cards(page)).toHaveCount(2);
+  await expect(cards(page).last()).toContainText('Shelf 41');
+  await expect(cards(page).last()).toBeInViewport();
   await expect(page.getByText(en.LibrarySearch.empty.replace('{query}', 'Shelf'), { exact: true })).toHaveCount(0);
 });
 

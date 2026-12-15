@@ -71,7 +71,7 @@ test('all conditions, sorting, reload, detail return and history retain one comm
   await expect.poll(() => titles(page)).toEqual(['Orbit Echo', 'Orbit Dawn']);
 });
 
-test('empty, invalid ranges, clear all, legacy favorite and pagination are deterministic', async ({ page }) => {
+test('empty, invalid ranges, clear all, legacy favorite and continuous browsing are deterministic', async ({ page }) => {
   await combine(page);
   await openFilters(page);
   await page.getByRole('searchbox', { name: 'Search library', exact: true }).fill('no-match');
@@ -90,8 +90,10 @@ test('empty, invalid ranges, clear all, legacy favorite and pagination are deter
   await expect(page.getByLabel('Favorites only', { exact: true })).toBeChecked();
   await page.goto('/en/library?q=Shelf&duration_min=80&duration_max=80&year_min=1980&year_max=1980');
   await expect(cards(page)).toHaveCount(40);
-  await page.getByRole('link', { name: 'Next page', exact: true }).click();
-  await expect(cards(page)).toHaveCount(2);
+  await expect(page.getByRole('link', { name: 'Next page', exact: true })).toHaveCount(0);
+  await cards(page).last().scrollIntoViewIfNeeded();
+  await expect(cards(page)).toHaveCount(42);
+  expect(await titles(page)).toEqual(Array.from({length:42}, (_,i) => 'Shelf '+String(i).padStart(2,'0')));
   expect(new URL(page.url()).searchParams.get('year_min')).toBe('1980');
   await openFilters(page);
   await page.getByLabel('Earliest year', { exact: true }).fill('2001');

@@ -16,7 +16,9 @@ async function control(request: APIRequestContext, action: string, mode?: string
 
 async function expectFilmsRestored(page: Page) {
   await expect(page).toHaveURL(filmsUrl);
-  await expect(cards(page).locator('h2,h3')).toHaveText(['Shelf 01','Shelf 00']);
+  await expect(cards(page).last()).toBeInViewport();
+  await expect(cards(page).nth(-2).locator('h2,h3')).toHaveText(['Shelf 01']);
+  await expect(cards(page).last().locator('h2,h3')).toHaveText(['Shelf 00']);
   await page.getByRole('button',{name:'Filter',exact:true}).click();
   await expect(page.getByRole('searchbox', {name:'Search library',exact:true})).toHaveValue('Shelf');
   await expect(page.getByLabel('Watched status',{exact:true})).toHaveValue('watched');

@@ -28,6 +28,40 @@ export function rememberFilmReturn(filmId: string, focusId?: string) {
   if (!safeReturnHref(href)) return;
   try { sessionStorage.setItem(RETURN_CONTEXT_KEY, JSON.stringify({ href, filmId, ...(focusId ? { focusId } : {}), scrollY: window.scrollY, savedAt: Date.now() })); } catch { /* Storage can be unavailable. */ }
 }
+const SCROLL_KEY = "5x49:library-scroll:v1";
+
+export function saveLibraryScroll(href: string, unloading = false) {
+  if (location.pathname + location.search !== href) return;
+  const filmScroll = { href, y: window.scrollY, savedAt: Date.now() };
+  try {
+    // Next can replace the history entry during a hard reload.
+    if (unloading) sessionStorage.setItem(SCROLL_KEY, JSON.stringify(filmScroll));
+    else history.replaceState({ ...history.state, filmScroll }, "");
+  } catch { /* Browsing still works without storage. */ }
+}
+
+export function readLibraryScroll() {
+  try {
+    const href = location.pathname + location.search;
+    const entry = history.state?.filmScroll;
+    const navigation = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
+    const reload = navigation?.type === "reload" && navigation.name === location.href
+      ? JSON.parse(sessionStorage.getItem(SCROLL_KEY) || "null") : null;
+    const saved = entry?.href === href && (!reload || entry.savedAt >= reload.savedAt) ? entry : reload;
+    if (saved?.href === href && Number.isFinite(saved.y) && saved.y >= 0 && Number.isFinite(saved.savedAt)) {
+      return { y: saved.y as number, savedAt: saved.savedAt as number };
+    }
+  } catch { /* No usable scroll position. */ }
+  return null;
+}
+
 export function readFilmReturn() {
-  try { return parseReturnContext(sessionStorage.getItem(RETURN_CONTEXT_KEY)); } catch { return null; }
+  try {
+    const context = parseReturnContext(sessionStorage.getItem(RETURN_CONTEXT_KEY));
+    // A later scroll in this library entry supersedes an earlier detail visit.
+    const scroll = context?.href === location.pathname + location.search ? readLibraryScroll() : null;
+    if (context && scroll && scroll.savedAt > context.savedAt
+      && Math.abs(scroll.y - context.scrollY) > 1) return null;
+    return context;
+  } catch { return null; }
 }
