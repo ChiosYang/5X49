@@ -15,6 +15,11 @@ import {
   viewingReviewChanges,
 } from "./diary.ts";
 
+test("the achievement hall never overrides a per-film diary", () => {
+  assert.equal(diaryViewFromQuery("achievements"), "achievements");
+  assert.equal(diaryViewFromQuery("achievements", "film_abc"), "timeline");
+});
+
 test("review changes preserve timestamp precision and omit unchanged fields", () => {
   const viewing = { watched_at: "2026-01-02T23:30:00+08:00", watched_at_precision: "timestamp", rating: 4, notes: "old" };
   const draft = createViewingDateDraft(viewing);

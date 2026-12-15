@@ -1098,6 +1098,7 @@ def _clear_projection_pending(session: Session, transaction) -> None:
     session.info.pop("genre_vocabulary_ensured", None)
     if getattr(transaction, "nested", False) or getattr(transaction, "parent", None) is not None:
         return
+    session.info.pop("achievement_viewing", None)
     session.info.pop("projection_pending", None)
     session.info.pop("projection_affected_films", None)
 
@@ -1337,6 +1338,10 @@ def _refresh_before_commit(session: Session) -> None:
         else:
             projection_coordinator.refresh_states(session, names=("search",))
         session.flush()
+        trigger = session.info.pop("achievement_viewing", None)
+        if trigger:
+            from app.services.achievements import capture_viewing
+            capture_viewing(session, *trigger)
     finally:
         session.info.pop("projection_hook_active", None)
         session.info.pop("projection_pending", None)

@@ -3,6 +3,7 @@
 import { SWRConfig } from "swr";
 import { fetcher } from "@/lib/fetcher";
 import FilmReturnRestoration from "./FilmReturnRestoration";
+import AchievementNotices from "./achievements/AchievementNotices";
 import { TechnicalModeProvider } from "./TechnicalModeProvider";
 
 export default function Providers({ children }: { children: React.ReactNode }) {
@@ -17,6 +18,7 @@ export default function Providers({ children }: { children: React.ReactNode }) {
     >
       <TechnicalModeProvider>
         <FilmReturnRestoration />
+        <AchievementNotices />
         {children}
       </TechnicalModeProvider>
     </SWRConfig>

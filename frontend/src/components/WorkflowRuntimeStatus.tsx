@@ -15,6 +15,7 @@ import { settingsScanBlocked } from "@/lib/settings-scan-guard";
 import { isLibraryScanWorkflow } from "@/lib/workflow-status";
 import { useSWRConfig } from "swr";
 import { isGlobalGraphCacheKey } from "@/lib/film-graph";
+import { achievementLibraryEvent, refreshAchievements } from "@/lib/achievement-writes";
 
 const TERMINAL_STATUSES = new Set(["succeeded", "failed", "cancelled"]);
 const WORKFLOW_EVENTS = [
@@ -106,6 +107,7 @@ export default function WorkflowRuntimeStatus() {
       if (refreshTimer.current) window.clearTimeout(refreshTimer.current);
       refreshTimer.current = window.setTimeout(() => {
         refreshWorkflows();
+        void refreshAchievements();
         void mutate(isGlobalGraphCacheKey, undefined, { revalidate: true }).catch(() => undefined);
       }, 750);
     };
@@ -124,11 +126,13 @@ export default function WorkflowRuntimeStatus() {
     };
 
     eventSource.addEventListener("library_changed", scheduleRefresh);
+    eventSource.addEventListener("library_changed", achievementLibraryEvent);
     WORKFLOW_EVENTS.forEach((eventName) => eventSource.addEventListener(eventName, handleWorkflowEvent));
 
     return () => {
       if (refreshTimer.current) window.clearTimeout(refreshTimer.current);
       eventSource.removeEventListener("library_changed", scheduleRefresh);
+      eventSource.removeEventListener("library_changed", achievementLibraryEvent);
       WORKFLOW_EVENTS.forEach((eventName) => eventSource.removeEventListener(eventName, handleWorkflowEvent));
       eventSource.close();
     };

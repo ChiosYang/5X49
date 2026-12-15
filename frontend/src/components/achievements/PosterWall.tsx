@@ -1,0 +1,210 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { useLocale, useTranslations } from "next-intl";
+import Image from "next/image";
+import useSWR, { mutate as mutateViewing } from "swr";
+import { ArrowUpRight, BookOpen, Check, ChevronLeft, ChevronRight, Clapperboard, Plus, Sparkles, Star, X } from "lucide-react";
+import { Dialog } from "@/components/ui/Dialog";
+import { StateMessage } from "@/components/ui/Feedback";
+import { useFilmViewings } from "@/hooks/useFilm";
+import { Link } from "@/i18n/routing";
+import { API } from "@/lib/api";
+import { viewingLabel, type Artwork, type Badge, type BadgeFilm, type BadgePage } from "@/lib/achievements";
+import { collectionHref } from "@/lib/collections";
+import { formatExploreFacetLabel } from "@/lib/explore";
+import { rememberFilmReturn } from "@/lib/navigation-context";
+import type { HallActions } from "./Achievements";
+import styles from "./achievements.module.css";
+
+function Rating({ value }: { value: number | null }) {
+  const t = useTranslations("Achievements");
+  return value ? (
+    <span className={styles.stars} aria-label={t("rating", { value })} role="img">
+      {[1, 2, 3, 4, 5].map(i => <Star key={i} size={13} fill="currentColor" data-active={i <= value} aria-hidden />)}
+    </span>
+  ) : <span className={styles.hint}>{t("unrated")}</span>;
+}
+
+function PosterImage({ film, large }: { film: Artwork; large: boolean }) {
+  const [failed, setFailed] = useState<string[]>([]);
+  const sources = large ? [film.poster, film.poster_thumb] : [film.poster_thumb, film.poster];
+  const src = sources.find(url => url && !failed.includes(url));
+  return src ? (
+    <Image unoptimized fill alt="" src={API.baseUrl + src} onError={() => setFailed(old => [...old, src])} />
+  ) : (
+    <span className={styles.typePoster}>
+      <Clapperboard aria-hidden />
+      <strong>{film.title}</strong>
+      {film.year && <span>{film.year}</span>}
+    </span>
+  );
+}
+
+export function Poster({ film, large = false }: { film: Artwork; large?: boolean }) {
+  return <span className={styles.poster} data-swatch={parseInt(film.film_id.slice(-2), 16) % 5}>
+    <PosterImage key={film.film_id + film.poster + film.poster_thumb} film={film} large={large} />
+  </span>;
+}
+
+function ViewingMemory({ film }: { film: BadgeFilm }) {
+  const { data, error, mutate } = useFilmViewings(film.film_id);
+  const t = useTranslations("Achievements");
+  const [chosen, setChosen] = useState(film.viewing?.id);
+  if (error || !data) return <StateMessage state={error ? "error" : "loading"}>
+    {error ? <button className="focus-ring underline" onClick={() => void mutate()}>{t("loadError")}</button> : t("loading")}
+  </StateMessage>;
+  const shown = data.find(v => v.id === chosen);
+  if (!shown) return <StateMessage>{t("recordGone")}</StateMessage>;
+  return <>
+    <div className={styles.viewDate}>
+      {data.length > 1 ?
+        <select className={`focus-ring ${styles.select}`} aria-label={t("occasion")} value={shown.id} onChange={e => setChosen(e.target.value)}>
+          {data.map((v, i) => <option key={v.id} value={v.id}>
+            {viewingLabel(v.watched_at, v.watched_at_precision, t("unknownDate"))} · {t("entry", { index: i + 1 })}
+            {v.id === film.trigger_viewing_id ? " · " + t("trigger") : ""}
+          </option>)}
+        </select> : <span>{viewingLabel(shown.watched_at, shown.watched_at_precision, t("unknownDate"))}</span>}
+      <Rating value={shown.rating ?? null} />
+    </div>
+    {shown.id === film.trigger_viewing_id && <p className={styles.kicker}><Sparkles size={15} />{t("trigger")}</p>}
+    {shown.notes && <blockquote className={styles.quote}>{shown.notes}</blockquote>}
+    <div className={styles.actions}>
+      <Link className={`focus-ring ${styles.subButton}`} href={`/diary?film=${film.film_id}`}>
+        <BookOpen size={15} />{t("diary")}
+      </Link>
+      {film.in_library && <Link className={`focus-ring ${styles.subButton}`} href={`/library/${film.film_id}`}
+        onClick={() => rememberFilmReturn(film.film_id)}>
+        {t("film")} <ArrowUpRight size={15} />
+      </Link>}
+    </div>
+  </>;
+}
+
+function MemoryDialog({ items, current, setCurrent }: {
+  items: BadgeFilm[]; current: number; setCurrent: (n: number) => void;
+}) {
+  const t = useTranslations("Achievements");
+  const film = items[current];
+  const close = () => setCurrent(-1);
+  return <Dialog open onClose={close} size="lg" glass={false} panelClassName={styles.dialog}
+    ariaLabel={t("recall")} closeLabel={t("close")}>
+    {!film && <div className="p-10"><p>{t("recordGone")}</p>
+      <button className={`focus-ring ${styles.close}`} onClick={close} aria-label={t("close")}><X /></button></div>}
+    {film && <div className={styles.memory}>
+      <button className={`focus-ring ${styles.close}`} onClick={close} aria-label={t("close")}><X /></button>
+      <Poster film={film} large />
+      <div className="min-w-0">
+        <p className={styles.kicker}><BookOpen size={15}/>{t("recall")}</p>
+        <h2>{film.title}</h2>
+        <p className={styles.hint}>{film.year} {film.in_library ? "" : t("archive")}</p>
+        <ViewingMemory film={film} key={film.film_id}/>
+        {items.length > 1 && <div className={styles.actions}>
+          <button className={`focus-ring ${styles.circle}`} onClick={() => setCurrent((current + items.length - 1) % items.length)} aria-label={t("prevPoster")}><ChevronLeft /></button>
+          <span className={styles.hint}>{current + 1} / {items.length}</span>
+          <button className={`focus-ring ${styles.circle}`} onClick={() => setCurrent((current + 1) % items.length)} aria-label={t("nextPoster")}><ChevronRight /></button>
+        </div>}
+      </div>
+    </div>}
+  </Dialog>;
+}
+
+function Regions({ film, badge }: { film: BadgeFilm; badge: Badge }) {
+  const locale = useLocale();
+  if (badge.group !== "world") return null;
+  return <span className={styles.regions}>
+    {film.countries.map(code => formatExploreFacetLabel("country", code, code, locale)).join(" · ")}
+  </span>;
+}
+
+export default function PosterWall({ badge, query, navigate }: Pick<HallActions, "query" | "navigate"> & { badge: Badge }) {
+  const t = useTranslations("Achievements");
+  const locale = useLocale();
+  const [selected, setSelected] = useState<string>();
+  const choosing = query.show === "next";
+  const gap = !badge.unlocked && !!badge.candidate_count;
+  const limit = query.show === "summary" ? (gap ? 4 : 5) : choosing ? 3 : 20;
+  const { data, error, mutate } = useSWR<BadgePage>(
+    API.achievementFilms(badge.id, choosing ? "next" : "earned", limit, query.offset, query.country, query.show === "summary"),
+    { revalidateOnFocus: true }
+  );
+  const current = data?.items.findIndex(item => item.film_id === selected) ?? -1;
+  // Keep the open record bound to its Film when a backdated entry reorders the wall.
+  useEffect(() => {
+    if (!selected) return;
+    const refresh = () => { void mutateViewing(API.filmViewings(selected)); };
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
+  }, [selected]);
+
+  if (error || !data) return <StateMessage state={error ? "error" : "loading"}>
+    {error ? <button className="focus-ring underline" onClick={() => void mutate()}>{t("loadError")}</button> : t("loading")}
+  </StateMessage>;
+  const slot = gap && query.show === "summary";
+  const missing = Math.max(0, (badge.goal ?? 0) - (badge.count ?? 0));
+  const toDetail = () => navigate({ show: "summary", offset: 0 });
+  const browse = badge.director ? collectionHref({ kind: "director", key: badge.director.id }) : "/explore";
+  return (
+    <section className={styles.wall} aria-label={t(choosing ? "choose" : "watched")}>
+      <div className={styles.titleRow}>
+        <h3>{t(choosing ? "choose" : badge.id === "A12" ? "rewatch" : "watched")}</h3>
+        {query.show !== "summary" ? <button onClick={toDetail} className={`focus-ring ${styles.textButton}`}>{t("detail")}</button>
+          : <span className={styles.hint}>{badge.unlocked ? t("watchOrder") :
+            t(badge.id === "A06" ? "countriesLeft" : "remaining", { count: missing })}</span>}
+      </div>
+      {!choosing && (query.country || Object.keys(data.regions).length > 1) && (
+        <select className={`focus-ring mb-4 ${styles.select}`} aria-label={t("filterCountry")} value={query.country}
+          onChange={e => navigate({ show: "earned", country: e.target.value, offset: 0 })}>
+          <option value="">{t("allCountries")}</option>
+          {Object.entries(data.regions).map(([code, count]) => <option key={code} value={code}>
+            {formatExploreFacetLabel("country", code, code, locale)} · {count}
+          </option>)}
+        </select>
+      )}
+      <div className={choosing ? styles.choices : styles.films}>
+        {data.items.map(film => choosing ?
+          <Link key={film.film_id} href={`/library/${film.film_id}`} prefetch={false}
+            id={`film-link-${film.film_id}`} onClick={() => rememberFilmReturn(film.film_id)}
+            className={`focus-ring ${styles.ticket}`}>
+            <Poster film={film} />
+            <span className={styles.caption}>{film.title} <ArrowUpRight size={16} /></span>
+            <Regions film={film} badge={badge} />
+          </Link> :
+          <button key={film.film_id} id={`film-link-${film.film_id}`} className={`focus-ring ${styles.ticket}`}
+            onClick={() => setSelected(film.film_id)} aria-label={t("openMemory", { title: film.title })}>
+            <span className={styles.print} data-trigger={!!film.trigger_viewing_id}>
+              <Poster film={film} />
+              <span className={styles.stamp}>{film.trigger_viewing_id ? <><Sparkles size={13} />{t("trigger")}</> : <Check size={15} />}</span>
+            </span>
+            <span className={styles.caption}>{film.title}</span>
+            {film.viewing && <span className={styles.stub}>
+              {viewingLabel(film.viewing.watched_at, film.viewing.precision, t("unknownDate"))}
+              <Rating value={film.viewing.rating} />
+            </span>}
+            {film.viewing_count > 1 && <span className={styles.hint}>{t("times", { count: film.viewing_count })}</span>}
+            <Regions film={film} badge={badge} />
+          </button>
+        )}
+        {slot && <button className={`focus-ring ${styles.emptySlot}`} onClick={() => navigate({ show: "next", offset: 0 })}>
+          <Plus size={28} /><strong>{t("choose")}</strong><span>{t("options", { count: badge.candidate_count ?? 0 })}</span>
+        </button>}
+      </div>
+      {query.show === "summary" && data.next_offset !== null &&
+        <button className={`focus-ring ${styles.textButton}`} onClick={() => navigate({ show: "earned", offset: 0 })}>{t("showAll", { count: data.total })}</button>}
+      {query.show !== "summary" && (query.offset > 0 || data.next_offset !== null) &&
+        <div className={styles.actions}>
+          <button className={`focus-ring ${styles.circle}`} aria-label={t("prevPage")} disabled={!query.offset}
+            onClick={() => navigate({ offset: query.offset >= data.total ? 0 : Math.max(0, query.offset - limit) }, true)}><ChevronLeft /></button>
+          <span className={styles.hint}>{data.items.length ? query.offset + 1 : 0}–{query.offset + data.items.length} / {data.total}</span>
+          <button className={`focus-ring ${styles.circle}`} aria-label={t("nextPage")} disabled={data.next_offset == null}
+            onClick={() => navigate({ offset: data.next_offset ?? 0 }, true)}><ChevronRight /></button>
+        </div>}
+      {!badge.unlocked && !gap && <p className={styles.empty}>
+        {t("noCandidate")} <Link href={browse} className="focus-ring underline">{t(badge.director ? "directorCollection" : "explore")}</Link>
+      </p>}
+      {choosing && data.total === 0 && badge.unlocked &&
+        <button className={`focus-ring ${styles.textButton}`} onClick={toDetail}>{t("fullCollection")}</button>}
+      {selected && <MemoryDialog items={data.items} current={current} setCurrent={index => setSelected(data.items[index]?.film_id)} />}
+    </section>
+  );
+}

@@ -328,6 +328,33 @@ class LocalProfile(SQLModel, table=True):
     updated_at: str = Field(default_factory=canonical_utc_now_iso)
 
 
+class AchievementPreference(SQLModel, table=True):
+    __tablename__ = "achievement_preference"
+
+    profile_id: str = Field(primary_key=True, foreign_key="local_profile.id", ondelete="CASCADE")
+    equipped: str | None = None
+    notifications: bool = True
+    directors: dict[str, str] = Field(default_factory=dict, sa_column=Column(JSON, nullable=False))
+
+
+class AchievementAward(SQLModel, table=True):
+    """Durable first attainment. Current eligibility is derived, never stored here."""
+
+    __tablename__ = "achievement_award"
+    __table_args__ = (
+        CheckConstraint("source IN ('history','viewing','path')", name="ck_achievement_source"),
+    )
+
+    profile_id: str = Field(primary_key=True, foreign_key="local_profile.id", ondelete="CASCADE")
+    badge_id: str = Field(primary_key=True)
+    rule_version: int = Field(primary_key=True)
+    source: str
+    awarded_at: str | None = None
+    trigger_viewing_id: str | None = Field(default=None, foreign_key="viewing.id", ondelete="SET NULL")
+    path: dict | None = Field(default=None, sa_column=Column(JSON))
+    claimed: bool = False
+
+
 class Film(SQLModel, table=True):
     __tablename__ = "film"
     __table_args__ = (

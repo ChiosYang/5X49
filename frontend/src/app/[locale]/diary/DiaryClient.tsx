@@ -18,6 +18,7 @@ import { isFilmResourceId } from "@/lib/resource-id";
 import type { ViewingPage, ViewingTimelineEntry, ViewingView } from "@/types/movie";
 
 import CinemaDnaClient from "./CinemaDnaClient";
+import { Achievements, EquippedTitle } from "@/components/achievements/Achievements";
 
 const PAGE_SIZE = 30;
 
@@ -244,22 +245,30 @@ function ViewingDiaryClient() {
 export default function DiaryClient() {
   const t = useTranslations("Diary");
   const dna = useTranslations("CinemaDna");
+  const awards = useTranslations("Achievements");
   const params = useSearchParams();
   const film = params.get("film") || undefined;
   const view = diaryViewFromQuery(params.get("view"), film);
-  return <div className="space-y-10">
-    <header>
-      <h1 className="type-display-editorial text-ink">{view === "dna" ? dna("title") : t("title")}</h1>
+  const showingAwards = view === "achievements";
+  return <div className={showingAwards ? "-mt-10 space-y-4 md:-mt-12" : "space-y-10"}>
+    <div className={showingAwards ? "flex flex-wrap items-center gap-x-8 gap-y-3" : "space-y-10"}>
+    <header className={showingAwards ? "contents" : "flex flex-wrap items-center justify-between gap-4"}>
+      <h1 className={showingAwards ? "text-2xl font-semibold tracking-tight text-ink sm:text-4xl" : "type-display-editorial text-ink"}>
+        {showingAwards ? awards("title") : view === "dna" ? dna("title") : t("title")}
+      </h1>
+      {!film && !showingAwards && <EquippedTitle />}
     </header>
-    {!film ? <nav aria-label={t("viewMode")} className="scrollbar-minimal flex items-center gap-7 overflow-x-auto border-b border-line">
-      {(["timeline", "recent", "dna"] as const).map((mode) => <Link
+    {!film ? <nav aria-label={t("viewMode")} className="flex flex-wrap items-center gap-x-4 border-b border-line sm:gap-x-6 max-lg:order-last">
+      {(["timeline", "recent", "dna", "achievements"] as const).map((mode) => <Link
         key={mode}
         href={mode === "timeline" ? "/diary" : `/diary?view=${mode}`}
         aria-current={view === mode ? "page" : undefined}
         scroll={false}
-        className={`focus-ring duration-fast -mb-px inline-flex min-h-11 shrink-0 items-center border-b-2 pb-3 type-label transition-colors ${view === mode ? "border-ink text-ink" : "border-transparent text-ink-subtle hover:text-ink"}`}
-      >{mode === "dna" ? dna("title") : t(mode === "recent" ? "recentView" : "timelineView")}</Link>)}
+        className={`focus-ring duration-fast -mb-px inline-flex min-h-11 shrink-0 items-center border-b-2 type-label transition-colors ${showingAwards ? "" : "pb-3"} ${view === mode ? "border-ink text-ink" : "border-transparent text-ink-subtle hover:text-ink"}`}
+      >{mode === "achievements" ? awards("title") : mode === "dna" ? dna("title") : t(mode === "recent" ? "recentView" : "timelineView")}</Link>)}
     </nav> : null}
-    {view === "dna" ? <CinemaDnaClient /> : <ViewingDiaryClient />}
+    {showingAwards && <EquippedTitle />}
+    </div>
+    {showingAwards ? <Achievements /> : view === "dna" ? <CinemaDnaClient /> : <ViewingDiaryClient />}
   </div>;
 }
