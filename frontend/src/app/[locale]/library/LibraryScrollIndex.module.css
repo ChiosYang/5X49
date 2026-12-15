@@ -1,0 +1,153 @@
+.rail {
+  position: fixed;
+  z-index: var(--z-sticky);
+  right: 0;
+  top: 8rem;
+  bottom: 4rem;
+  width: var(--spacing-page-x);
+  color: var(--color-ink);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+  --edge: 5px;
+  --length: 12px;
+  --reveal: 0;
+  --details: 0;
+}
+
+.rail input {
+  position: absolute;
+  inset: -8px 0;
+  width: 100%;
+  height: calc(100% + 16px);
+  margin: 0;
+  appearance: none;
+  writing-mode: vertical-lr;
+  direction: ltr;
+  touch-action: none;
+  cursor: ns-resize;
+  opacity: 0;
+}
+
+.rail input::-webkit-slider-thumb {
+  appearance: none;
+  height: 16px;
+  width: 100%;
+}
+
+.rail input::-moz-range-thumb {
+  height: 16px;
+}
+
+.cursor {
+  position: absolute;
+  pointer-events: none;
+  right: var(--edge);
+  top: calc(var(--progress, 0) * 100%);
+  height: 0;
+}
+
+.needle, .scale {
+  position: absolute;
+  right: 0;
+  transition: opacity 240ms, transform 280ms var(--ease-standard);
+  transform-origin: right center;
+}
+
+.needle {
+  top: -1px;
+  width: var(--length);
+  height: 2px;
+  background: currentColor;
+  transform: scaleX(calc(.72 + var(--reveal) * .28));
+  opacity: calc(.6 + var(--reveal) * .4);
+}
+
+.scale {
+  top: -52px;
+  height: 104px;
+  width: 10px;
+  background: repeating-linear-gradient(currentColor 0 1px, transparent 1px 7px);
+  background-position-y: calc(2px - var(--phase, 0px));
+  mask-image: linear-gradient(transparent, black 42%, transparent 49% 51%, black 58%, transparent);
+  clip-path: polygon(100% 0, 100% 100%, 80% 100%, 0 50%, 80% 0);
+  opacity: calc(.72 * var(--reveal));
+  transform: scaleY(calc(.45 + var(--reveal) * .55));
+}
+
+.cursor::before, .cursor::after {
+  content: "";
+  position: absolute;
+  top: -7px;
+  right: 0;
+  width: 6px;
+  height: 1px;
+  background: currentColor;
+  opacity: calc(.35 - var(--reveal) * .35);
+  transition: opacity 180ms;
+}
+
+.cursor::after { top: 6px; }
+
+.readout {
+  position: absolute;
+  right: calc(var(--length) + 4px);
+  top: -9px;
+  font-size: 11px;
+  line-height: 18px;
+  font-weight: 500;
+  text-align: right;
+  white-space: nowrap;
+  opacity: var(--reveal);
+  transform: translateX(calc(4px - 4px * var(--reveal)));
+  transition: opacity 240ms, transform 240ms;
+}
+
+.readout span {
+  display: block;
+  animation: settle 160ms var(--ease-standard);
+}
+
+.readout small {
+  display: block;
+  opacity: var(--details);
+  transition: opacity 180ms;
+  font-size: 10px;
+}
+
+@keyframes settle {
+  from { transform: translateY(5px); opacity: .45; }
+}
+
+.rail:is([data-scrolling], :active, :has(:focus-visible)) {
+  --reveal: 1;
+}
+
+.rail:is(:active, :has(:focus-visible)) { --details: 1; }
+
+@media (hover: hover) {
+  .rail:hover { --reveal: 1; --details: 1; }
+}
+
+.rail input:focus-visible + .cursor .readout { outline: 1px solid currentColor; outline-offset: 2px; }
+.rail:active .needle { background: #f0cf96; }
+
+/* Keep the hit area and label inside the existing page gutter on small screens. */
+@media (max-width: 80rem) {
+  .rail { --edge: 3px; --length: 8px; }
+  .scale { width: 6px; }
+  .readout {
+    writing-mode: vertical-rl;
+    font-size: 10px;
+    line-height: 12px;
+    top: 0;
+    right: 10px;
+    translate: 0 -50%;
+  }
+  .readout span, .readout small { display: inline; }
+  .readout small { margin-inline-start: 5px; font-size: 9px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rail *, .rail .readout span, .cursor::before, .cursor::after { transition: none; animation: none; }
+  .rail .scale { background-position-y: 2px; }
+}

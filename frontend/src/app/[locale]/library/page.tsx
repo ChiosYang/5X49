@@ -137,7 +137,6 @@ export default async function LibraryPage({ searchParams }: LibraryPageProps) {
     missingUnavailable: missingResult.status === "rejected",
   });
 
-  const sortedMovies = films;
   const emptyState = getLibraryEmptyState(filmPage.library_total, filmPage.total);
   const recommendedHref = care.recommendedView ? buildLibraryHref(queryState, care.recommendedView) : null;
 
@@ -224,8 +223,13 @@ export default async function LibraryPage({ searchParams }: LibraryPageProps) {
             <Link href={buildLibraryHref(clearLibraryFilters(queryState), "all")} className="focus-ring inline-flex min-h-10 items-center border border-line-strong px-4 text-xs font-medium tracking-widest text-ink-muted uppercase hover:border-ink-disabled hover:text-ink">{t("resetFilter")}</Link>
           </div>
         ) : (
-          <><LibraryFilmGrid key={buildLibraryHref(queryState)} films={sortedMovies} filter={filter} favorite={favorite}
-            ratingMin={ranges.rating_min ? Number(ranges.rating_min) : undefined} ratingMax={ranges.rating_max ? Number(ranges.rating_max) : undefined} /><FilmPagination data={filmPage} href={buildLibraryHref(queryState)} /></>
+          <>
+            <LibraryFilmGrid key={buildLibraryHref(queryState)} initial={filmPage} params={filmParams.toString()}
+              sort={sort} filter={filter} favorite={favorite}
+              ratingMin={ranges.rating_min ? Number(ranges.rating_min) : undefined}
+              ratingMax={ranges.rating_max ? Number(ranges.rating_max) : undefined} />
+            <noscript><FilmPagination data={filmPage} href={buildLibraryHref(queryState)} /></noscript>
+          </>
         )}
       </div>
     </main>
