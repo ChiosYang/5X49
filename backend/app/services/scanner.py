@@ -2,17 +2,19 @@
 NFO File Scanner for tinyMediaManager (TMM) scraped movies.
 Parses .nfo XML files to extract rich metadata.
 """
+import errno
 import hashlib
 import os
 import re
 import xml.etree.ElementTree as ET
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
 from app.services.artwork_cache import artwork_cache
-from app.services.media_roots import safe_path, is_link, media_url
+from app.services.media_roots import MediaBoundaryError, is_link, media_url, safe_path
 from app.services.video_probe import video_probe_service
 from app.contracts.structured_metadata import (
     CountryObservation,
@@ -28,6 +30,208 @@ from app.contracts.structured_metadata import (
 class FilmObservation:
     film: dict
     structured_metadata: StructuredMetadataObservationDraft | None = None
+
+
+_EXTRA_VIDEO_FILENAME_RE = re.compile(
+    r"(?:^|[ ._-])(sample|trailer|teaser|featurette|behind[ ._-]the[ ._-]scenes)$",
+    re.I,
+)
+_UNAMBIGUOUS_EXTRAS_DIRS = frozenset({
+    "behind the scenes",
+    "bonus features",
+    "deleted scenes",
+    "extrafanart",
+    "extrathumbs",
+    "featurette",
+    "featurettes",
+    "making of",
+    "sample",
+    "samples",
+    "special features",
+    "trailer",
+    "trailers",
+})
+_CONTEXT_EXTRAS_DIRS = frozenset({
+    "bonus",
+    "extra",
+    "extras",
+    "interviews",
+    "other",
+    "scenes",
+    "shorts",
+    "specials",
+})
+
+
+def _normalize_dir_name(name: str) -> str:
+    return re.sub(r"[\s._-]+", " ", name.strip()).casefold()
+
+
+@contextmanager
+def _open_safe_scandir(folder: Path, root: Path):
+    safe_dir = safe_path(folder, root)
+    if is_link(safe_dir):
+        raise MediaBoundaryError("Media links are not traversed")
+    if (
+        os.scandir in os.supports_fd
+        and os.open in os.supports_dir_fd
+        and hasattr(os, "O_NOFOLLOW")
+        and hasattr(os, "O_DIRECTORY")
+    ):
+        root_abs = Path(os.path.abspath(root))
+        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        fd = os.open(root_abs, flags)
+        try:
+            opened = root_abs
+            for part in safe_dir.relative_to(root_abs).parts:
+                opened = opened / part
+                try:
+                    next_fd = os.open(part, flags, dir_fd=fd)
+                except OSError as exc:
+                    exc.filename = str(opened)
+                    raise
+                os.close(fd)
+                fd = next_fd
+            with os.scandir(fd) as entries:
+                yield entries
+        finally:
+            os.close(fd)
+    else:
+        with os.scandir(safe_dir) as entries:
+            # Windows lacks fd-based os.scandir; re-verify after opening before yielding entries.
+            safe_path(safe_dir, root)
+            if is_link(safe_dir):
+                raise MediaBoundaryError("Media links are not traversed")
+            yield entries
+
+
+def _is_link_or_absent_error(exc: Exception) -> bool:
+    if isinstance(exc, MediaBoundaryError):
+        return True
+    if isinstance(exc, (FileNotFoundError, NotADirectoryError)):
+        return True
+    return isinstance(exc, OSError) and exc.errno in (errno.ELOOP, errno.ENOENT, errno.ENOTDIR)
+
+
+def _subtree_has_nfo(folder: Path, root: Path) -> bool:
+    if is_link(folder):
+        return False
+    pending = [folder]
+    while pending:
+        current = pending.pop()
+        try:
+            with _open_safe_scandir(current, root) as entries:
+                for entry in entries:
+                    if entry.name.startswith("."):
+                        continue
+                    entry_path = current / entry.name
+                    if is_link(entry_path):
+                        continue
+                    if entry.is_dir(follow_symlinks=False):
+                        pending.append(entry_path)
+                    elif entry_path.suffix.lower() == ".nfo" and entry.is_file(follow_symlinks=False):
+                        return True
+        except (MediaBoundaryError, OSError) as exc:
+            if _is_link_or_absent_error(exc):
+                continue
+            if isinstance(exc, OSError) and not exc.filename:
+                exc.filename = str(current)
+            raise
+    return False
+
+
+def _folder_has_movie_content(folder: Path, root: Path) -> bool:
+    root_abs = Path(os.path.abspath(root))
+    folder_abs = Path(os.path.abspath(folder))
+    if folder_abs == root_abs or is_link(folder_abs):
+        return False
+    try:
+        with _open_safe_scandir(folder_abs, root_abs) as entries:
+            for entry in entries:
+                if entry.name.startswith("."):
+                    continue
+                entry_path = folder_abs / entry.name
+                if is_link(entry_path) or not entry.is_file(follow_symlinks=False):
+                    continue
+                suffix = entry_path.suffix.lower()
+                if suffix == ".nfo":
+                    return True
+                if (
+                    suffix in NFOScanner.video_extensions
+                    and not entry.name.lower().endswith(NFOScanner.ignored_file_suffixes)
+                    and not _EXTRA_VIDEO_FILENAME_RE.search(entry_path.stem)
+                ):
+                    try:
+                        if entry.stat(follow_symlinks=False).st_size > 0:
+                            return True
+                    except FileNotFoundError:
+                        continue
+    except (MediaBoundaryError, OSError) as exc:
+        if _is_link_or_absent_error(exc):
+            return False
+        raise
+    return False
+
+
+def _has_movie_ancestor(folder: Path, root: Path) -> bool:
+    current = folder.parent
+    while current != root and current != current.parent:
+        if _folder_has_movie_content(current, root):
+            return True
+        current = current.parent
+    return False
+
+
+def is_extras_directory(
+    folder: Path,
+    media_dir: Path,
+    *,
+    ancestor_has_movie: bool | None = None,
+) -> bool:
+    """Return True when folder is a Plex/Jellyfin/Kodi/TMM extras directory."""
+    root = Path(os.path.abspath(media_dir))
+    try:
+        target = safe_path(Path(os.path.abspath(folder)), root)
+    except MediaBoundaryError:
+        return False
+    if target == root or is_link(target):
+        return False
+    normalized = _normalize_dir_name(target.name)
+    if normalized in _UNAMBIGUOUS_EXTRAS_DIRS:
+        return not _subtree_has_nfo(target, root)
+    if normalized in _CONTEXT_EXTRAS_DIRS:
+        if ancestor_has_movie is None:
+            ancestor_has_movie = _has_movie_ancestor(target, root)
+        if not ancestor_has_movie:
+            return False
+        return not _subtree_has_nfo(target, root)
+    return False
+
+
+def is_in_extras_directory(path: Path, media_dir: Path, *, is_directory: bool | None = None) -> bool:
+    """Return True when path is an extras directory or nested anywhere inside one."""
+    root = Path(os.path.abspath(media_dir))
+    try:
+        target = safe_path(Path(os.path.abspath(path)), root)
+    except MediaBoundaryError:
+        return False
+    if target == root:
+        return False
+    rel = target.relative_to(root)
+    if is_directory is None:
+        is_directory = target.is_dir() if target.exists() else target.suffix == ""
+    parts = rel.parts if is_directory else rel.parts[:-1]
+    current = root
+    ancestor_has_movie = False
+    for part in parts:
+        current = current / part
+        if is_link(current):
+            return False
+        if is_extras_directory(current, root, ancestor_has_movie=ancestor_has_movie):
+            return True
+        if not ancestor_has_movie and _folder_has_movie_content(current, root):
+            ancestor_has_movie = True
+    return False
 
 
 class NFOScanner:
@@ -67,23 +271,45 @@ class NFOScanner:
         movies = []
         self.errors = []
         self.skipped_links = 0
-        pending = [self.media_dir]
+        pending: list[tuple[Path, bool]] = [(self.media_dir, False)]
         while pending:
             self.check_cancelled()
-            folder = pending.pop()
+            folder, ancestor_has_movie = pending.pop()
             try:
-                safe_path(folder, self.media_dir)
-                with os.scandir(folder) as entries:
-                    children = sorted(entries, key=lambda item: item.name.casefold())
-                movies.extend(self.scan_folder_editions_observed(folder))
-                for entry in reversed(children):
-                    if entry.name.startswith('.'):
-                        continue
-                    path = Path(entry.path)
+                with _open_safe_scandir(folder, self.media_dir) as entries:
+                    children = sorted(
+                        (
+                            (entry.name, folder / entry.name, entry.is_dir(follow_symlinks=False))
+                            for entry in entries
+                            if not entry.name.startswith(".")
+                        ),
+                        key=lambda item: item[0].casefold(),
+                    )
+                folder_movies = self.scan_folder_editions_observed(folder)
+                movies.extend(folder_movies)
+                child_ancestor_has_movie = ancestor_has_movie or (
+                    folder != self.media_dir and _folder_has_movie_content(folder, self.media_dir)
+                )
+                for _name, path, is_dir in reversed(children):
                     if is_link(path):
                         self.skipped_links += 1
-                    elif entry.is_dir(follow_symlinks=False):
-                        pending.append(path)
+                    elif is_dir:
+                        try:
+                            if is_extras_directory(path, self.media_dir, ancestor_has_movie=child_ancestor_has_movie):
+                                continue
+                        except (OSError, ValueError, RuntimeError) as exc:
+                            failed_path = path
+                            raw_filename = getattr(exc, "filename", None)
+                            if isinstance(raw_filename, (str, os.PathLike)):
+                                candidate = Path(os.path.abspath(raw_filename))
+                                if candidate.is_relative_to(self.media_dir):
+                                    failed_path = candidate
+                            self.errors.append({
+                                "directory": str(failed_path.relative_to(self.media_dir)),
+                                "code": "permission_denied" if isinstance(exc, PermissionError) else "scan_failed",
+                            })
+                            continue
+                        pending.append((path, child_ancestor_has_movie))
             except (OSError, ValueError, RuntimeError) as exc:
                 self.errors.append({"directory": str(folder.relative_to(self.media_dir)),
                                     "code": "permission_denied" if isinstance(exc, PermissionError) else "scan_failed"})
@@ -96,7 +322,7 @@ class NFOScanner:
 
     def scan_folder_editions_observed(self, folder: Path | str, *, video_path: str | None = None) -> list[FilmObservation]:
         folder = safe_path(Path(folder).absolute(), self.media_dir)
-        if not folder.is_dir():
+        if not folder.is_dir() or is_in_extras_directory(folder, self.media_dir, is_directory=True):
             return []
         groups = self._find_video_groups(folder)
         if video_path is not None:
@@ -118,7 +344,7 @@ class NFOScanner:
     def scan_folder_observed(self, folder: Path | str, *, video_file: Path | None = None) -> Optional[FilmObservation]:
         """Scan one folder into Film and structured metadata observations."""
         folder = safe_path(Path(folder).absolute(), self.media_dir)
-        if not folder.exists() or not folder.is_dir():
+        if not folder.exists() or not folder.is_dir() or is_in_extras_directory(folder, self.media_dir, is_directory=True):
             return None
 
         video_file = video_file or self._find_video_file(folder)
@@ -420,16 +646,39 @@ class NFOScanner:
         return None
 
     def _find_nfo_file(self, folder: Path, video_file: Optional[Path]) -> Optional[Path]:
+        nfo_files = sorted(
+            (
+                p for p in folder.iterdir()
+                if not p.name.startswith(".") and p.suffix.lower() == ".nfo" and self._safe_file(p)
+            ),
+            key=lambda path: (path.name.casefold(), path.name),
+        )
         if video_file:
-            preferred = folder / f"{video_file.stem}.nfo"
-            if self._safe_file(preferred):
-                return preferred
+            exact_name = f"{video_file.stem}.nfo"
+            for candidate in nfo_files:
+                if candidate.name == exact_name:
+                    return candidate
+            exact_stem_matches = [candidate for candidate in nfo_files if candidate.stem == video_file.stem]
+            if len(exact_stem_matches) == 1:
+                return exact_stem_matches[0]
+            if len(exact_stem_matches) > 1:
+                return None
+            preferred_folded = exact_name.casefold()
+            folded_matches = [candidate for candidate in nfo_files if candidate.name.casefold() == preferred_folded]
+            if len(folded_matches) == 1:
+                return folded_matches[0]
+            if len(folded_matches) > 1:
+                return None
 
-        movie_nfo = folder / "movie.nfo"
-        if self._safe_file(movie_nfo):
-            return movie_nfo
+        for candidate in nfo_files:
+            if candidate.name == "movie.nfo":
+                return candidate
+        movie_nfo_matches = [candidate for candidate in nfo_files if candidate.name.casefold() == "movie.nfo"]
+        if len(movie_nfo_matches) == 1:
+            return movie_nfo_matches[0]
+        if len(movie_nfo_matches) > 1:
+            return None
 
-        nfo_files = sorted((p for p in folder.glob("*.nfo") if self._safe_file(p)), key=lambda path: path.name.lower())
         # Never apply another video's per-file NFO to an unrelated edition.
         return nfo_files[0] if nfo_files and len(self._find_video_groups(folder)) <= 1 else None
 
@@ -494,10 +743,9 @@ class NFOScanner:
         return cleaned or None
 
     def _find_video_groups(self, folder: Path) -> list[list[Path]]:
-        extras = re.compile(r"(?:^|[ ._-])(sample|trailer|teaser|featurette|behind[ ._-]the[ ._-]scenes)$", re.I)
         videos = sorted((path for path in folder.iterdir()
             if not path.name.startswith(".") and path.suffix.lower() in self.video_extensions and self._is_usable_video_file(path)
-            and not extras.search(path.stem)), key=lambda path: path.name.casefold())
+            and not _EXTRA_VIDEO_FILENAME_RE.search(path.stem)), key=lambda path: path.name.casefold())
         split = re.compile(r"^(.*?)[ ._-](cd|disc|disk|part)[ ._-]?([1-9][0-9]*)(.*)$", re.I)
         candidates = {}
         singles = []
