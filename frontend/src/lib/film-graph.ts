@@ -54,7 +54,8 @@ export function isGlobalGraphCacheKey(key: unknown): boolean {
 
 export function isAffectedGraphCacheKey(key: unknown, filmId?: string): boolean {
   // Either endpoint or an intermediate film can affect any cached search.
-  return isGlobalGraphCacheKey(key) || isFilmGraphCacheKey(key, filmId);
+  const url = Array.isArray(key) ? key[0] : key;
+  return url === "/api/profile/achievements/A11" || isGlobalGraphCacheKey(key) || isFilmGraphCacheKey(key, filmId);
 }
 
 export function filterFilmGraph(

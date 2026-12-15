@@ -84,7 +84,7 @@ test('matches film graph cache keys with or without query strings', () => {
 });
 
 test('a hide clears global searches even when the hidden film is not a seed', () => {
-  for (const url of ['/api/graph/explore?seed_id=film_other', '/api/graph/path?from_film_id=a&to_film_id=b']) {
+  for (const url of ['/api/graph/explore?seed_id=film_other', '/api/graph/path?from_film_id=a&to_film_id=b', '/api/profile/achievements/A11']) {
     assert.equal(isAffectedGraphCacheKey([url], 'film_hidden'), true);
   }
   assert.equal(isAffectedGraphCacheKey('/api/films/film_other/graph', 'film_hidden'), false);

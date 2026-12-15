@@ -55,6 +55,8 @@ class FilmProfileStateManager:
                 fields_set=fields_set,
             )
             after = self._view(session, film_id)
+            if after["manual_watched"] and not before["manual_watched"]:
+                session.info["achievement_viewing"] = (film_id, None)
             event_store.append_in_session(
                 session,
                 "FilmProfileStateUpdated",

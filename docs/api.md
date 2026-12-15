@@ -1270,6 +1270,49 @@ This is a deliberate breaking baseline. The following endpoints do not exist:
 The generated OpenAPI document at `/docs` is authoritative for request-model
 field details. Any route or response-shape change must update this document and
 `skills/5x49-backend/SKILL.md` together.
+## Cinephile achievements
+
+The Diary achievement gallery (`/diary?view=achievements`) uses the local profile.
+No provider request, file scan or new Viewing is initiated by browsing this API.
+Schema v15 stores first attainment, minimal trigger references, notification
+receipts, an optional title, reminder preference and explicit director bindings.
+Current eligibility is computed from the existing read models. See the
+[rule and UX specification](features/cinephile-achievements.md) for A01–A12.
+
+| Method | Path | Behavior |
+| --- | --- | --- |
+| GET | `/profile/achievements` | Returns `version`, `items`, number of available and watched films, `recommended` ID or null, `notifications`, `selected` title and currently eligible `equipped` title or null. |
+| GET | `/profile/achievements/{badge_id}` | A single item. A11 rechecks path visibility. A12 can return a suggested `hint_film` without disclosing its goal while locked. |
+| GET | `/profile/achievements/{badge_id}/films` | `kind=earned\|next`, `limit=20` (1–100), `offset=0` (nonnegative), optional uppercase two-letter `country` on world badges. `preview=true` is for the first earned shelf only and may center its end on the trigger film. Use normal pages for the full sequence. |
+| GET | `/profile/achievement-directors` | Search eligible local directors without TMDB identity by `q` (up to 80 characters), `limit=12` (1–40) and nonnegative `offset`. Items include the person ID, label, film count and example title. |
+| PUT | `/profile/achievement-directors/{badge_id}` | A03–A05 only. Pass `person_id` after the user confirms the local identity, or null to clear. Verified identities take precedence. |
+| PUT | `/profile/achievement-preferences` | Send at least one of `equipped` (eligible ID or null) and `notifications` (boolean). Muting suppresses outstanding and later notifications without changing eligibility. |
+| POST | `/profile/achievement-notifications/claim` | Atomically reconcile and consume outstanding IDs as `history` and `unlocked` arrays. The gallery uses `include_history=true` (default). Other pages use `include_history=false` to leave the one-time historical summary unclaimed. This mutates receipts. Do not call to preview. |
+| POST | `/profile/achievement-paths` | After an explicit successful path search only, send ordered `nodes` (2–7 entity IDs) and `edges` (1–6 edge IDs) from one simple film-to-film path. The server checks adjacency, direction, current visibility and trust. Returns `recorded` true only on first attainment. |
+
+An item includes `id`, `group`, `unlocked`, `hidden`. Visible items add `rarity`,
+`count`, `goal`, `film_count`, `candidate_count`, `director`, `source` and
+`awarded_at`. Locked secrets omit progress and have no public film page.
+First attainment is stored once per profile, ID and rule version. Historical
+credit has no fabricated date or trigger. Revocation suspends the title and
+restoration does not replay a claimed notification. The verified database
+backup preserves these records. The portable v1 export contract is unchanged.
+
+Film pages use `items,total,limit,offset,next_offset` and a `regions` count map.
+An item includes a canonical `film_id`, title, year, `in_library`, safe local
+`poster_thumb` and `poster` references, `countries`, `viewing_count`, nullable
+`trigger_viewing_id` and `viewing` (ID, watched_at, precision, rating) or null.
+Dates retain year-only and unknown precision. Use the existing single-film
+Viewing endpoint to inspect notes and other occasions. Film-level ratings
+never substitute for an occasion score. A11 shows the current allowed nodes
+and directed steps under `path`, or null if the evidence is no longer visible.
+
+Malformed IDs, filters and bodies return 422. The hidden A12 film page returns
+404 until unlocked. Ordinary in-progress film pages remain available.
+Ineligible choices, duplicate director assignments and invalid evidence return
+409. Stale or unavailable projections return 503; never interpret them as zero
+progress. The older graph GET endpoints remain read-only.
+
 ## Cinema DNA V1
 
 Cinema DNA is an all-time, local-profile statistic over active Films with

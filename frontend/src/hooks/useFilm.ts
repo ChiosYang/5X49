@@ -9,6 +9,7 @@ import { isDnaCacheKey } from "@/lib/cinema-dna";
 import { isMetadataReadCache } from "@/lib/film-metadata";
 import { isGlobalGraphCacheKey } from "@/lib/film-graph";
 import { notifyExploreWrite } from "@/lib/explore-refresh";
+import { notifyAchievements } from "@/lib/achievement-writes";
 import type {
   FilmAnalysisView,
   FilmGraphView,
@@ -59,6 +60,7 @@ export function useUpdateFilmProfileState(filmId: string) {
       });
       if (!response.ok) throw await responseError(response, "Failed to update Film state");
       const saved = await response.json();
+      if ("watched" in arg || "watched_at" in arg) notifyAchievements();
       notifyExploreWrite();
       return saved;
     },
@@ -91,6 +93,7 @@ export function useCreateFilmViewing(filmId: string) {
       });
       if (!response.ok) throw await responseError(response, "Failed to create Viewing");
       const saved = await response.json();
+      notifyAchievements();
       notifyExploreWrite();
       return saved;
     },
@@ -109,6 +112,7 @@ export function useUpdateViewing(viewingId?: string | null) {
       });
       if (!response.ok) throw await responseError(response, "Failed to update Viewing");
       const saved = await response.json();
+      notifyAchievements();
       notifyExploreWrite();
       return saved;
     },
@@ -123,6 +127,7 @@ export function useDeleteViewing(viewingId?: string | null) {
       const response = await fetch(`${API.viewing(viewingId || "")}?revision=${encodeURIComponent(arg.revision)}`, { method: "DELETE" });
       if (!response.ok) throw await responseError(response, "Failed to delete Viewing");
       const saved = await response.json();
+      notifyAchievements();
       notifyExploreWrite();
       return saved;
     },

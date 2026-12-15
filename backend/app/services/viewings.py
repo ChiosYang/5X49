@@ -178,6 +178,7 @@ class ViewingManager:
                 },
                 actor_type="user",
             )
+            session.info["achievement_viewing"] = (film_id, viewing_id)
             self._remember(session, profile_id, idempotency_key, request_hash, viewing)
             session.commit()
             session.refresh(viewing)

@@ -1,0 +1,270 @@
+import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import en from "../messages/en.json";
+import zh from "../messages/zh.json";
+
+const backend = process.env.E2E_BACKEND!;
+const hall = "/diary?view=achievements";
+
+async function control(request: APIRequestContext, action: string) {
+  const result = await request.post(backend + "/__e2e/control", {
+    headers: { "x-e2e-token": process.env.E2E_TOKEN! }, data: { action },
+  });
+  expect(result.ok()).toBeTruthy();
+  return result.json();
+}
+
+async function fits(page: Page) {
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+}
+
+test.beforeEach(async ({ context }) => {
+  await context.route("**/*", route => ["127.0.0.1", "localhost"].includes(new URL(route.request().url()).hostname)
+    ? route.continue() : route.abort("blockedbyclient"));
+});
+test.afterEach(async ({ request }) => { await control(request, "achievement_cleanup"); });
+
+for (const locale of ["zh", "en"] as const) {
+  test(`achievement posters, viewing memories and a fifth director film in ${locale}`, async ({ page, request }) => {
+    const copy = locale === "en" ? en : zh;
+    const t = copy.Achievements;
+    const route = "/" + locale + hall;
+    const { ids } = await control(request, "achievement_fixture");
+    await request.post(backend + "/profile/achievement-notifications/claim");
+    await page.setViewportSize({ width: locale === "en" ? 390 : 1280, height: 920 });
+    const issues: string[] = [];
+    const reviews: string[] = [];
+    page.on("pageerror", error => issues.push(error.message));
+    page.on("request", req => {
+      if (req.url().includes("historical-awards")) issues.push("Local notification cache requested over HTTP");
+      if (/\/films\/[^/]+\/viewings$/.test(new URL(req.url()).pathname)) reviews.push(req.url());
+    });
+    await page.goto(route);
+    const region = page.getByRole("region", { name: t.title });
+    await expect(region.locator('button[id^="badge-"]')).toHaveCount(12);
+    await expect(region.getByText(t.pins.A12.name)).toHaveCount(0);
+    await expect(region.locator("img[src$='/A12.webp']")).toHaveCount(0);
+    await page.screenshot({ path: `e2e-artifacts/achievements-gallery-${locale}.png`, fullPage: true, animations: "disabled" });
+    await page.getByRole("button", { name: t.groups.directors, exact: true }).click();
+    await expect(region.locator('button[id^="badge-"]')).toHaveCount(3);
+    await region.locator("#badge-A03").focus();
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(/badge=A03/);
+    await expect(region.locator("#badge-A03")).toHaveCount(0);
+    await expect(region.getByRole("progressbar")).toHaveAttribute("value", "4");
+    await expect(region.getByRole("heading", { name: t.pins.A03.name })).toBeVisible();
+    const wall = region.getByRole("region", { name: t.watched });
+    const first = wall.getByRole("button", { name: /Emerald/ });
+    await expect(first.locator("img")).toBeVisible();
+    await expect.poll(() => first.locator("img").evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+    await expect(wall.getByRole("button", { name: /Falls/ })).toBeVisible();
+    await page.screenshot({ path: `e2e-artifacts/achievements-wall-${locale}.png`, fullPage: true, animations: "disabled" });
+    await fits(page);
+    expect(reviews).toHaveLength(0);
+    await first.click();
+    const dialog = page.getByRole("dialog", { name: t.recall });
+    await expect(dialog.getByText("Memory of Emerald")).toBeVisible();
+    expect(reviews).toHaveLength(1);
+    await dialog.getByRole("combobox").selectOption({ index: 0 });
+    await expect(dialog.getByText("Second viewing")).toBeVisible();
+    await page.screenshot({ path: `e2e-artifacts/achievements-memory-${locale}.png`, animations: "disabled" });
+    await dialog.getByRole("button", { name: t.nextPoster }).click();
+    await expect(dialog.getByText("Memory of Sand")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(first).toBeFocused();
+    await page.goBack();
+    await expect(region.locator("#badge-A03")).toBeFocused();
+    await expect(region.locator('button[id^="badge-"]')).toHaveCount(3);
+    await region.locator("#badge-A03").click();
+    await wall.getByRole("button", { name: new RegExp(t.choose) }).click();
+    await region.getByRole("link", { name: /Midnight/ }).click();
+    await expect(page).toHaveURL(new RegExp("/library/" + ids[4]));
+    await page.getByRole("button", { name: copy.FilmDetail.markWatched, exact: true }).click();
+    await page.getByRole("link", { name: new RegExp(t.pins.A03.name) }).click();
+    await expect(wall.getByRole("button", { name: /Midnight/ })).toBeVisible();
+    await expect(wall.getByText(t.trigger, { exact: true })).toHaveCount(1);
+    await region.getByRole("button", { name: t.wear }).click();
+    await expect(page.getByRole("link", { name: t.pins.A03.name, exact: true })).toBeVisible();
+    await region.getByRole("button", { name: t.replay }).click();
+    await expect(page.getByRole("dialog", { name: t.replay })).toBeVisible();
+    await page.screenshot({ path: `e2e-artifacts/achievements-replay-${locale}.png`, animations: "disabled" });
+    await page.keyboard.press("Escape");
+    await page.reload();
+    await expect(region.getByRole("button", { name: t.remove })).toBeVisible();
+    await expect(page.locator("aside[role=status]")).toHaveCount(0);
+    await fits(page);
+    await region.getByRole("button", { name: t.remove }).click();
+    await expect(region.getByRole("button", { name: t.wear })).toBeVisible();
+    expect(issues).toEqual([]);
+  });
+}
+
+test("atlas, manual local director, notifications and hidden pin across sizes", async ({ page, request }) => {
+  await control(request, "achievement_fixture");
+  await request.post(backend + "/profile/achievement-notifications/claim");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/en" + hall);
+  const region = page.getByRole("region", { name: en.Achievements.title });
+  await region.getByRole("button", { name: "Pin atlas" }).click();
+  for (const width of [320, 390, 768, 1280]) {
+    await page.setViewportSize({ width, height: 850 });
+    await expect(region.locator("#badge-A04")).toBeVisible();
+    await fits(page);
+    await page.screenshot({ path: `e2e-artifacts/achievements-atlas-${width}.png`, fullPage: true, animations: "disabled" });
+  }
+  await region.locator("#badge-A04").click();
+  await region.getByRole("button", { name: "Enlarge pin" }).click();
+  await expect(page.getByRole("dialog", { name: "Dream Architect" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await region.getByRole("button", { name: "View achievement" }).click();
+  await region.getByRole("button", { name: "Select local director" }).click();
+  const picker = page.getByRole("dialog", { name: "Select local director" });
+  await picker.getByRole("button", { name: /Local Artist/ }).click();
+  await picker.getByRole("button", { name: "Confirm link" }).click();
+  await expect(region.getByText("Local director · Local Artist")).toBeVisible();
+  await region.getByRole("button", { name: "Pin atlas" }).click();
+  await region.getByRole("button", { name: "Notifications", exact: true }).click();
+  await expect(region.getByRole("button", { name: "Notifications", exact: true })).toHaveAttribute("aria-pressed", "false");
+  await region.getByRole("button", { name: "Gallery" }).click();
+  await region.locator("#badge-A12").click();
+  await region.getByRole("button", { name: "Reveal hint" }).click();
+  await expect(region.getByText(en.Achievements.secretHint)).toBeVisible();
+  await expect(region.getByRole("link", { name: "Emerald" })).toBeVisible();
+  await expect(region.getByText(en.Achievements.pins.A12.name)).toHaveCount(0);
+});
+
+test("unlock from a fifth diary entry and inspect the correct occasion", async ({ page, request }) => {
+  const { film_id: filmId } = await control(request, "viewing_review_fixture");
+  await request.post(backend + "/profile/achievement-notifications/claim");
+  await page.goto(`/en/diary?film=${filmId}`);
+  await page.getByRole("button", { name: en.Diary.watchToday, exact: true }).click();
+  await page.getByRole("link", { name: /Groundhog Day/ }).click();
+  const region = page.getByRole("region", { name: en.Achievements.title });
+  await expect(region.getByText("Watched 5 times")).toBeVisible();
+  await region.getByRole("button", { name: /Synthetic Rewatch/ }).click();
+  const list = page.getByRole("combobox", { name: en.Achievements.occasion });
+  await expect(list.locator("option")).toHaveCount(5);
+  await expect(list.locator("option", { hasText: en.Achievements.trigger })).toHaveCount(1);
+});
+
+test("removing and re-adding the fifth film pauses and restores the title without a second celebration", async ({ page, request }) => {
+  const { ids } = await control(request, "achievement_fixture");
+  const url = backend + "/films/" + ids[4] + "/viewings";
+  const add = async (key: string) => {
+    const response = await request.post(url, { data: { watched_at: "2026-07-02", idempotency_key: key } });
+    expect(response.ok()).toBeTruthy();
+    return response.json();
+  };
+  const fifth = await add("achievement-fifth-first");
+  const claim = backend + "/profile/achievement-notifications/claim";
+  expect((await (await request.post(claim)).json()).unlocked).toContain("A03");
+  await page.goto("/en" + hall + "&badge=A03");
+  await page.getByRole("button", { name: en.Achievements.wear }).click();
+  const title = page.getByRole("link", { name: en.Achievements.pins.A03.name, exact: true });
+  const wall = page.getByRole("region", { name: en.Achievements.watched });
+  await expect(title).toBeVisible();
+  await expect(wall.getByText(en.Achievements.trigger, { exact: true })).toHaveCount(1);
+  const deleted = await request.delete(backend + "/viewings/" + fifth.id, { params: { revision: fifth.revision } });
+  expect(deleted.ok()).toBeTruthy();
+  await expect(page.getByRole("progressbar")).toHaveAttribute("value", "4");
+  await expect(title).toHaveCount(0);
+  await expect(wall.getByRole("button", { name: /Midnight/ })).toHaveCount(0);
+  await add("achievement-fifth-again");
+  await expect(title).toBeVisible();
+  await expect(wall.getByRole("button", { name: /Midnight/ })).toBeVisible();
+  await expect(wall.getByText(en.Achievements.trigger, { exact: true })).toHaveCount(0);
+  expect(await (await request.post(claim)).json()).toEqual({ history: [], unlocked: [] });
+  await expect(page.locator("aside[role=status]")).toHaveCount(0);
+});
+
+test("historical credit waits for the gallery and appears once without a live toast", async ({ page, request }) => {
+  await control(request, "achievement_history");
+  const claim = await request.post(backend + "/profile/achievement-notifications/claim?include_history=false");
+  expect(await claim.json()).toEqual({ history: [], unlocked: [] });
+  const requests: string[] = [];
+  page.on("request", req => {
+    if (req.url().includes("claim?include_history=true")) requests.push(req.url());
+  });
+  await page.goto("/en" + hall + "&badge=A03");
+  await expect(page.getByRole("button", { name: /Emerald/ })).toBeVisible();
+  expect(requests).toHaveLength(0);
+  await page.getByRole("button", { name: en.Achievements.hall, exact: true }).click();
+  const message = page.getByRole("button", { name: /1 pin from past records/ });
+  await expect(message).toBeVisible();
+  await expect(page.locator("aside[role=status]")).toHaveCount(0);
+  await message.click();
+  await expect(page).toHaveURL(/shelf=memories/);
+  await expect(page.locator("#badge-A01")).toBeVisible();
+  const retry = page.waitForResponse(response => response.url().includes("claim?include_history=true"));
+  await page.reload();
+  expect(await (await retry).json()).toEqual({ history: [], unlocked: [] });
+  await expect(page.locator("#badge-A01")).toBeVisible();
+  await expect(message).toHaveCount(0);
+});
+
+test("empty gallery directs a new profile to the library", async ({ page, request }) => {
+  await control(request, "achievement_cleanup");
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.goto("/en" + hall);
+  await expect(page.getByRole("heading", { name: en.Achievements.noFilms })).toBeVisible();
+  await expect(page.getByRole("link", { name: en.Achievements.library })).toHaveAttribute("href", "/en/library");
+  await fits(page);
+});
+
+test("a missing thumbnail uses the original local poster, preserving Unicode, spaces and #", async ({ page, request }) => {
+  await control(request, "achievement_fixture");
+  await request.post(backend + "/profile/achievement-notifications/claim");
+  await page.route("**/api/artwork-cache/**", route => route.fulfill({ status: 404 }));
+  await page.goto("/en" + hall + "&badge=A03");
+  const img = page.getByRole("button", { name: /Emerald/ }).locator("img");
+  await expect(img).toHaveAttribute("src", /\/api\/media\/_roots\/.*%20%230%20Emerald/);
+  await expect.poll(() => img.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(320);
+});
+
+test("open memories stay on their original film and deleted entries are never silently substituted", async ({ page, request }) => {
+  const { ids } = await control(request, "achievement_fixture");
+  await request.post(backend + "/profile/achievement-notifications/claim");
+  await page.goto("/en" + hall + "&badge=A03");
+  await page.getByRole("button", { name: /Emerald/ }).click();
+  const dialog = page.getByRole("dialog", { name: en.Achievements.recall });
+  await expect(dialog.getByText("Memory of Emerald")).toBeVisible();
+  const url = (i: number) => backend + "/films/" + ids[i] + "/viewings";
+  const earlier = await request.post(url(1), { data: { watched_at: "2020", idempotency_key: "achievements-earlier-date" } });
+  expect(earlier.ok()).toBeTruthy();
+  await expect(page.locator('#achievement-hall button[id^="film-link-"]').first()).toHaveAttribute("id", "film-link-" + ids[1]);
+  await expect(dialog.getByText("Memory of Emerald")).toBeVisible();
+  const records: { notes: string; id: string; revision: string }[] = await (await request.get(url(0))).json();
+  const removed = records.find(v => v.notes === "Memory of Emerald")!;
+  const deletion = await request.delete(backend + "/viewings/" + removed.id, { params: { revision: removed.revision } });
+  expect(deletion.ok()).toBeTruthy();
+  await expect(dialog.getByText(en.Achievements.recordGone)).toBeVisible();
+  await expect(dialog.getByText("Second viewing")).toHaveCount(0);
+});
+
+test("a failed graph lookup earns nothing and a successful explicit retry can earn the pin", async ({ page, request }) => {
+  const { ids } = await control(request, "achievement_fixture");
+  await request.post(backend + "/profile/achievement-notifications/claim");
+  let offline = true;
+  await page.route("**/api/graph/path?*", route => offline ? route.fulfill({ status: 503 }) : route.continue());
+  await page.goto(`/en/explore/graph?a=${ids[0]}&b=${ids[1]}`);
+  const find = page.getByRole("button", { name: en.GlobalGraph.find });
+  await find.click();
+  await expect(page.getByText(en.GlobalGraph.error)).toBeVisible();
+  expect((await (await request.get(backend + "/profile/achievements/A11")).json()).unlocked).toBeFalsy();
+  offline = false;
+  await find.click();
+  await expect(page.getByRole("link", { name: /Everything Connects/ })).toBeVisible();
+});
+
+test("an explicit successful path earns a private memory, opening a URL cannot", async ({ page, request }) => {
+  const { ids } = await control(request, "achievement_fixture");
+  await request.post(backend + "/profile/achievement-notifications/claim");
+  const check = async () => (await (await request.get(backend + "/profile/achievements/A11")).json()).unlocked;
+  await page.goto(`/en/explore/graph?a=${ids[0]}&b=${ids[1]}&find=1`);
+  await expect(page.getByRole("region", { name: en.GlobalGraph.paths }).getByRole("heading", { level: 3 }).first()).toBeVisible();
+  expect(await check()).toBeFalsy();
+  await page.getByRole("button", { name: en.GlobalGraph.find }).click();
+  await expect.poll(check).toBe(true);
+  await page.getByRole("link", { name: /Everything Connects/ }).click();
+  await expect(page.getByText(/Wong Kar-wai/).first()).toBeVisible();
+  await fits(page);
+});

@@ -23,6 +23,18 @@ export const API = {
   askResolve: () => `${API_BASE_URL}/ask/resolve`,
   askQuery: () => `${API_BASE_URL}/ask/query`,
   cinemaDna: () => `${API_BASE_URL}/profile/cinema-dna`,
+  achievements: () => `${API_BASE_URL}/profile/achievements`,
+  achievement: (id: string) => `${API_BASE_URL}/profile/achievements/${segment(id)}`,
+  achievementFilms: (id: string, kind: "earned" | "next", limit: number, offset: number, country: string, preview: boolean) =>
+    `${API_BASE_URL}/profile/achievements/${segment(id)}/films?kind=${kind}&limit=${limit}&offset=${offset}`
+    + (country ? `&country=${segment(country)}` : "") + (preview ? "&preview=true" : ""),
+  achievementPreferences: () => `${API_BASE_URL}/profile/achievement-preferences`,
+  achievementClaims: (includeHistory: boolean) =>
+    `${API_BASE_URL}/profile/achievement-notifications/claim?include_history=${includeHistory}`,
+  achievementPaths: () => `${API_BASE_URL}/profile/achievement-paths`,
+  achievementDirectors: (q: string, offset: number) =>
+    `${API_BASE_URL}/profile/achievement-directors?${new URLSearchParams({ q, offset: String(offset) })}`,
+  achievementDirector: (id: string) => `${API_BASE_URL}/profile/achievement-directors/${segment(id)}`,
   cinemaDnaFacets: (dimension: string, metric: string, offset = 0) =>
     `${API_BASE_URL}/profile/cinema-dna/facets/${segment(dimension)}?${new URLSearchParams({ metric, offset: String(offset), limit: "20" })}`,
   cinemaDnaContributors: (dimension: string, key: string, metric: string, offset = 0) =>

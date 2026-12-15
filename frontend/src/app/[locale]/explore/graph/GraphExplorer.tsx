@@ -4,6 +4,7 @@ import { useSearchParams } from "next/navigation";
 import { useTranslations } from "next-intl";
 import useSWR from "swr";
 import { Link } from "@/i18n/routing";
+import { recordAchievementPath } from "@/lib/achievement-writes";
 import { graphQuery, graphRelations, positions, sourceFallback, type Edge, type FilmNode, type Neighbourhood, type Paths } from "@/lib/global-graph";
 import BatchPanel from "./BatchPanel";
 
@@ -67,7 +68,36 @@ export default function GraphExplorer() {
     if(v)u.searchParams.set(k,v);else u.searchParams.delete(k);} window.history.replaceState(null,"",u);};
   const a=pick("a"), b=pick("b"), seed=pick("seed",a), mode=pick("mode","reviewed"), relation=pick("relation"), hops=pick("hops","1");
   const graph=useSWR<Neighbourhood>(seed?"/api/graph/explore?"+graphQuery(mode,relation,{seed_id:seed,hops}):null);
-  const path=useSWR<Paths>(a&&b&&a!==b&&pick("find")==="1"?"/api/graph/path?"+graphQuery(mode,relation,{from_film_id:a,to_film_id:b,max_hops:pick("depth","4")}):null);
+  const queryKey="/api/graph/path?"+graphQuery(mode,relation,{from_film_id:a,to_film_id:b,max_hops:pick("depth","4")});
+  const pathKey=a&&b&&a!==b&&pick("find")==="1"?queryKey:null;
+  const path=useSWR<Paths>(pathKey);
+  // Reading a shared URL, restoring Back or revalidating SWR never earns a badge.
+  const requested=useRef<string | null>(null);
+  const [recordFailed,setRecordFailed]=useState(false);
+  const record=useCallback((result:Paths)=>{
+    void recordAchievementPath(result).catch(()=>setRecordFailed(true));
+  },[]);
+  useEffect(()=>{
+    if (!requested.current) return;
+    if (requested.current!==pathKey) {requested.current=null;return;}
+    // A manual retry retains the previous SWR error until the new response arrives.
+    if (path.isValidating) return;
+    if (path.error) {requested.current=null;return;}
+    if (path.data) {
+      requested.current=null;
+      record(path.data);
+    }
+  },[pathKey,path.data,path.error,path.isValidating,record]);
+  const find=()=>{
+    setRecordFailed(false);
+    if (pathKey && path.data && !path.error && !path.isValidating) {
+      record(path.data);
+      return;
+    }
+    requested.current=queryKey;
+    if (pathKey) void path.mutate();
+    else change({find:"1"});
+  };
   const fallback=[graph.data,path.data].some(d=>d&&d.source_mode==="facts"&&d.requested_mode!=="facts");
   const loading=graph.isLoading||path.isLoading;
   return <main className="mx-auto grid max-w-6xl gap-8 px-5 pt-32 pb-16 text-ink sm:px-10">
@@ -81,7 +111,8 @@ export default function GraphExplorer() {
     ].map(entry=>{const [key,label,value,items]=entry as [string,string,string,string[]];return <label key={key} className="grid min-w-0 gap-1 text-sm">{label}
       <select className={control} value={value} onChange={e=>change({[key]:e.target.value})}>{items.map(s=><option key={s} value={s}>
         {key==="mode"?t(s):key==="relation"?(s?g("relationsMap."+s):t("all")):s}</option>)}</select></label>;})}
-      <button className={control} disabled={!a||!b||a===b} onClick={()=>change({find:"1"})}>{t("find")}</button></div>
+      <button className={control} disabled={!a||!b||a===b} onClick={find}>{t("find")}</button></div>
+    {recordFailed && <p role="status" className="text-warning">{t("recordFailed")}</p>}
     <div aria-live="polite">{loading&&t("loading")}{(graph.error||path.error)&&t("error")}
       {fallback&&<p>{t("noKey")}</p>}{(graph.data?.truncated||path.data?.truncated)&&<p>{t("truncated")}</p>}</div>
     {graph.data&&!graph.error&&<Atlas key={graph.data.seed_id} graph={graph.data} onReady={focusExpanded}

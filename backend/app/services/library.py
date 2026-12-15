@@ -782,6 +782,7 @@ class LibraryManager:
             return len(items)
 
     def clear_all_data(self) -> dict[str, int]:
+        from app.canonical_models import AchievementAward, AchievementPreference
         from app.services.projections import projection_coordinator
 
         with Session(engine) as session:
@@ -792,6 +793,8 @@ class LibraryManager:
                 "jobs": len(session.exec(select(Job.id)).all()),
                 "events": len(session.exec(select(EventRecord.id)).all()),
             }
+            session.exec(delete(AchievementAward))
+            session.exec(delete(AchievementPreference))
             session.exec(delete(OperationSnapshot))
             session.exec(delete(AnalysisResolutionReview))
             session.exec(delete(AssertionEvidence))

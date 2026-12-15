@@ -128,6 +128,49 @@ def control(payload: dict, x_e2e_token: str = Header(default='')):
         raise HTTPException(403)
     global health_allowed
     action = payload['action']
+    if action in ('achievement_fixture', 'achievement_history'):
+        from app.services.library import library_manager
+        from app.services.library_sync import library_sync_service
+        from app.services.settings import set_media_dirs
+        from app.services.viewings import viewing_manager
+        from scripts.generate_test_data import _write_artwork
+        library_manager.clear_all_data()
+        media = root / 'achievement-media'
+        media.mkdir(exist_ok=True)
+        set_media_dirs([str(media)])
+        ids = []
+        for index, title in enumerate(('Emerald', 'Sand', 'Falls', 'Red', 'Midnight', 'North', 'Clockwork')):
+            folder = media / f'影厅 #{index} {title}'
+            folder.mkdir(exist_ok=True)
+            video = folder / 'film.mkv'
+            video.write_bytes(('achievement-' + title).encode())
+            director = '<director tmdbid="12453">Wong Kar-wai</director>' if index < 6 else '<director>Local Artist</director>'
+            video.with_suffix('.nfo').write_text(
+                f'<movie><title>{title}</title><year>{1990+index}</year>{director}<country>JP</country></movie>',
+                encoding='utf-8')
+            if index != 2:
+                _write_artwork(folder / 'film-poster.jpg', (320, 480), index, 1990+index, 'Cinema')
+            film_id = library_sync_service.scan_folder(folder, media_root=str(media))['id']
+            ids.append(film_id)
+            if index < 4:
+                viewing_manager.create(film_id, f'2026-0{index+1}-01', rating=4, notes=f'Memory of {title}')
+        viewing_manager.create(ids[0], '2026-06-01', rating=5, notes='Second viewing')
+        if action == 'achievement_history':
+            # Model an upgraded diary with existing records but no award receipts.
+            from app.canonical_models import AchievementAward
+            from app.database import engine
+            from sqlmodel import Session, select
+            with Session(engine) as session:
+                for receipt in session.exec(select(AchievementAward)):
+                    session.delete(receipt)
+                session.commit()
+        return {'ids': ids}
+    if action == 'achievement_cleanup':
+        from app.services.library import library_manager
+        from app.services.settings import set_media_dirs
+        library_manager.clear_all_data()
+        set_media_dirs([str(root / 'empty')])
+        return {'ok': True}
     if action == 'genealogy_detail_fixture':
         from genealogy_fixture import seed_genealogy_details
         return seed_genealogy_details()
