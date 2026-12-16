@@ -13,6 +13,7 @@ import { filterBadges, groups, hallHref, hallQuery, type Badge, type Catalog, ty
 import { HISTORY_MESSAGE, dismissAwards, notifyAchievements, saveAchievement } from "@/lib/achievement-writes";
 import { BadgeArt, Progress, Rarity } from "./BadgeArt";
 import BadgeDetail from "./BadgeDetail";
+import { FeaturedPosters } from "./PosterWall";
 import styles from "./achievements.module.css";
 
 const options = { revalidateOnFocus: true, dedupingInterval: 500 };
@@ -83,7 +84,7 @@ function Featured({ catalog, navigate }: HallActions) {
           )}>{t(complete ? "memories" : next ? "choose" : "detail")} <ArrowRight size={16} /></button>
         )}
       </div>
-      <BadgeArt id={featured.id} />
+      <FeaturedPosters key={featured.id} badge={featured} />
     </section>
   );
 }

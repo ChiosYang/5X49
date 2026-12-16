@@ -33,8 +33,14 @@ for (const locale of ["zh", "en"] as const) {
     await page.setViewportSize({ width: locale === "en" ? 390 : 1280, height: 920 });
     const issues: string[] = [];
     const reviews: string[] = [];
+    const collections: string[] = [];
     page.on("pageerror", error => issues.push(error.message));
     page.on("request", req => {
+      const { pathname } = new URL(req.url());
+      if (pathname.startsWith("/achievements/") && !/^\/achievements\/A(0[1-9]|1[0-2])\.webp$/.test(pathname)) {
+        issues.push("Non-badge illustration used " + pathname);
+      }
+      if (/\/profile\/achievements\/[^/]+\/films$/.test(pathname)) collections.push(pathname);
       if (req.url().includes("historical-awards")) issues.push("Local notification cache requested over HTTP");
       if (/\/films\/[^/]+\/viewings$/.test(new URL(req.url()).pathname)) reviews.push(req.url());
     });
@@ -43,6 +49,16 @@ for (const locale of ["zh", "en"] as const) {
     await expect(region.locator('button[id^="badge-"]')).toHaveCount(12);
     await expect(region.getByText(t.pins.A12.name)).toHaveCount(0);
     await expect(region.locator("img[src$='/A12.webp']")).toHaveCount(0);
+    const featured = region.getByRole("group", { name: t.choose, exact: true });
+    await expect(featured.getByRole("link")).toHaveCount(2);
+    const nextFilm = featured.getByRole("link", { name: "Midnight" });
+    await expect(nextFilm).toHaveAttribute("href", new RegExp("/library/" + ids[4] + "$"));
+    const artwork = new URL(await nextFilm.locator("img").evaluate((img: HTMLImageElement) => img.src));
+    expect(artwork.origin).toBe(new URL(page.url()).origin);
+    expect(artwork.pathname).toMatch(/^\/api\/(artwork-cache|media)\//);
+    await expect.poll(() => nextFilm.locator("img").evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+    expect(collections).toEqual(["/api/profile/achievements/A03/films"]);
+    await fits(page);
     await page.screenshot({ path: `e2e-artifacts/achievements-gallery-${locale}.png`, fullPage: true, animations: "disabled" });
     await page.getByRole("button", { name: t.groups.directors, exact: true }).click();
     await expect(region.locator('button[id^="badge-"]')).toHaveCount(3);
@@ -63,12 +79,17 @@ for (const locale of ["zh", "en"] as const) {
     await first.click();
     const dialog = page.getByRole("dialog", { name: t.recall });
     await expect(dialog.getByText("Memory of Emerald")).toBeVisible();
+    const original = dialog.locator("img");
+    await expect(original).toHaveAttribute("src", /\/api\/media\/_roots\/.*%20%230%20Emerald/);
+    await expect(original).toHaveCSS("object-fit", "contain");
+    await expect.poll(() => original.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(320);
     expect(reviews).toHaveLength(1);
     await dialog.getByRole("combobox").selectOption({ index: 0 });
     await expect(dialog.getByText("Second viewing")).toBeVisible();
     await page.screenshot({ path: `e2e-artifacts/achievements-memory-${locale}.png`, animations: "disabled" });
     await dialog.getByRole("button", { name: t.nextPoster }).click();
     await expect(dialog.getByText("Memory of Sand")).toBeVisible();
+    await expect(original).toHaveAttribute("src", /\/api\/media\/_roots\/.*%20%231%20Sand/);
     await page.keyboard.press("Escape");
     await expect(first).toBeFocused();
     await page.goBack();
@@ -97,6 +118,50 @@ for (const locale of ["zh", "en"] as const) {
     expect(issues).toEqual([]);
   });
 }
+
+test("the featured film still opens when its thumbnail and original poster both fail", async ({ page, request }) => {
+  const { ids } = await control(request, "achievement_fixture");
+  await request.post(backend + "/profile/achievement-notifications/claim");
+  await page.route("**/api/artwork-cache/**", route => route.fulfill({ status: 404 }));
+  await page.route("**/api/media/**", route => route.fulfill({ status: 404 }));
+  await page.goto("/en" + hall);
+  const shelf = page.getByRole("group", { name: en.Achievements.choose, exact: true });
+  const film = shelf.getByRole("link", { name: "Midnight" });
+  await expect(film.getByText("1994")).toBeVisible();
+  await expect(film.locator("img")).toHaveCount(0);
+  await film.click();
+  await expect(page).toHaveURL(new RegExp("/library/" + ids[4]));
+});
+
+test("a completed gallery opens its own viewing records and falls back to type when a film has no art", async ({ page, request }) => {
+  const { ids } = await control(request, "achievement_fixture");
+  for (const i of [4, 5, 6]) {
+    const result = await request.post(backend + "/films/" + ids[i] + "/viewings", {
+      data: { watched_at: `2026-0${i + 3}-01`, notes: "Gallery memory " + i, idempotency_key: "achievement-gallery-" + i },
+    });
+    expect(result.ok()).toBeTruthy();
+  }
+  await request.post(backend + "/profile/achievement-notifications/claim");
+  await page.setViewportSize({ width: 320, height: 900 });
+  await page.goto("/en" + hall);
+  const shelf = page.getByRole("group", { name: en.Achievements.watched, exact: true });
+  await expect(shelf.getByRole("button")).toHaveCount(3);
+  await fits(page);
+  const poster = shelf.getByRole("button", { name: /Midnight/ });
+  await poster.click();
+  const memory = page.getByRole("dialog", { name: en.Achievements.recall });
+  await expect(memory.getByText("Gallery memory 4")).toBeVisible();
+  await expect(memory.locator("img")).toHaveAttribute("src", /\/api\/media\/_roots\/.*%20%234%20Midnight/);
+  await page.screenshot({ path: "e2e-artifacts/achievements-gallery-memory.png", animations: "disabled" });
+  await page.keyboard.press("Escape");
+  await expect(poster).toBeFocused();
+  const missing = shelf.getByRole("button", { name: /Falls/ });
+  await expect(missing.locator("img")).toHaveCount(0);
+  await expect(missing.getByText("1992")).toBeVisible();
+  await missing.click();
+  await expect(memory.getByText("Memory of Falls")).toBeVisible();
+  await expect(memory.locator("img")).toHaveCount(0);
+});
 
 test("atlas, manual local director, notifications and hidden pin across sizes", async ({ page, request }) => {
   await control(request, "achievement_fixture");
