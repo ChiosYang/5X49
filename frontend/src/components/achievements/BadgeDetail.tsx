@@ -189,6 +189,7 @@ export default function BadgeDetail({ badge, ...props }: HallActions & { badge: 
         {badge.unlocked ? <p className={styles.date}><Check size={15} />{t("unlocked")} · {date}</p> :
           !badge.hidden && <Progress badge={badge} />}
       </div>
+      <span className={styles.serial} aria-hidden="true">Nº {badge.id.slice(1)}</span>
     </section>
     {badge.group === "directors" && <DirectorPicker badge={badge} />}
     {badge.hidden ? <HiddenClue /> : badge.id === "A11" ? <PathMemory badge={badge} /> :
