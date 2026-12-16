@@ -31,3 +31,31 @@ test("only explicitly confirmed graph paths supply ID-only evidence", () => {
   assert.deepEqual(pathEvidence({ paths: [route("proposal"), route("reviewed")] }),
     { nodes: ["start", "end"], edges: ["edge"] });
 });
+
+test("personal badges, archive and era filters survive a direct link without accepting paths", () => {
+  const id = "lib_" + "abc5".repeat(8);
+  const q = { ...hallDefaults, shelf: "atlas", scope: "personal", badge: id, pick: id, category: "genres",
+    status: "shelved", show: "earned", offset: 20 };
+  assert.deepEqual(hallQuery(new URL(hallHref(q), "https://example.test").searchParams), q);
+  for (const bad of [id + "a", id.slice(0, -1), id + "/films", "sug_" + "2".repeat(32)]) {
+    assert.equal(hallQuery(new URLSearchParams({ badge: bad })).badge, "");
+  }
+  const paused = { id, group: "genres", unlocked: false, kind: "genre", shelved: true };
+  const active = { ...paused, shelved: false };
+  const classic = { id: "A01", group: "milestones", unlocked: true };
+  const items = [paused, active, classic];
+  assert.deepEqual(filterBadges(items, q), [paused]);
+  assert.deepEqual(filterBadges(items, { ...q, status: "all" }), [active]);
+  assert.deepEqual(filterBadges(items, hallDefaults), [classic]);
+});
+
+test("decade filters only survive on valid personal earned pages", () => {
+  const badge = "lib_" + "4".repeat(32);
+  const query = new URLSearchParams({ badge, show: "earned", decade: "2000" });
+  assert.equal(hallQuery(query).decade, "2000");
+  query.set("decade", "2004");
+  assert.equal(hallQuery(query).decade, "");
+  query.set("decade", "2000");
+  query.set("show", "next");
+  assert.equal(hallQuery(query).decade, "");
+});

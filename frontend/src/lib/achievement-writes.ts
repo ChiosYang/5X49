@@ -7,8 +7,12 @@ export const ACHIEVEMENT_UPDATE = "5x49:achievement-change";
 export const DISMISS_AWARDS = "5x49:dismiss-awards";
 export const HISTORY_MESSAGE = "5x49:historical-awards";
 
+function isAchievementKey(key: unknown) {
+  return typeof key === "string" && (key.startsWith("/api/profile/achievement") || key.startsWith(API.achievements()));
+}
+
 export function refreshAchievements() {
-  return mutate(key => typeof key === "string" && key.startsWith("/api/profile/achievement"));
+  return mutate(isAchievementKey);
 }
 
 export function dismissAwards() {
@@ -26,7 +30,7 @@ export function achievementLibraryEvent(event: Event) {
   } catch { return; }
   if (reason === "data_clear") {
     dismissAwards();
-    void mutate(key => typeof key === "string" && key.startsWith("/api/profile/achievement"), undefined, { revalidate: true });
+    void mutate(isAchievementKey, undefined, { revalidate: true });
   }
   if (reason === "analysis_review_updated") {
     void mutate(API.achievement("A11"), undefined, { revalidate: true });

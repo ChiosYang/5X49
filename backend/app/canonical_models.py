@@ -337,6 +337,38 @@ class AchievementPreference(SQLModel, table=True):
     directors: dict[str, str] = Field(default_factory=dict, sa_column=Column(JSON, nullable=False))
 
 
+class LibraryAchievement(SQLModel, table=True):
+    """A published local topic retains its original goal, even if the library shrinks."""
+    __tablename__ = "library_achievement"
+    __table_args__ = (
+        UniqueConstraint("profile_id", "topic", name="uq_library_achievement_topic"),
+        CheckConstraint("goal > 0 AND initial_size >= goal", name="ck_library_achievement_size"),
+        CheckConstraint("origin IN ('automatic', 'history', 'chosen')", name="ck_library_achievement_origin"),
+    )
+
+    id: str = Field(default_factory=lambda: _opaque_id("lib"), primary_key=True)
+    profile_id: str = Field(foreign_key="local_profile.id", ondelete="CASCADE")
+    topic: str
+    label: str
+    initial_size: int
+    goal: int
+    origin: str
+    rule_version: int = 1
+    shelved: bool = False
+    created_at: str = Field(default_factory=canonical_utc_now_iso)
+
+
+class LibraryAchievementState(SQLModel, table=True):
+    __tablename__ = "library_achievement_state"
+
+    profile_id: str = Field(primary_key=True, foreign_key="local_profile.id", ondelete="CASCADE")
+    enabled: bool = True
+    tracked: str | None = None
+    directors: list[str] = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
+    changed_at: str = ""
+    published_revision: str = ""
+
+
 class AchievementAward(SQLModel, table=True):
     """Durable first attainment. Current eligibility is derived, never stored here."""
 

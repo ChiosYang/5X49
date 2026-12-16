@@ -1,4 +1,6 @@
+import logging
 import threading
+import time
 
 from app.jobs.actors import JOB_HANDLERS
 from app.jobs.store import job_store
@@ -68,9 +70,21 @@ class JobRuntime:
             thread.join(timeout=5)
 
     def _run(self):
+        from app.services.library_achievements import library_achievements
+
+        next_check = 0
         while not self._stop_event.is_set():
             job = job_store.claim_next()
             if not job:
+                # The projection revision is the durable work marker. Batch scans and
+                # imports coalesce here, with no per-Film jobs in the user's activity list.
+                if time.monotonic() >= next_check:
+                    try:
+                        if library_achievements.reconcile():
+                            library_event_bus.publish("library_achievements_changed")
+                    except Exception:
+                        logging.getLogger(__name__).warning("Library achievement reconciliation deferred")
+                        next_check = time.monotonic() + 15
                 self._stop_event.wait(1)
                 continue
             workflow = workflow_store.start_job(job["id"])

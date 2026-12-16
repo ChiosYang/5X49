@@ -127,12 +127,14 @@ export default function WorkflowRuntimeStatus() {
 
     eventSource.addEventListener("library_changed", scheduleRefresh);
     eventSource.addEventListener("library_changed", achievementLibraryEvent);
+    eventSource.addEventListener("library_achievements_changed", refreshAchievements);
     WORKFLOW_EVENTS.forEach((eventName) => eventSource.addEventListener(eventName, handleWorkflowEvent));
 
     return () => {
       if (refreshTimer.current) window.clearTimeout(refreshTimer.current);
       eventSource.removeEventListener("library_changed", scheduleRefresh);
       eventSource.removeEventListener("library_changed", achievementLibraryEvent);
+      eventSource.removeEventListener("library_achievements_changed", refreshAchievements);
       WORKFLOW_EVENTS.forEach((eventName) => eventSource.removeEventListener(eventName, handleWorkflowEvent));
       eventSource.close();
     };

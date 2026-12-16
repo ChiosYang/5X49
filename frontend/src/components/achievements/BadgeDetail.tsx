@@ -6,6 +6,7 @@ import useSWR from "swr";
 import { ArrowLeft, Check, ChevronLeft, ChevronRight, Clapperboard, LockKeyhole, RotateCcw, Sparkles, X } from "lucide-react";
 import { Link } from "@/i18n/routing";
 import { API } from "@/lib/api";
+import { formatExploreFacetLabel } from "@/lib/explore";
 import { refreshAchievements, saveAchievement } from "@/lib/achievement-writes";
 import type { Artwork, Badge, BadgePath, DirectorOption } from "@/lib/achievements";
 import { rememberFilmReturn } from "@/lib/navigation-context";
@@ -13,6 +14,7 @@ import { Dialog } from "@/components/ui/Dialog";
 import { StateMessage } from "@/components/ui/Feedback";
 import type { HallActions } from "./Achievements";
 import { BadgeArt, Progress, Rarity } from "./BadgeArt";
+import { useBadgeText } from "./badgeText";
 import PosterWall, { Poster } from "./PosterWall";
 import styles from "./achievements.module.css";
 
@@ -151,13 +153,69 @@ function HiddenClue() {
   </section>;
 }
 
+export function ShelfAction({ badge, saving, onChange }: { badge: Badge; saving?: boolean; onChange?: () => void }) {
+  const t = useTranslations("Achievements.libraryPins");
+  const generic = useTranslations("Achievements");
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  async function toggle() {
+    setBusy(true);
+    setFailed(false);
+    try {
+      await saveAchievement(API.achievementVisibility(badge.id), { shelved: !badge.shelved });
+      await refreshAchievements();
+      onChange?.();
+    } catch { setFailed(true); }
+    finally { setBusy(false); }
+  }
+  return <>
+    <button className={`focus-ring ${styles.textButton}`} onClick={() => void toggle()} disabled={saving || busy}>
+      {t(badge.shelved ? "restore" : "shelve")}
+    </button>
+    {failed && <p role="alert">{generic("writeError")}</p>}
+  </>;
+}
+
+function ThemeControls({ badge, catalog, save, saving, navigate, query }: HallActions & { badge: Badge }) {
+  const locale = useLocale();
+  const t = useTranslations("Achievements.libraryPins");
+  const tracking = catalog.tracked === badge.id;
+  const eras = badge.kind === "eras";
+  const goal = badge.goal ?? 0;
+  const missing = Math.max(0, goal - (badge.count ?? 0));
+  return <div className={styles.theme}>
+    {badge.needs_confirmation ? <p>{t("needsConfirmation")}</p> :
+      badge.waiting && <p>{t(eras ? "waitEras" : "waitReason", { missing, available: badge.option_count ?? 0 })}</p>}
+    <div className={styles.titleRow}>
+      <details className={styles.reason}>
+        <summary className="focus-ring">{t("explain")}</summary>
+        <p>{t(eras ? "eraReason" : "reason", { initial: badge.initial_size ?? 0, goal })}</p>
+        {!!badge.outside && <p>{t("outside", { count: badge.outside })}</p>}
+      </details>
+      <div className={styles.themeActions}>
+        {!badge.unlocked && !badge.shelved && (!badge.waiting || tracking) &&
+          <button className={`focus-ring ${styles.subButton}`} disabled={saving}
+            onClick={() => void save({ tracked: tracking ? null : badge.id })}>
+            {t(tracking ? "untrack" : "track")}
+          </button>}
+        <ShelfAction badge={badge} saving={saving} />
+      </div>
+    </div>
+    {eras && !!badge.covered?.length && <div className={styles.groups} role="group" aria-label={t("eraList")}>
+      {badge.covered.map(year => <button key={year} className="focus-ring" aria-pressed={query.decade === year}
+        onClick={() => navigate({ show: "earned", offset: 0, decade: query.decade === year ? "" : year })}>
+        {formatExploreFacetLabel("decade", year, year, locale)}</button>)}
+    </div>}
+  </div>;
+}
+
 export default function BadgeDetail({ badge, ...props }: HallActions & { badge: Badge }) {
   const t = useTranslations("Achievements");
   const locale = useLocale();
   const { query, navigate, catalog, save, saving } = props;
   const [replay, setReplay] = useState(false);
-  const title = badge.hidden ? t("secret") : t(`pins.${badge.id}.name`);
-  const rule = badge.hidden ? t("lockedHint") : t(`pins.${badge.id}.rule`);
+  const describe = useBadgeText();
+  const { name: title, rule } = describe(badge);
   const worn = catalog.selected === badge.id;
   const date = badge.awarded_at ? new Date(badge.awarded_at).toLocaleDateString(locale) : t("historical");
   const step = (n: number) => {
@@ -181,20 +239,22 @@ export default function BadgeDetail({ badge, ...props }: HallActions & { badge: 
       </div>
     </div>
     <section className={styles.banner} data-badge={badge.id} data-earned={badge.unlocked}>
-      <BadgeArt id={badge.id} hidden={badge.hidden} />
+      <BadgeArt badge={badge} />
       <div>
-        <p className={styles.kicker}>{t(`groups.${badge.group}`)} <Rarity badge={badge} /></p>
+        <p className={styles.kicker}>{badge.kind ? t("libraryPins.personalTab") : t(`groups.${badge.group}`)} <Rarity badge={badge} /></p>
         <h2>{title}</h2>
         <p className={styles.lead}>{rule}</p>
-        {badge.unlocked ? <p className={styles.date}><Check size={15} />{t("unlocked")} · {date}</p> :
+        {badge.unlocked ? <p className={styles.date}><Check size={15} />{t("unlocked")} · {date}
+          {badge.kind && " · " + t("libraryPins.totalWatched", { count: badge.film_count ?? 0 })}</p> :
           !badge.hidden && <Progress badge={badge} />}
       </div>
-      <span className={styles.serial} aria-hidden="true">Nº {badge.id.slice(1)}</span>
+      {!badge.kind && <span className={styles.serial} aria-hidden="true">Nº {badge.id.slice(1)}</span>}
     </section>
-    {badge.group === "directors" && <DirectorPicker badge={badge} />}
+    {badge.kind && <ThemeControls {...props} badge={badge} />}
+    {!badge.kind && badge.group === "directors" && <DirectorPicker badge={badge} />}
     {badge.hidden ? <HiddenClue /> : badge.id === "A11" ? <PathMemory badge={badge} /> :
-      badge.group !== "directors" || badge.director ?
-        <PosterWall key={query.show + query.offset + query.country} badge={badge} query={query} navigate={navigate} /> : null}
+      badge.kind || badge.group !== "directors" || badge.director ?
+        <PosterWall key={query.show + query.offset + query.country + query.decade} badge={badge} {...props} /> : null}
     {(badge.unlocked || worn) && <div className={styles.actions}>
       {badge.unlocked && <button className={`focus-ring ${styles.primaryButton}`} onClick={() => setReplay(true)}>
         <RotateCcw size={16} />{t("replay")}
@@ -206,7 +266,7 @@ export default function BadgeDetail({ badge, ...props }: HallActions & { badge: 
       <div className={styles.ceremony} data-badge={badge.id}>
         <button aria-label={t("close")} className={`focus-ring ${styles.close}`} onClick={() => setReplay(false)}><X /></button>
         <p className={styles.kicker}><Clapperboard size={17} />{t("celebrate")}</p>
-        <BadgeArt id={badge.id} />
+        <BadgeArt badge={badge} />
         <h2>{title}</h2>
         <Rarity badge={badge} />
         <p>{rule}</p><span className={styles.hint}>{date}</span>

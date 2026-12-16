@@ -9,14 +9,19 @@ import { Dialog } from "@/components/ui/Dialog";
 import { StateMessage } from "@/components/ui/Feedback";
 import { Link } from "@/i18n/routing";
 import { API } from "@/lib/api";
-import { filterBadges, groups, hallHref, hallQuery, type Badge, type Catalog, type HallQuery } from "@/lib/achievements";
-import { HISTORY_MESSAGE, dismissAwards, notifyAchievements, saveAchievement } from "@/lib/achievement-writes";
+import { filterBadges, groups, hallHref, hallQuery, type Badge, type Catalog, type HallQuery, type PreferenceChange } from "@/lib/achievements";
+import { HISTORY_MESSAGE, dismissAwards, notifyAchievements, refreshAchievements, saveAchievement } from "@/lib/achievement-writes";
 import { BadgeArt, Progress, Rarity } from "./BadgeArt";
-import BadgeDetail from "./BadgeDetail";
+import { useBadgeText } from "./badgeText";
+import LibraryControls from "./LibraryControls";
+import BadgeDetail, { ShelfAction } from "./BadgeDetail";
 import { FeaturedPosters } from "./PosterWall";
 import styles from "./achievements.module.css";
 
-const options = { revalidateOnFocus: true, dedupingInterval: 500 };
+const options = {
+  revalidateOnFocus: true, dedupingInterval: 500,
+  refreshInterval: (data?: Catalog) => data?.syncing ? 2500 : 0,
+};
 const hallReturnKey = "5x49:achievement-return:v1";
 
 // The browser may remount the hall after a round trip to Film Detail.
@@ -33,7 +38,7 @@ function restoreHall() {
     const entry = JSON.parse(sessionStorage.getItem(hallReturnKey) || "null");
     if (!entry || entry.href !== location.pathname + location.search) return;
     sessionStorage.removeItem(hallReturnKey);
-    if (!/^(?:badge-A\d\d|featured-badge|atlas-detail)$/.test(entry.id)
+    if (!/^(?:badge-(?:A\d\d|lib_[0-9a-f]{32})|featured-badge|atlas-detail)$/.test(entry.id)
       || !Number.isFinite(entry.y) || !Number.isFinite(entry.time) || Date.now() - entry.time > 1800000) return;
     const target = document.getElementById(entry.id);
     if (target) {
@@ -45,11 +50,12 @@ function restoreHall() {
 
 export function EquippedTitle() {
   const { data } = useSWR<Catalog>(API.achievements(), options);
-  const t = useTranslations("Achievements");
-  return data?.equipped ? (
-    <Link href={hallHref({ badge: data.equipped })} className={`focus-ring ${styles.equipped}`}>
-      <BadgeArt id={data.equipped} />
-      <span>{t(`pins.${data.equipped}.name`)}</span>
+  const describe = useBadgeText();
+  const worn = data?.items.find(item => item.id === data.equipped);
+  return worn ? (
+    <Link href={hallHref({ badge: worn.id })} className={`focus-ring ${styles.equipped}`}>
+      <BadgeArt badge={worn} />
+      <span>{describe(worn).title}</span>
     </Link>
   ) : null;
 }
@@ -58,23 +64,27 @@ export type HallActions = {
   query: HallQuery;
   catalog: Catalog;
   navigate: (changes: Partial<HallQuery>, replace?: boolean) => void;
-  save: (changes: { equipped?: string | null; notifications?: boolean }) => Promise<void>;
+  save: (changes: PreferenceChange) => Promise<void>;
   saving: boolean;
 };
 
 function Featured({ catalog, navigate }: HallActions) {
   const t = useTranslations("Achievements");
+  const describe = useBadgeText();
   const next = catalog.items.find(b => b.id === catalog.recommended);
-  const earned = catalog.items.filter(b => b.unlocked).sort((a, b) => (b.awarded_at ?? "").localeCompare(a.awarded_at ?? ""));
+  const earned = catalog.items.filter(b => b.unlocked && !b.shelved).sort((a, b) => (b.awarded_at ?? "").localeCompare(a.awarded_at ?? ""));
   const featured = next || earned[0] || catalog.items[0];
-  const empty = !catalog.watched;
-  const complete = catalog.items.every(b => b.hidden || b.unlocked);
+  const empty = !catalog.watched && !next?.kind;
+  const complete = catalog.items.every(b => b.hidden || b.shelved || b.unlocked);
+  const { name, rule } = describe(featured);
+  const close = (featured.goal ?? 0) - (featured.count ?? 0) === 1;
   return (
     <section className={styles.feature} data-badge={featured.id}>
       <div>
-        <p className={styles.kicker}><Sparkles size={16} />{t(empty ? "begin" : next ? "almost" : "collected")}</p>
-        <h2>{empty && !catalog.available ? t("noFilms") : complete ? t("revisit") : t(`pins.${featured.id}.name`)}</h2>
-        <p className={styles.lead}>{empty ? t(catalog.available ? "firstViewing" : "import") : t(`pins.${featured.id}.rule`)}</p>
+        <p className={styles.kicker}><Sparkles size={16} />{t(empty ? "begin" : next ?
+          close ? "libraryPins.chooseOne" : "libraryPins.tonight" : "collected")}</p>
+        <h2>{empty && !catalog.available ? t("noFilms") : complete ? t("revisit") : name}</h2>
+        <p className={styles.lead}>{empty ? t(catalog.available ? "firstViewing" : "import") : rule}</p>
         {next && !empty && <Progress badge={featured} />}
         {empty ? (
           <Link href="/library" className={`focus-ring ${styles.primaryButton}`}>{t("library")} <ArrowRight size={16} /></Link>
@@ -84,23 +94,26 @@ function Featured({ catalog, navigate }: HallActions) {
           )}>{t(complete ? "memories" : next ? "choose" : "detail")} <ArrowRight size={16} /></button>
         )}
       </div>
-      <FeaturedPosters key={featured.id} badge={featured} />
+      <FeaturedPosters key={featured.id} badge={featured} catalog={catalog} />
     </section>
   );
 }
 
 function BadgeTile({ badge, open, preview = false }: { badge: Badge; open: () => void; preview?: boolean }) {
   const t = useTranslations("Achievements");
+  const describe = useBadgeText();
   return (
     <button id={`badge-${badge.id}`} className={`focus-ring ${styles.tile}`} onClick={open}
       data-muted={!preview && !badge.unlocked}>
-      <BadgeArt id={badge.id} hidden={badge.hidden} />
+      <BadgeArt badge={badge} />
       <strong>
-        {badge.hidden ? t("secret") : t(`pins.${badge.id}.name`)}
+        {describe(badge).name}
         {badge.unlocked ? <Check aria-hidden size={14} /> : preview && !badge.hidden && <LockKeyhole aria-hidden size={12} />}
       </strong>
       <span className="sr-only">{t(badge.unlocked ? "unlocked" : "locked")}</span>
-      {badge.hidden ? <span className={styles.hint}>{t("clue")}</span> :
+      {badge.shelved || badge.waiting ? <span className={styles.hint}>{t(badge.shelved ? "libraryPins.shelved" :
+        badge.needs_confirmation ? "libraryPins.directors" : "libraryPins.wait")}</span> :
+        badge.hidden ? <span className={styles.hint}>{t("clue")}</span> :
         preview || badge.unlocked ? <Rarity badge={badge} /> : <Progress badge={badge} />}
     </button>
   );
@@ -108,17 +121,43 @@ function BadgeTile({ badge, open, preview = false }: { badge: Badge; open: () =>
 
 function Atlas({ catalog, query, navigate }: HallActions) {
   const t = useTranslations("Achievements");
+  const personal = query.scope === "personal" && catalog.enabled;
+  const items = filterBadges(catalog.items, {
+    ...query, scope: personal ? "personal" : "classic", category: "", status: personal ? query.status : "all",
+  });
+  return <>
+    {catalog.enabled && <div className={styles.titleRow}>
+      <div className={styles.groups} role="group" aria-label={t("collection")}>
+        {(["classic", "personal"] as const).map(scope =>
+          <button className="focus-ring" key={scope} aria-pressed={scope === "personal" ? personal : !personal}
+            onClick={() => navigate({ scope, status: "all", category: "", pick: "" }, true)}>
+            {t(scope === "personal" ? "libraryPins.personalTab" : "libraryPins.classic")}
+          </button>)}
+      </div>
+      {personal && <select className={`focus-ring ${styles.select}`} aria-label={t("status")} value={query.status}
+        onChange={e => navigate({ status: e.target.value as HallQuery["status"], pick: "" }, true)}>
+        {(["all", "locked", "unlocked", "shelved"] as const).map(s =>
+          <option key={s} value={s}>{t(s === "shelved" ? "libraryPins.shelved" : s)}</option>)}
+      </select>}
+    </div>}
+    {items.length ? <AtlasPins key={query.scope + query.status} {...{ catalog, query, navigate, items }} /> :
+      <StateMessage>{t(query.status === "shelved" ? "libraryPins.emptyArchive" : "libraryPins.noActive")}</StateMessage>}
+  </>;
+}
+
+function AtlasPins({ catalog, query, navigate, items }: Pick<HallActions, "catalog" | "query" | "navigate"> & { items: Badge[] }) {
+  const t = useTranslations("Achievements");
+  const describe = useBadgeText();
   const [zoom, setZoom] = useState(false);
-  const items = catalog.items;
   const index = Math.max(0, items.findIndex(b => b.id === (query.pick || catalog.equipped || "A09")));
   const badge = items[index];
-  const title = badge.hidden ? t("secret") : t(`pins.${badge.id}.name`);
+  const { name: title, art: caption } = describe(badge);
   const step = (n: number) => {
     let at = (index + n + items.length) % items.length;
     if (zoom && items[at].hidden) at = (at + n + items.length) % items.length;
     navigate({ pick: items[at].id }, true);
   };
-  const art = <BadgeArt id={badge.id} hidden={badge.hidden} />;
+  const art = <BadgeArt badge={badge} />;
   return (
     <>
       <section className={styles.atlas} data-badge={badge.id}>
@@ -127,15 +166,18 @@ function Atlas({ catalog, query, navigate }: HallActions) {
           {art}{!badge.hidden && <Maximize2 size={16} />}
         </button>
         <div aria-live="polite">
-          <p className={styles.kicker}>Nº {badge.id.slice(1)}　·　{t(`groups.${badge.group}`)}</p>
+          <p className={styles.kicker}>{badge.kind ? t("libraryPins.personalTab") : "Nº " + badge.id.slice(1)}　·　{t(`groups.${badge.group}`)}</p>
           <h2>{title}</h2>
-          <p className={styles.lead}>{badge.hidden ? t("secretHint") : t(`pins.${badge.id}.art`)}</p>
+          <p className={styles.lead}>{caption}</p>
           <div className={styles.actions}>
             <button id="atlas-detail" className={`focus-ring ${styles.subButton}`} onClick={() => navigate({ badge: badge.id })}>
               {t("detail")} <ArrowRight size={16} />
             </button>
-            <Rarity badge={badge} />
+            {badge.kind ? <ShelfAction key={badge.id} badge={badge}
+              onChange={() => navigate({ status: badge.shelved ? "all" : "shelved", pick: badge.id }, true)} />
+              : <Rarity badge={badge} />}
           </div>
+          {badge.kind && <Progress badge={badge} />}
         </div>
         <button className={`focus-ring ${styles.circle}`} onClick={() => step(1)} aria-label={t("next")}><ChevronRight /></button>
       </section>
@@ -148,7 +190,7 @@ function Atlas({ catalog, query, navigate }: HallActions) {
           <button className={`focus-ring ${styles.circle}`} onClick={() => step(1)} aria-label={t("next")}><ChevronRight /></button>
         </div>
       </Dialog>
-      <h2 className={styles.sectionTitle}>{t("series")}</h2>
+      <h2 className={styles.sectionTitle}>{t(badge.kind ? "libraryPins.personal" : "series")}</h2>
       <div className={styles.tiles}>
         {items.map(item => <BadgeTile badge={item} key={item.id} preview open={() => {
           navigate({ pick: item.id }, true);
@@ -184,19 +226,30 @@ function Moments({ catalog, navigate }: HallActions) {
 function Gallery(props: HallActions) {
   const { catalog, query, navigate } = props;
   const t = useTranslations("Achievements");
-  const items = filterBadges(catalog.items, query);
+  const classic = catalog.items.filter(b => !b.kind);
+  const items = filterBadges(classic, { ...query, scope: "classic", status: query.status === "shelved" ? "all" : query.status });
+  const personal = catalog.items.filter(b => b.kind && !b.shelved);
+  const active = personal.filter(b => !b.unlocked).sort((a, b) => Number(!!a.waiting) - Number(!!b.waiting)
+    || Number(b.id === catalog.tracked) - Number(a.id === catalog.tracked));
+  const earned = personal.filter(b => b.unlocked).sort((a, b) => (b.awarded_at ?? "").localeCompare(a.awarded_at ?? ""));
+  const visible = [...active.slice(0, 6), ...earned.slice(0, 3)];
   return (
     <>
       <Featured {...props} />
+      <LibraryControls {...props}>
+        {visible.length > 0 && <div className={styles.tiles}>
+          {visible.map(b => <BadgeTile key={b.id} badge={b} open={() => navigate({ badge: b.id })} />)}
+        </div>}
+      </LibraryControls>
       <div className={styles.titleRow}>
-        <h2 className={styles.sectionTitle}>{t("collection")} <span>{catalog.items.filter(b => b.unlocked).length} / {catalog.items.length}</span></h2>
+        <h2 className={styles.sectionTitle}>{t("libraryPins.classic")} <span>{classic.filter(b => b.unlocked).length} / {classic.length}</span></h2>
         <select className={`focus-ring ${styles.select}`} aria-label={t("status")} value={query.status}
           onChange={e => navigate({ status: e.target.value as HallQuery["status"] }, true)}>
           {(["all", "unlocked", "locked"] as const).map(s => <option key={s} value={s}>{t(s)}</option>)}
         </select>
       </div>
       <div className={styles.groups} role="group" aria-label={t("category")}>
-        {["", ...groups].map(g => (
+        {["", ...groups.filter(g => g !== "genres")].map(g => (
           <button key={g} className="focus-ring" aria-pressed={query.category === g} onClick={() => navigate({ category: g }, true)}>
             {g ? t(`groups.${g}`) : t("allGroups")}
           </button>
@@ -240,7 +293,7 @@ export function Achievements() {
       rememberHall(active?.id || `badge-${changes.badge}`);
     }
     const url = new URL(window.location.href);
-    const base = changes.badge !== undefined || changes.show ? { ...query, country: "" } : query;
+    const base = changes.badge !== undefined || changes.show ? { ...query, country: "", decade: "" } : query;
     url.search = hallHref({ ...base, ...changes }).split("?")[1];
     if (replace) window.history.replaceState(null, "", url);
     else window.history.pushState(null, "", url);
@@ -249,13 +302,13 @@ export function Achievements() {
     }
   }
 
-  async function save(changes: { equipped?: string | null; notifications?: boolean }) {
+  async function save(changes: PreferenceChange) {
     setSaving(true);
     setFailed(false);
     try {
       await saveAchievement(API.achievementPreferences(), changes);
       if (changes.notifications === false) dismissAwards();
-      await mutate();
+      await refreshAchievements();
     } catch {
       setFailed(true);
     } finally {
@@ -268,7 +321,7 @@ export function Achievements() {
   </StateMessage>;
 
   const props = { query, navigate, catalog: data, save, saving };
-  const badge = data.items.find(item => item.id === query.badge);
+  const badge = data.items.find(item => item.id === (data.aliases?.[query.badge] ?? query.badge));
   const past = data.items.filter(item => item.unlocked && historical?.includes(item.id)).length;
   return (
     <section id="achievement-hall" className={styles.hall} aria-label={t("title")}>
@@ -277,7 +330,8 @@ export function Achievements() {
         <div className={styles.toolbar}>
           <div role="group" aria-label={t("sections")}>
             {(["hall", "atlas", "memories"] as const).map(s =>
-              <button key={s} className="focus-ring" aria-pressed={query.shelf === s} onClick={() => navigate({ shelf: s })}>{t(s)}</button>)}
+              <button key={s} className="focus-ring" aria-pressed={query.shelf === s}
+                onClick={() => navigate({ shelf: s, scope: "classic", category: "", status: "all", pick: "" })}>{t(s)}</button>)}
           </div>
           <button className={`focus-ring ${styles.toggle}`} disabled={saving} aria-pressed={data.notifications}
             aria-label={t("alerts")} onClick={() => void save({ notifications: !data.notifications })}>

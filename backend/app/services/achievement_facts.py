@@ -24,32 +24,45 @@ def watched_films(session: Session, profile_id: str) -> dict[str, FilmFacts]:
         film = FilmFacts(row["film_id"], row["year"], row["viewing_count"], title=row["title"])
         for fact in row["facts"]:
             film.add_fact(fact["dimension"], fact["key"], fact["source"])
+            if fact["dimension"] == "genre":
+                film.genres[fact["key"]] = fact["label"]
         films[film.id] = film
     return films
 
 
-def available_films(session: Session, profile_id: str, directors: dict[str, str]) -> dict[str, FilmFacts]:
+def available_films(session: Session, profile_id: str, directors: dict[str, str], *,
+                    all_topics: bool = False) -> dict[str, FilmFacts]:
     for name in ("explore_films", "explore_facets", "library"):
         projection_reader._require(session, name)
     available = select(LibraryItem.film_id).where(
         LibraryItem.profile_id == profile_id, LibraryItem.availability_status == "available",
     )
+    matched = set(session.exec(available.where(LibraryItem.resolution_status == "matched"))) if all_topics else None
     films = {
-        fid: FilmFacts(fid, year) for fid, year in session.exec(
+        fid: FilmFacts(fid, year, matched=matched is None or fid in matched) for fid, year in session.exec(
             select(Explore.film_id, Explore.release_year).where(Explore.film_id.in_(available))
             .order_by(Explore.sort_title, Explore.film_id)
         )
     }
     if films:
-        facets = select(Facet.film_id, Facet.dimension, Facet.facet_key, Facet.payload).where(
+        roles = func.json_each(Facet.payload, "$.roles").table_valued("value")
+        person = select(roles.c.value).where(roles.c.value == "director").exists()
+        if not all_topics:
+            person = Facet.facet_key.in_(list(directors.values())) & person
+        facets = select(Facet.film_id, Facet.dimension, Facet.facet_key, Facet.display_label).where(
             Facet.eligible.is_(True), or_(
-                Facet.dimension == "country",
-                (Facet.dimension == "person") & Facet.facet_key.in_(list(directors.values())),
-            ),
-        )
-        for fid, dimension, key, source in session.exec(facets):
-            if fid in films:
-                films[fid].add_fact(dimension, key, source)
+                Facet.dimension.in_(("country", "genre") if all_topics else ("country",)),
+                (Facet.dimension == "person") & person,
+            ))
+        for fid, dimension, key, label in session.exec(facets):
+            if fid not in films:
+                continue
+            if dimension == "genre":
+                films[fid].genres[key] = label
+            elif dimension == "person":
+                films[fid].directors.add(key)
+            else:
+                films[fid].countries.add(key)
     return films
 
 
@@ -167,7 +180,7 @@ def film_page(session: Session, profile_id: str, key: str, films: dict[str, Film
         wanted = set(ids)
         ids = [fid for fid in first if fid in wanted]
     regions = Counter()
-    if BADGES[key].group == "world":
+    if key in BADGES and BADGES[key].group == "world":
         for fid in ids:
             codes = films[fid].countries
             regions.update(codes & REGIONS.get(key, codes))
@@ -191,3 +204,41 @@ def film_page(session: Session, profile_id: str, key: str, films: dict[str, Film
         })
     return {"items": items, "total": len(ids), "limit": limit, "offset": offset, "regions": dict(sorted(regions.items())),
             "next_offset": offset + limit if offset + limit < len(ids) else None}
+
+
+def library_directors(session: Session, ids: set[str], reserved: set[str], confirmed: set[str]) -> dict[str, dict]:
+    """Separate trusted, locally confirmable and excluded directors, never matching by name."""
+    import json
+
+    if not ids:
+        return {}
+    wanted = func.json_each(json.dumps(sorted(ids))).table_valued("value")
+    rows = session.exec(select(Person.id, Person.canonical_name, Person.resolution_status,
+                               ExternalIdentity.provider, ExternalIdentity.external_id, ExternalIdentity.identity_status)
+        .outerjoin(ExternalIdentity, ExternalIdentity.entity_id == Person.id)
+        .where(Person.id.in_(select(wanted.c.value)), Person.lifecycle_status == "active",
+               Person.resolution_status != "review_required"))
+    people = {}
+    for pid, name, resolution, provider, external, status in rows:
+        if pid in reserved:
+            continue
+        person = people.setdefault(pid, {"label": name, "resolution": resolution, "ids": [], "blocked": False})
+        if status == "disputed":
+            person["blocked"] = True
+        if provider == "tmdb.person" and status != "deprecated":
+            person["ids"].append(external)
+    result = {}
+    for pid, person in people.items():
+        values = person["ids"]
+        if person["blocked"] or len(values) > 1:
+            continue
+        if values:
+            key = values[0]
+            if (person["resolution"] != "verified" or key in DIRECTORS.values()
+                    or not key.isascii() or not key.isdecimal() or key.startswith("0")):
+                continue
+            source = "provider"
+        else:
+            source = "local" if pid in confirmed else "pending"
+        result[pid] = {"label": person["label"], "source": source}
+    return result

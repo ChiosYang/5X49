@@ -627,6 +627,12 @@ Settings/密钥、Job/Workflow/Event、Read Model 或模型原始内容。v1 没
 - `GET /profile/achievement-directors` 可查本地导演。经用户选择后用 `PUT /profile/achievement-directors/{badge_id}` 确认 A03–A05 的 person_id。用 `PUT /profile/achievement-preferences` 修改 equipped 或 notifications。
 - `POST /profile/achievement-notifications/claim` 会消费通知。展馆外使用 `include_history=false` 保留历史汇总。只有主动查路成功时才用 `POST /profile/achievement-paths` 提交真实 nodes 和 edges ID。只读查询不要调用这两项。详见 [API 契约](../../docs/api.md#cinephile-achievements)。
 
+## 片库专属成就 V2
+
+- `GET /profile/v2/achievements` 统一查询经典和专属徽章。接收 `scope`、`status`、`limit` 和 `offset`。沿用返回的 ID 打开 `/{key}` 或 `/{key}/films`。跨年代已看片单可按 `decade` 筛选。
+- 同前缀的 `GET /suggestions` 和 `GET /directors` 可预览候选。只在用户明确选择后提交 `POST /suggestions/{suggestion}/adopt`（原 revision 和可选 replace）、`PUT /directors/{person_id}`、`PUT /{key}/visibility` 或 `PUT /preferences`。
+- 专属成就在后台自动生成。只读场景不要调用会消费两类通知的 `POST /notifications/claim`。参数及兼容边界见 [V2 API 契约](../../docs/api.md#library-achievements-v2)。
+
 ## Cinema DNA
 
 - `GET /profile/cinema-dna` 返回完整观影历史的去重影片数、记录数、评分样本和四维覆盖率。

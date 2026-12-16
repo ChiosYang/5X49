@@ -202,8 +202,8 @@ class ProjectionTests(unittest.TestCase):
             self.database_path,
             self.root / "wal-backup",
             app_version="test",
-            source_schema_version=15,
-            target_schema_version=15,
+            source_schema_version=16,
+            target_schema_version=16,
         )
         verify_backup_manifest(backup.manifest_path)
         with closing(sqlite3.connect(backup.database_path)) as copy:

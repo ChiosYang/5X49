@@ -41,6 +41,8 @@ class FilmFacts:
     countries: set[str] = field(default_factory=set)
     directors: set[str] = field(default_factory=set)
     title: str | None = None
+    genres: dict[str, str] = field(default_factory=dict)
+    matched: bool = True
 
     def add_fact(self, dimension: str, key: str, source: dict) -> None:
         if dimension == "country":
