@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from functools import cached_property
 
 from sqlalchemy.dialects.sqlite import insert
-from sqlmodel import Session, select
+from sqlmodel import Session, select, update
 
 from app import database
 from app.canonical_models import (
@@ -53,6 +53,10 @@ class _Snapshot:
         self.directors, self.bindings = director_identities(session, self.preferences.directors)
 
     @cached_property
+    def watched(self):
+        return watched_films(self.session, self.profile)
+
+    @cached_property
     def progress(self) -> Progress:
         # A live check with no pending notices needs no viewing or metadata scan.
         rewatch = self.awards.get("A12")
@@ -62,17 +66,17 @@ class _Snapshot:
                 Viewing.id == rewatch.trigger_viewing_id, Viewing.profile_id == self.profile,
                 Viewing.deleted_at.is_(None), Viewing.review_status == "confirmed",
             )).first()
-        return Progress(watched_films(self.session, self.profile), self.directors,
+        return Progress(self.watched, self.directors,
                         "A11" in self.awards, first_rewatch=first_rewatch)
 
     def pending(self):
         return [key for key in BADGES if self.progress.unlocked(key) and key not in self.awards]
 
-    def record(self, key, source, *, trigger=None, path=None):
+    def record(self, key, source, *, trigger=None, path=None, silent=False):
         self.session.execute(insert(Award).values(
             profile_id=self.profile, badge_id=key, rule_version=RULE_VERSION, source=source,
             awarded_at=canonical_utc_now_iso() if source != "history" else None,
-            trigger_viewing_id=trigger, path=path, claimed=not self.preferences.notifications,
+            trigger_viewing_id=trigger, path=path, claimed=silent or not self.preferences.notifications,
         ).on_conflict_do_nothing(index_elements=["profile_id", "badge_id", "rule_version"]))
 
     def summary(self, key: str, candidates: dict) -> dict:
@@ -91,6 +95,33 @@ class _Snapshot:
             "candidate_count": len(candidates[key]),
             "film_count": len(self.progress.contributors[key]),
         }
+
+
+def set_notifications(state: _Snapshot, enabled: bool) -> None:
+    if not enabled or not state.preferences.notifications:
+        # Both API generations share a single notification preference.
+        for key in state.pending():
+            state.record(key, "history", silent=True)
+        state.session.exec(update(Award).where(Award.profile_id == state.profile,
+                                               Award.claimed.is_(False)).values(claimed=True))
+    state.preferences.notifications = enabled
+
+
+def claim_classic(state: _Snapshot, include_history: bool) -> dict:
+    if include_history:
+        for key in state.pending():
+            state.record(key, "history")
+    result = {"history": [], "unlocked": []}
+    for row in state.session.exec(select(Award).where(
+        Award.profile_id == state.profile, Award.rule_version == RULE_VERSION,
+        Award.claimed.is_(False), Award.badge_id.in_(list(BADGES)),
+    ).order_by(Award.badge_id)):
+        if row.source == "history" and not include_history:
+            continue
+        if state.preferences.notifications and state.progress.unlocked(row.badge_id):
+            result["history" if row.source == "history" else "unlocked"].append(row.badge_id)
+        row.claimed = True
+    return result
 
 
 def capture_viewing(session: Session, film_id: str, viewing_id: str | None) -> None:
@@ -116,6 +147,14 @@ def capture_viewing(session: Session, film_id: str, viewing_id: str | None) -> N
     except Exception:
         # Do not log database statements, media locations or personal review content.
         log.warning("Achievement capture deferred until reconciliation")
+        return
+    if viewing_id:
+        try:
+            with session.connection().begin_nested():
+                from app.services.library_achievements import capture_library_viewing
+                capture_library_viewing(state, film_id, viewing_id)
+        except Exception:
+            log.warning("Personal achievement capture deferred until reconciliation")
 
 
 class AchievementService:
@@ -172,20 +211,7 @@ class AchievementService:
     def claim(self, include_history: bool = True) -> dict:
         with _session(write=True) as session:
             state = _Snapshot(session)
-            if include_history:
-                for key in state.pending():
-                    state.record(key, "history")
-            result = {"history": [], "unlocked": []}
-            for row in session.exec(select(Award).where(
-                Award.profile_id == state.profile, Award.rule_version == RULE_VERSION,
-                Award.claimed.is_(False), Award.badge_id.in_(list(BADGES)),
-            ).order_by(Award.badge_id)):
-                if row.source == "history" and not include_history:
-                    continue
-                if state.preferences.notifications and state.progress.unlocked(row.badge_id):
-                    result["history" if row.source == "history" else "unlocked"].append(row.badge_id)
-                row.claimed = True
-            return result
+            return claim_classic(state, include_history)
 
     def set_preferences(self, changes: dict) -> dict:
         with _session(write=True) as session:
@@ -195,18 +221,13 @@ class AchievementService:
                 key = changes["equipped"]
                 if key is not None and not state.progress.unlocked(key):
                     raise AchievementError("achievement_locked")
-                pref.equipped = key
+                if key is not None or pref.equipped in BADGES:
+                    pref.equipped = key
             if "notifications" in changes:
-                if not changes["notifications"] or not pref.notifications:
-                    # Re-enabling notifications must never replay anything from the muted period.
-                    pref.notifications = False
-                    for key in state.pending():
-                        state.record(key, "history")
-                    for row in state.awards.values():
-                        row.claimed = True
-                pref.notifications = changes["notifications"]
+                set_notifications(state, changes["notifications"])
             session.add(pref)
-            return {"selected": pref.equipped, "notifications": pref.notifications}
+            return {"selected": pref.equipped if pref.equipped in BADGES else None,
+                    "notifications": pref.notifications}
 
     def directors(self, query: str, limit: int, offset: int) -> dict:
         with _session() as session:

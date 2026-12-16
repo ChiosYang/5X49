@@ -1,4 +1,4 @@
-from app.api import achievements, video_health
+from app.api import achievements, library_achievements, video_health
 from app.api import graph
 from fastapi import APIRouter
 from app.api import identity_review, film_metadata, backups
@@ -8,6 +8,7 @@ from app.api import analysis_review, ask, cinema_dna, core, events, explore, lib
 
 api_router = APIRouter()
 api_router.include_router(achievements.router)
+api_router.include_router(library_achievements.router)
 api_router.include_router(graph.router)
 api_router.include_router(video_health.router)
 api_router.include_router(backups.router)

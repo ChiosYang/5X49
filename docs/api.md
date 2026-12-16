@@ -1313,6 +1313,59 @@ Ineligible choices, duplicate director assignments and invalid evidence return
 409. Stale or unavailable projections return 503; never interpret them as zero
 progress. The older graph GET endpoints remain read-only.
 
+## Library achievements V2
+
+The V2 hall combines the existing 12 classic pins with personal topics. Schema
+v16 adds `library_achievement` and `library_achievement_state`. First attainment
+and the single equipped title are shared with V1. V1 returns only A01–A12 and
+never consumes personal notifications. Clearing a classic title through V1
+does not clear a personal title. Classic path recording and A03–A05 bindings
+continue to use their existing endpoints.
+
+All paths below are relative to `/profile/v2/achievements`. The server resolves
+the local profile. GETs are read-only. Personal IDs are opaque `lib_` followed
+by 32 lowercase hexadecimal characters. Never use them as artwork paths.
+
+| Method | Suffix | Contract |
+| --- | --- | --- |
+| GET | (none) | Unified catalog. Optional `scope` accepts `all`, `classic`, `personal`. Optional `status` accepts `all` (includes shelved), `locked`, `unlocked` (both exclude shelved), or `shelved`. Without `limit` all matching rows are returned. |
+| GET | `/{key}` | Read a published personal or classic item. The classic secret and evidence rules still apply. |
+| GET | `/{key}/films` | Same page and preview rules as V1. For `eras` earned pages, `decade=1990` selects 1990–1999. Do not combine with `preview`. Optional `also_advances` lists other active public pins that the unseen film can advance. |
+| GET | `/suggestions` | Returns `items`, `total`, and `revision`. Items include opaque `sug_` IDs, kind, label, goal, count, initial_size and up to three local poster examples. |
+| POST | `/suggestions/{suggestion}/adopt` | Send the exact `revision` from suggestions and optional `replace` (a current personal ID). A full active shelf needs a replacement for another active target. The server recomputes eligibility. Returns `{id}`, including on an idempotent retry. |
+| GET | `/directors` | Lists locally confirmable candidates with `id`, `label`, `count`, `confirmed`, and examples. Accepts optional `q` up to 80 characters. |
+| PUT | `/directors/{person_id}` | Send `{"confirmed":true}` or false. Applies only to the profile's personal achievements. A verified or conflicting identity cannot be overridden. |
+| PUT | `/preferences` | Send at least one of `enabled`, `notifications` (strict booleans), `tracked` (one playable pin ID or null) or `equipped` (unlocked pin ID or null). Returns enabled, notifications, tracked, selected. Disabling personal discovery leaves classic achievements available. |
+| PUT | `/{key}/visibility` | Send `{"shelved":true}` or false for a personal pin. Shelving preserves its goal and credits, suppresses reminders, and clears its tracking. |
+| POST | `/notifications/claim` | Atomically consumes both kinds of receipts. Returns `history` and `unlocked` arrays of IDs. Use `include_history=false` outside the hall. This is a mutation. |
+
+List endpoints accept a nonnegative `offset` and an optional `limit` from 1 to
+100. Suggestions, directors and film pages default to 20. V2 catalog fields
+extend the classic shape with `version=2`, `enabled`, `tracked`, `revision`,
+`unmatched` (available films lacking an identity match for new topics),
+`syncing`, `incomplete`, `aliases` (old pin ID to surviving pin ID after an
+identity merge), `classic_earned`, `personal_earned`, `total`, and `next_offset`.
+The two earned counts and recommendation refer to the whole hall.
+
+A personal pin adds `kind` (director, country, genre, decade or eras), `label`,
+`initial_size`, `variant`, `shelved`, `waiting`, `needs_confirmation`, `outside`,
+`option_count` and `covered`. The display templates are local. `count` and
+`option_count` count distinct release decades for eras. `film_count` and
+`candidate_count` always count distinct Films. Other pins count distinct Films
+for both measures. Confirmed viewings can contribute even if media is gone.
+
+The worker compares committed projection revisions and settings, then rechecks
+the revision before publishing. A partial or interrupted scan postpones new
+topics. Listen for `library_achievements_changed` on the existing library event
+stream or refresh the catalog while `syncing` is true. A published goal stays
+fixed when the collection changes. No remote calls or AI keys are required.
+
+Malformed input returns 422. Unknown or inaccessible personal IDs return 404.
+A changed suggestion, full shelf or invalid selection returns 409. Refresh
+suggestions before offering a changed selection. Missing projections return
+503. Database backups preserve goals and claims. Portable v1 files do not
+carry the personal pin definitions.
+
 ## Cinema DNA V1
 
 Cinema DNA is an all-time, local-profile statistic over active Films with

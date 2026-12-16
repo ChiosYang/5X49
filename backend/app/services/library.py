@@ -782,7 +782,10 @@ class LibraryManager:
             return len(items)
 
     def clear_all_data(self) -> dict[str, int]:
-        from app.canonical_models import AchievementAward, AchievementPreference
+        from app.canonical_models import (
+            AchievementAward, AchievementPreference, LibraryAchievement, LibraryAchievementState,
+        )
+        from app.services.library_achievements import forget_library_index
         from app.services.projections import projection_coordinator
 
         with Session(engine) as session:
@@ -795,6 +798,8 @@ class LibraryManager:
             }
             session.exec(delete(AchievementAward))
             session.exec(delete(AchievementPreference))
+            session.exec(delete(LibraryAchievement))
+            session.exec(delete(LibraryAchievementState))
             session.exec(delete(OperationSnapshot))
             session.exec(delete(AnalysisResolutionReview))
             session.exec(delete(AssertionEvidence))
@@ -858,6 +863,7 @@ class LibraryManager:
             session.exec(delete(EventRecord))
             projection_coordinator.rebuild_all(session)
             session.commit()
+            forget_library_index(engine)
             return counts
 
     def seed_test_data(self) -> list[dict[str, Any]]:

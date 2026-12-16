@@ -165,6 +165,49 @@ def control(payload: dict, x_e2e_token: str = Header(default='')):
                     session.delete(receipt)
                 session.commit()
         return {'ids': ids}
+    if action in ('library_achievement_fixture', 'library_display_fixture'):
+        from app.canonical_models import Film
+        from app.database import engine
+        from app.services.library import library_manager
+        from app.services.library_sync import library_sync_service
+        from app.services.settings import set_media_dirs
+        from app.services.viewings import viewing_manager
+        from scripts.generate_test_data import _write_artwork
+        from sqlmodel import Session, select
+
+        library_manager.clear_all_data()
+        media = root / action
+        media.mkdir(exist_ok=True)
+        set_media_dirs([str(media)])
+        titles = ['Sea Glass', 'Paper Plane', 'The Otherside', 'Solstice', 'A Shadow', 'Night Train', 'Pearl', 'Quiet Tide']
+        for i, (title, year) in enumerate(zip(titles, [1992, 1997, 2001, 2006, 1994, 1978, 2003, 2008])):
+            folder = media / title
+            folder.mkdir(exist_ok=True)
+            (folder / 'film.mkv').write_bytes((title * (i + 1)).encode())
+            director = '<director>Local Filmmaker</director>' if i in (0, 1, 4) else ''
+            (folder / 'film.nfo').write_text(
+                f'<movie><title>{title}</title><year>{year}</year><tmdbid>{921000 + i}</tmdbid>'
+                f'<genre>Mystery</genre>{director}</movie>', encoding='utf-8')
+            _write_artwork(folder / 'film-poster.jpg', (320, 480), i, year, 'Cinema')
+        if action == 'library_display_fixture':
+            for i in range(24):
+                title = f"West Wind {chr(65 + i)}"
+                folder = media / title
+                folder.mkdir(exist_ok=True)
+                (folder / 'film.mkv').write_bytes(title.encode() + b'x' * (i + 1024))
+                director = '<director tmdbid="976121">Lena Park</director>' if i < 5 else ''
+                country = ('CA', 'HK', 'IT')[i // 8]
+                (folder / 'film.nfo').write_text(
+                    f'<movie><title>{title}</title><year>1984</year><tmdbid>{973100 + i}</tmdbid>'
+                    f'<country>{country}</country>{director}</movie>', encoding='utf-8')
+                _write_artwork(folder / 'film-poster.jpg', (320, 480), i, 1984, 'Cinema')
+        result = library_sync_service.reconcile()
+        assert result['complete']
+        with Session(engine) as session:
+            films = {f.canonical_title: f.id for f in session.exec(select(Film))}
+        for i, title in enumerate(titles[:4]):
+            viewing_manager.create(films[title], f'2026-0{i + 1}-02', rating=4)
+        return {'ids': [films[title] for title in titles]}
     if action == 'achievement_cleanup':
         from app.services.library import library_manager
         from app.services.settings import set_media_dirs

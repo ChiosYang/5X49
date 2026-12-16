@@ -9,12 +9,14 @@ import { API } from "@/lib/api";
 import { hallHref, type Catalog } from "@/lib/achievements";
 import { ACHIEVEMENT_UPDATE, DISMISS_AWARDS, HISTORY_MESSAGE, refreshAchievements } from "@/lib/achievement-writes";
 import { BadgeArt } from "./BadgeArt";
+import { useBadgeText } from "./badgeText";
 import styles from "./achievements.module.css";
 
 type Claims = { history: string[]; unlocked: string[] };
 
 export default function AchievementNotices() {
   const t = useTranslations("Achievements");
+  const describe = useBadgeText();
   const [notice, setNotice] = useState<string[]>([]);
   const { data: catalog } = useSWR<Catalog>(notice.length ? API.achievements() : null, { dedupingInterval: 0 });
   const [retry, setRetry] = useState<"gallery" | "live" | null>(null);
@@ -56,12 +58,13 @@ export default function AchievementNotices() {
   const ids = catalog?.notifications ? notice.filter(id => catalog.items.some(item => item.id === id && item.unlocked)) : [];
   if (!ids.length && !retry) return null;
   const single = ids.length === 1;
+  const first = catalog?.items.find(item => item.id === ids[0]);
   return (
     <aside role="status" aria-live="polite" className={styles.notice}>
-      {ids[0] && <BadgeArt id={ids[0]} />}
+      {first && <BadgeArt badge={first} />}
       <div>
         {ids.length > 0 && <Link className="focus-ring" onClick={close} href={hallHref(single ? { badge: ids[0] } : { shelf: "memories" })}>
-          <strong>{single ? t("unlockedOne", { name: t(`pins.${ids[0]}.name`) }) :
+          <strong>{single && first ? t("unlockedOne", { name: describe(first).name }) :
             t("unlockedMany", { count: ids.length })}</strong>
           <span>{single && ids[0] !== "A11" ? t("fullCollection") : t("memories")} ↗</span>
         </Link>}

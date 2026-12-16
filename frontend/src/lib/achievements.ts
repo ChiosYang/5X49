@@ -1,7 +1,8 @@
 import type { Paths } from "./global-graph";
 import type { ViewingPrecision } from "@/types/movie";
 
-export const groups = ["milestones", "directors", "world", "history", "connections", "hidden"] as const;
+export const groups = ["milestones", "directors", "world", "history", "connections", "hidden", "genres"] as const;
+export type LibraryKind = "director" | "country" | "genre" | "decade" | "eras";
 export type Group = typeof groups[number];
 export type Artwork = {
   film_id: string; title: string; year: number | null; in_library: boolean;
@@ -13,12 +14,24 @@ export type Badge = {
   awarded_at?: string | null; source?: "viewing" | "path" | "history" | null;
   director?: { id: string; label: string; source: "provider" | "local" } | null;
   candidate_count?: number; film_count?: number;
+  kind?: LibraryKind; label?: string; initial_size?: number; outside?: number; covered?: string[];
+  shelved?: boolean; waiting?: boolean; needs_confirmation?: boolean; option_count?: number;
+  variant?: number;
 };
 export type Catalog = {
   items: Badge[]; recommended: string | null; available: number; watched: number;
   notifications: boolean; selected: string | null; equipped: string | null;
+  tracked: string | null; enabled: boolean; syncing: boolean; incomplete: boolean; revision: string;
+  aliases?: Record<string, string>;
+  unmatched: number;
 };
+export type PreferenceChange = { equipped?: string | null; notifications?: boolean; enabled?: boolean; tracked?: string | null };
+export type Suggestion = {
+  id: string; kind: LibraryKind; label: string; count: number; goal: number; initial_size: number; examples: Artwork[];
+};
+export type LocalDirector = { id: string; label: string; count: number; confirmed: boolean; examples: Artwork[] };
 export type BadgeFilm = Artwork & {
+  also_advances?: string[];
   countries: string[]; viewing_count: number; trigger_viewing_id: string | null;
   viewing: { id: string; watched_at: string | null; precision: ViewingPrecision; rating: number | null } | null;
 };
@@ -30,24 +43,29 @@ export type BadgePath = {
 export type DirectorOption = { id: string; label: string; example: string; count: number };
 export type HallQuery = {
   shelf: "hall" | "atlas" | "memories";
-  badge: string; pick: string; category: string; status: "all" | "locked" | "unlocked";
-  show: "summary" | "earned" | "next"; offset: number; country: string;
+  scope: "classic" | "personal";
+  badge: string; pick: string; category: string; status: "all" | "locked" | "unlocked" | "shelved";
+  show: "summary" | "earned" | "next"; offset: number; country: string; decade: string;
 };
 export const hallDefaults: HallQuery = {
-  shelf: "hall", badge: "", pick: "", category: "", status: "all", show: "summary", offset: 0, country: "",
+  shelf: "hall", scope: "classic", badge: "", pick: "", category: "", status: "all", show: "summary", offset: 0, country: "", decade: "",
 };
 
 export function hallQuery(params: Pick<URLSearchParams, "get">): HallQuery {
   const shelf = params.get("shelf"), status = params.get("status"), show = params.get("show");
-  const validId = (key: string) => /^A(0[1-9]|1[0-2])$/.test(params.get(key) ?? "") ? params.get(key)! : "";
+  const validId = (key: string) => /^(?:A(?:0[1-9]|1[0-2])|lib_[0-9a-f]{32})$/.test(params.get(key) ?? "") ? params.get(key)! : "";
+  const personal = params.get("scope") === "personal";
   const badge = validId("badge"), rawOffset = params.get("offset") ?? "";
   const section = badge && (show === "earned" || show === "next") ? show : "summary";
   const country = params.get("country") ?? "";
+  const decade = params.get("decade") ?? "";
   return {
     shelf: shelf === "atlas" || shelf === "memories" ? shelf : "hall",
+    scope: personal ? "personal" : "classic",
     badge, pick: validId("pick"), category: groups.find(g => g === params.get("category")) ?? "",
-    status: status === "unlocked" || status === "locked" ? status : "all",
+    status: status === "unlocked" || status === "locked" || (personal && status === "shelved") ? status : "all",
     country: /^A0[6789]$/.test(badge) && section === "earned" && /^[A-Z]{2}$/.test(country) ? country : "",
+    decade: badge.startsWith("lib_") && section === "earned" && /^[1-9][0-9]{2}0$/.test(decade) ? decade : "",
     show: section, offset: section !== "summary" && /^\d{1,7}$/.test(rawOffset) ? Number(rawOffset) : 0,
   };
 }
@@ -62,8 +80,10 @@ export function hallHref(query: Partial<HallQuery> = {}) {
 }
 
 export function filterBadges(items: Badge[], query: HallQuery) {
-  return items.filter(b => (!query.category || b.group === query.category)
-    && (query.status === "all" || b.unlocked === (query.status === "unlocked")));
+  return items.filter(b => !!b.kind === (query.scope === "personal")
+    && (!query.category || b.group === query.category)
+    && (query.status === "shelved" ? !!b.shelved :
+      !b.shelved && (query.status === "all" || b.unlocked === (query.status === "unlocked"))));
 }
 
 export function pathEvidence(result: Paths) {

@@ -1,4 +1,5 @@
 const API_BASE_URL = "/api";
+const HALL = `${API_BASE_URL}/profile/v2/achievements`;
 
 const segment = (value: string) => encodeURIComponent(value);
 const mediaPath = (path: string) => {
@@ -23,14 +24,21 @@ export const API = {
   askResolve: () => `${API_BASE_URL}/ask/resolve`,
   askQuery: () => `${API_BASE_URL}/ask/query`,
   cinemaDna: () => `${API_BASE_URL}/profile/cinema-dna`,
-  achievements: () => `${API_BASE_URL}/profile/achievements`,
-  achievement: (id: string) => `${API_BASE_URL}/profile/achievements/${segment(id)}`,
-  achievementFilms: (id: string, kind: "earned" | "next", limit: number, offset: number, country: string, preview: boolean) =>
-    `${API_BASE_URL}/profile/achievements/${segment(id)}/films?kind=${kind}&limit=${limit}&offset=${offset}`
-    + (country ? `&country=${segment(country)}` : "") + (preview ? "&preview=true" : ""),
-  achievementPreferences: () => `${API_BASE_URL}/profile/achievement-preferences`,
+  achievements: () => HALL,
+  achievement: (id: string) => `${id.startsWith("lib_") ? HALL : API_BASE_URL + "/profile/achievements"}/${segment(id)}`,
+  achievementFilms: (id: string, kind: "earned" | "next", limit: number, offset: number, country: string,
+    preview: boolean, personal = false, decade = "") =>
+    `${id.startsWith("lib_") || (personal && kind === "next") ? HALL : API_BASE_URL + "/profile/achievements"}/${segment(id)}/films?kind=${kind}&limit=${limit}&offset=${offset}`
+    + (country ? `&country=${segment(country)}` : "") + (preview ? "&preview=true" : "")
+    + (decade ? `&decade=${segment(decade)}` : ""),
+  achievementPreferences: () => `${HALL}/preferences`,
+  achievementVisibility: (id: string) => `${HALL}/${segment(id)}/visibility`,
+  libraryDirectors: (offset: number) => `${HALL}/directors?limit=6&offset=${offset}`,
+  libraryDirector: (id: string) => `${HALL}/directors/${segment(id)}`,
+  achievementSuggestions: (offset: number) => `${HALL}/suggestions?limit=6&offset=${offset}`,
+  adoptAchievement: (id: string) => `${HALL}/suggestions/${segment(id)}/adopt`,
   achievementClaims: (includeHistory: boolean) =>
-    `${API_BASE_URL}/profile/achievement-notifications/claim?include_history=${includeHistory}`,
+    `${HALL}/notifications/claim?include_history=${includeHistory}`,
   achievementPaths: () => `${API_BASE_URL}/profile/achievement-paths`,
   achievementDirectors: (q: string, offset: number) =>
     `${API_BASE_URL}/profile/achievement-directors?${new URLSearchParams({ q, offset: String(offset) })}`,
