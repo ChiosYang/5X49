@@ -16,6 +16,7 @@ import { isLibraryScanWorkflow } from "@/lib/workflow-status";
 import { useSWRConfig } from "swr";
 import { isGlobalGraphCacheKey } from "@/lib/film-graph";
 import { achievementLibraryEvent, refreshAchievements } from "@/lib/achievement-writes";
+import { API } from "@/lib/api";
 
 const TERMINAL_STATUSES = new Set(["succeeded", "failed", "cancelled"]);
 const WORKFLOW_EVENTS = [
@@ -103,6 +104,13 @@ export default function WorkflowRuntimeStatus() {
   useEffect(() => {
     const eventSource = new EventSource("/api/library/events");
 
+    // Publication changes the selected themes. Film and diary changes have their
+    // own events, so a completed reconciliation should not reload existing posters.
+    const refreshPublished = () => {
+      const catalog = API.achievements();
+      void mutate(key => typeof key === "string" && (key === catalog || key.startsWith(catalog + "/suggestions?")));
+    };
+
     const scheduleRefresh = () => {
       if (refreshTimer.current) window.clearTimeout(refreshTimer.current);
       refreshTimer.current = window.setTimeout(() => {
@@ -127,14 +135,14 @@ export default function WorkflowRuntimeStatus() {
 
     eventSource.addEventListener("library_changed", scheduleRefresh);
     eventSource.addEventListener("library_changed", achievementLibraryEvent);
-    eventSource.addEventListener("library_achievements_changed", refreshAchievements);
+    eventSource.addEventListener("library_achievements_changed", refreshPublished);
     WORKFLOW_EVENTS.forEach((eventName) => eventSource.addEventListener(eventName, handleWorkflowEvent));
 
     return () => {
       if (refreshTimer.current) window.clearTimeout(refreshTimer.current);
       eventSource.removeEventListener("library_changed", scheduleRefresh);
       eventSource.removeEventListener("library_changed", achievementLibraryEvent);
-      eventSource.removeEventListener("library_achievements_changed", refreshAchievements);
+      eventSource.removeEventListener("library_achievements_changed", refreshPublished);
       WORKFLOW_EVENTS.forEach((eventName) => eventSource.removeEventListener(eventName, handleWorkflowEvent));
       eventSource.close();
     };

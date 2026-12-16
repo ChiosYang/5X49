@@ -18,10 +18,7 @@ import BadgeDetail, { ShelfAction } from "./BadgeDetail";
 import { FeaturedPosters } from "./PosterWall";
 import styles from "./achievements.module.css";
 
-const options = {
-  revalidateOnFocus: true, dedupingInterval: 500,
-  refreshInterval: (data?: Catalog) => data?.syncing ? 2500 : 0,
-};
+const options = { revalidateOnFocus: true, dedupingInterval: 500 };
 const hallReturnKey = "5x49:achievement-return:v1";
 
 // The browser may remount the hall after a round trip to Film Detail.
@@ -268,7 +265,14 @@ export function Achievements() {
   const t = useTranslations("Achievements");
   const params = useSearchParams();
   const query = hallQuery(params);
-  const { data, error, mutate } = useSWR<Catalog>(API.achievements(), options);
+  const { data, error, mutate, isValidating } = useSWR<Catalog>(API.achievements(), options);
+  // SSE can publish before the initial request arrives or the stream connects.
+  // Start a fallback only after a pending snapshot and stop as soon as it settles.
+  useEffect(() => {
+    if (!data?.syncing || error || isValidating) return;
+    const timer = window.setTimeout(() => void mutate(), 2500);
+    return () => window.clearTimeout(timer);
+  }, [data?.syncing, error, isValidating, mutate]);
   // This key is written locally by AchievementNotices. Override the app-wide HTTP fetcher.
   const { data: historical, mutate: clearHistorical } = useSWR<string[]>(HISTORY_MESSAGE, { fetcher: undefined });
   const [saving, setSaving] = useState(false);
