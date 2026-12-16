@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { ArrowRight, Bell, BellOff, CheckCircle2, ChevronLeft, ChevronRight, LockKeyhole, Maximize2, Sparkles, X } from "lucide-react";
+import { ArrowRight, Bell, BellOff, Check, ChevronLeft, ChevronRight, LockKeyhole, Maximize2, Sparkles, X } from "lucide-react";
 import { useLocale, useTranslations } from "next-intl";
 import useSWR from "swr";
 import { Dialog } from "@/components/ui/Dialog";
@@ -77,9 +77,9 @@ function Featured({ catalog, navigate }: HallActions) {
         <p className={styles.lead}>{empty ? t(catalog.available ? "firstViewing" : "import") : t(`pins.${featured.id}.rule`)}</p>
         {next && !empty && <Progress badge={featured} />}
         {empty ? (
-          <Link href="/library" className={`focus-ring ${styles.goldButton}`}>{t("library")} <ArrowRight size={16} /></Link>
+          <Link href="/library" className={`focus-ring ${styles.primaryButton}`}>{t("library")} <ArrowRight size={16} /></Link>
         ) : (
-          <button id="featured-badge" className={`focus-ring ${styles.goldButton}`} onClick={() => navigate(
+          <button id="featured-badge" className={`focus-ring ${styles.primaryButton}`} onClick={() => navigate(
             complete ? { shelf: "memories" } : { badge: featured.id, show: next ? "next" : "summary" }
           )}>{t(complete ? "memories" : next ? "choose" : "detail")} <ArrowRight size={16} /></button>
         )}
@@ -93,12 +93,13 @@ function BadgeTile({ badge, open, preview = false }: { badge: Badge; open: () =>
   const t = useTranslations("Achievements");
   return (
     <button id={`badge-${badge.id}`} className={`focus-ring ${styles.tile}`} onClick={open}
-      data-tier={badge.rarity} data-muted={!preview && !badge.unlocked}>
-      <span className={styles.status} aria-label={t(badge.unlocked ? "unlocked" : "locked")}>
-        {badge.unlocked ? <CheckCircle2 size={15} /> : <LockKeyhole size={14} />}
-      </span>
+      data-muted={!preview && !badge.unlocked}>
       <BadgeArt id={badge.id} hidden={badge.hidden} />
-      <strong>{badge.hidden ? t("secret") : t(`pins.${badge.id}.name`)}</strong>
+      <strong>
+        {badge.hidden ? t("secret") : t(`pins.${badge.id}.name`)}
+        {badge.unlocked ? <Check aria-hidden size={14} /> : preview && !badge.hidden && <LockKeyhole aria-hidden size={12} />}
+      </strong>
+      <span className="sr-only">{t(badge.unlocked ? "unlocked" : "locked")}</span>
       {badge.hidden ? <span className={styles.hint}>{t("clue")}</span> :
         preview || badge.unlocked ? <Rarity badge={badge} /> : <Progress badge={badge} />}
     </button>

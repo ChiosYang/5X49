@@ -47,6 +47,8 @@ for (const locale of ["zh", "en"] as const) {
     await page.goto(route);
     const region = page.getByRole("region", { name: t.title });
     await expect(region.locator('button[id^="badge-"]')).toHaveCount(12);
+    await expect(region.locator("#badge-A01")).toHaveAccessibleName(new RegExp(t.unlocked));
+    await expect(region.locator("#badge-A03")).toHaveAccessibleName(new RegExp(t.locked));
     await expect(region.getByText(t.pins.A12.name)).toHaveCount(0);
     await expect(region.locator("img[src$='/A12.webp']")).toHaveCount(0);
     const featured = region.getByRole("group", { name: t.choose, exact: true });
@@ -102,6 +104,7 @@ for (const locale of ["zh", "en"] as const) {
     await page.getByRole("button", { name: copy.FilmDetail.markWatched, exact: true }).click();
     await page.getByRole("link", { name: new RegExp(t.pins.A03.name) }).click();
     await expect(wall.getByRole("button", { name: /Midnight/ })).toBeVisible();
+    await expect(wall.getByRole("button", { name: /Midnight/ })).toHaveAccessibleName(new RegExp(t.trigger));
     await expect(wall.getByText(t.trigger, { exact: true })).toHaveCount(1);
     await region.getByRole("button", { name: t.wear }).click();
     await expect(page.getByRole("link", { name: t.pins.A03.name, exact: true })).toBeVisible();

@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import Image from "next/image";
 import useSWR, { mutate as mutateViewing } from "swr";
-import { ArrowUpRight, BookOpen, Check, ChevronLeft, ChevronRight, Clapperboard, Plus, Sparkles, Star, X } from "lucide-react";
+import { ArrowUpRight, BookOpen, ChevronLeft, ChevronRight, Clapperboard, Plus, Sparkles, Star, X } from "lucide-react";
 import { Dialog } from "@/components/ui/Dialog";
 import { StateMessage } from "@/components/ui/Feedback";
 import { useFilmViewings } from "@/hooks/useFilm";
@@ -216,12 +216,15 @@ export default function PosterWall({ badge, query, navigate }: Pick<HallActions,
             <Regions film={film} badge={badge} />
           </Link> :
           <button key={film.film_id} id={`film-link-${film.film_id}`} className={`focus-ring ${styles.ticket}`}
-            onClick={() => openMemory(film.film_id)} aria-label={t("openMemory", { title: film.title })}>
+            onClick={() => openMemory(film.film_id)}
+            aria-label={t("openMemory", { title: film.title }) + (film.trigger_viewing_id ? " · " + t("trigger") : "")}>
             <span className={styles.print} data-trigger={!!film.trigger_viewing_id}>
               <Poster film={film} />
-              <span className={styles.stamp}>{film.trigger_viewing_id ? <><Sparkles size={13} />{t("trigger")}</> : <Check size={15} />}</span>
             </span>
-            <span className={styles.caption}>{film.title}</span>
+            <span className={styles.caption}>
+              {film.title}
+              {film.trigger_viewing_id && <span className={styles.trigger}><Sparkles size={12} />{t("trigger")}</span>}
+            </span>
             {film.viewing && <span className={styles.stub}>
               {viewingLabel(film.viewing.watched_at, film.viewing.precision, t("unknownDate"))}
               <Rating value={film.viewing.rating} />
