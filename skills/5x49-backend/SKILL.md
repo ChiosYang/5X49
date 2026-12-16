@@ -631,6 +631,7 @@ Settings/密钥、Job/Workflow/Event、Read Model 或模型原始内容。v1 没
 
 - `GET /profile/v2/achievements` 统一查询经典和专属徽章。接收 `scope`、`status`、`limit` 和 `offset`。沿用返回的 ID 打开 `/{key}` 或 `/{key}/films`。跨年代已看片单可按 `decade` 筛选。
 - 同前缀的 `GET /suggestions` 和 `GET /directors` 可预览候选。只在用户明确选择后提交 `POST /suggestions/{suggestion}/adopt`（原 revision 和可选 replace）、`PUT /directors/{person_id}`、`PUT /{key}/visibility` 或 `PUT /preferences`。
+- V2.1 的 `GET /screenings` 查询系列和选映，`GET /screenings/films?q=...` 搜索可选影片。用户选定三部后才用 `POST /screenings` 提交 film_ids、目录 revision 及可选 replace。系列按清单，组合按单片交集，5X49 须同时看部数和年代，以 unlocked 为准。推荐理由见 recommendation，低覆盖选项见 alternative。
 - 专属成就在后台自动生成。只读场景不要调用会消费两类通知的 `POST /notifications/claim`。参数及兼容边界见 [V2 API 契约](../../docs/api.md#library-achievements-v2)。
 
 ## Cinema DNA

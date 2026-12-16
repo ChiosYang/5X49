@@ -358,6 +358,14 @@ class LibraryAchievement(SQLModel, table=True):
     created_at: str = Field(default_factory=canonical_utc_now_iso)
 
 
+class AchievementRoster(SQLModel, table=True):
+    """Immutable list of required works for a published series or personal screening."""
+    __tablename__ = "achievement_roster"
+
+    entry_id: str = Field(primary_key=True, foreign_key="library_achievement.id", ondelete="CASCADE")
+    manifest: dict[str, Any] = Field(sa_column=Column(JSON, nullable=False))
+
+
 class LibraryAchievementState(SQLModel, table=True):
     __tablename__ = "library_achievement_state"
 

@@ -59,3 +59,27 @@ test("decade filters only survive on valid personal earned pages", () => {
   query.set("show", "next");
   assert.equal(hallQuery(query).decade, "");
 });
+
+test("5X49 retains both requirements after 49 films, and notices an already filled slot", async () => {
+  const { progressGap, needsSlot, isScreening } = await import("./achievements.ts");
+  const base = { kind: "signature", count: 52, goal: 49, era_goal: 5, covered: ["1960", "1970", "1980", "1990"] };
+  assert.deepEqual(progressGap(base), { films: 0, eras: 1, total: 1 });
+  assert.deepEqual(progressGap({ ...base, count: 46 }), { films: 3, eras: 1, total: 3 });
+  assert.equal(needsSlot({ ...base, unlocked: false }), true);
+  assert.equal(needsSlot({ ...base, unlocked: true }), false);
+  assert.equal(needsSlot({ kind: "genre", count: 6, goal: 5 }), false);
+  for (const kind of ["personal", "series", "showcase"]) assert.equal(isScreening(kind), true);
+  assert.equal(isScreening("combo"), false);
+});
+
+test("only reviewed HTTPS sources can be linked by a saved programme", async () => {
+  const { screeningSource } = await import("./achievements.ts");
+  const good = "https://www.criterion.com/boxsets/6276-the-infernal-affairs-trilogy";
+  assert.equal(screeningSource(good), good);
+  const trilogy = "https://www.fathomentertainment.com/series/the-lord-of-the-rings-trilogy/";
+  assert.equal(screeningSource(trilogy), trilogy);
+  for (const uri of ["", "javascript:void(0)", "https://www.criterion.com@example.test", "//www.criterion.com",
+    "https://example.test/?www.criterion.com", "https://www.criterion.com.example.test"]) {
+    assert.equal(screeningSource(uri), null);
+  }
+});

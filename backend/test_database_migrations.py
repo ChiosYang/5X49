@@ -42,8 +42,8 @@ class FreshCanonicalMigrationTests(unittest.TestCase):
             first = run_migrations(engine, path, app_version="test", backup_required=False)
             before = self._digest(engine)
             second = run_migrations(engine, path, app_version="test", backup_required=False)
-            self.assertEqual(first.current_version, 16)
-            self.assertEqual(first.applied_versions, (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16))
+            self.assertEqual(first.current_version, 17)
+            self.assertEqual(first.applied_versions, (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17))
             self.assertEqual(second.applied_versions, ())
             self.assertIsNone(second.backup)
             self.assertEqual(before, self._digest(engine))
@@ -209,7 +209,7 @@ class FreshCanonicalMigrationTests(unittest.TestCase):
             engine.dispose()
 
     def test_all_supported_upgrade_versions_preserve_personal_facts_and_rebuild(self):
-        for version in range(1, 16):
+        for version in range(1, 17):
             with self.subTest(version=version):
                 path, engine = self._engine(f"upgrade-{version}.db")
                 try:
@@ -230,7 +230,7 @@ class FreshCanonicalMigrationTests(unittest.TestCase):
                             {"id": "view_" + "b" * 32, "profile": profile_id, "film": film_id})
                         session.commit()
                     report = run_migrations(engine, path, backup_dir=self.root / f"backup-{version}")
-                    self.assertEqual(report.applied_versions, tuple(range(version + 1, 17)))
+                    self.assertEqual(report.applied_versions, tuple(range(version + 1, 18)))
                     self.assertEqual(verify_backup_manifest(report.backup.manifest_path).source_schema_version, version)
                     projection_coordinator.bootstrap(engine)
                     with Session(engine) as session:
@@ -242,6 +242,47 @@ class FreshCanonicalMigrationTests(unittest.TestCase):
                     self.assertEqual(run_migrations(engine, path).applied_versions, ())
                 finally:
                     engine.dispose()
+
+    def test_v17_preserves_v2_targets_tracking_and_claims_before_and_after_reconciliation(self):
+        from app.canonical_models import (
+            AchievementAward, AchievementPreference, AchievementRoster, LibraryAchievement, LibraryAchievementState,
+        )
+        from app.services.library_achievements import library_achievements
+
+        path, engine = self._engine("v2-hall.db")
+        self.addCleanup(engine.dispose)
+        run_migrations(engine, path, migrations=MIGRATIONS[:16], backup_required=False)
+        self.assertNotIn("achievement_roster", inspect(engine).get_table_names())
+        with Session(engine) as session:
+            pid = session.exec(select(LocalProfile.id)).one()
+            active = LibraryAchievement(profile_id=pid, topic="decade/1990", label="1990",
+                                        initial_size=15, goal=10, origin="automatic")
+            archived = LibraryAchievement(profile_id=pid, topic="country/CA", label="CA",
+                                          initial_size=12, goal=8, origin="history", shelved=True)
+            tracked, earned = active.id, archived.id
+            session.add_all([active, archived,
+                             LibraryAchievementState(profile_id=pid, tracked=tracked, published_revision="v2.0"),
+                             AchievementAward(profile_id=pid, badge_id=earned, rule_version=1,
+                                              source="history", claimed=True),
+                             AchievementPreference(profile_id=pid, equipped=earned, notifications=False)])
+            session.commit()
+        report = run_migrations(engine, path, backup_dir=self.root / "v16-backup")
+        self.assertEqual(report.applied_versions, (17,))
+        self.assertEqual(verify_backup_manifest(report.backup.manifest_path).source_schema_version, 16)
+        projection_coordinator.bootstrap(engine)
+        with patch.object(database_module, "engine", engine):
+            self.assertTrue(library_achievements.reconcile())
+            self.assertFalse(library_achievements.reconcile())
+            hall = library_achievements.catalog()
+            self.assertEqual((hall["tracked"], hall["selected"], hall["notifications"]), (tracked, earned, False))
+            # No surviving media or diary evidence in this fixture. The old definitions and receipt survive.
+            self.assertIsNone(hall["equipped"])
+            self.assertEqual(library_achievements.claim(), {"unlocked": [], "history": []})
+        with Session(engine) as session:
+            self.assertEqual(session.get(LibraryAchievement, tracked).goal, 10)
+            self.assertTrue(session.get(LibraryAchievement, earned).shelved)
+            self.assertTrue(session.get(AchievementAward, (pid, earned, 1)).claimed)
+            self.assertEqual(session.exec(select(AchievementRoster)).all(), [])
 
     def test_insufficient_backup_space_prevents_any_upgrade(self):
         path, engine = self._engine("low-space.db")
@@ -276,7 +317,7 @@ class FreshCanonicalMigrationTests(unittest.TestCase):
                 session.execute(text("INSERT INTO film_profile_state (profile_id,film_id,favorite,rating,notes,created_at,updated_at) VALUES (:profile,:film,1,4,'keep notes','2026-01-01','2026-01-01')"),{"profile":profile,"film":film_id})
                 session.commit()
             report=run_migrations(engine,path,backup_dir=self.root/"primary-backups")
-            self.assertEqual(report.applied_versions,(6,7,8,9,10,11,12,13,14,15,16))
+            self.assertEqual(report.applied_versions,(6,7,8,9,10,11,12,13,14,15,16,17))
             self.assertEqual(verify_backup_manifest(report.backup.manifest_path).source_schema_version,5)
             projection_coordinator.bootstrap(engine)
             with Session(engine) as session:

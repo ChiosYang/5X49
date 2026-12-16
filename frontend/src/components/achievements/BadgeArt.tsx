@@ -25,6 +25,17 @@ export function Rarity({ badge }: { badge: Badge }) {
 export function Progress({ badge }: { badge: Badge }) {
   const t = useTranslations("Achievements");
   if (badge.count === undefined || !badge.goal) return null;
+  if (badge.kind === "signature" && badge.era_goal) {
+    const eras = badge.covered?.length ?? 0;
+    return <span className={styles.doubleProgress}>
+      {([["filmTotal", badge.count, badge.goal], ["eraTotal", eras, badge.era_goal]] as const).map(([unit, count, goal]) =>
+        <span key={unit} className={styles.progress}>
+          <span>{t(`curated.${unit}`)}</span>
+          <progress aria-label={t(`curated.${unit}`)} max={goal} value={Math.min(count, goal)} />
+          <span><b>{count}</b> / {goal}</span>
+        </span>)}
+    </span>;
+  }
   return (
     <span className={styles.progress}>
       <progress aria-label={t("progress")} max={badge.goal} value={Math.min(badge.goal, badge.count)} />

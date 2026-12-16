@@ -369,7 +369,7 @@ class AchievementTests(unittest.TestCase):
             s.commit()
         self.assertEqual(service.catalog()["watched"], 1)
         backup = create_verified_backup(self.database_path, self.root / "backup", app_version="test",
-                                        source_schema_version=16, target_schema_version=16)
+                                        source_schema_version=17, target_schema_version=17)
         service.set_preferences({"equipped": None})
         self.engine.dispose()
         restore_verified_backup(backup.manifest_path, self.database_path,

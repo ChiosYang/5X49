@@ -21,7 +21,8 @@ def watched_films(session: Session, profile_id: str) -> dict[str, FilmFacts]:
     projection_reader._require(session, "cinema_dna")
     films = {}
     for row in session.exec(select(DNA.payload).where(DNA.profile_id == profile_id)):
-        film = FilmFacts(row["film_id"], row["year"], row["viewing_count"], title=row["title"])
+        film = FilmFacts(row["film_id"], row["year"], row["viewing_count"], title=row["title"],
+                         rating=row.get("rating"))
         for fact in row["facts"]:
             film.add_fact(fact["dimension"], fact["key"], fact["source"])
             if fact["dimension"] == "genre":

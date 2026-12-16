@@ -1330,7 +1330,10 @@ by 32 lowercase hexadecimal characters. Never use them as artwork paths.
 | --- | --- | --- |
 | GET | (none) | Unified catalog. Optional `scope` accepts `all`, `classic`, `personal`. Optional `status` accepts `all` (includes shelved), `locked`, `unlocked` (both exclude shelved), or `shelved`. Without `limit` all matching rows are returned. |
 | GET | `/{key}` | Read a published personal or classic item. The classic secret and evidence rules still apply. |
-| GET | `/{key}/films` | Same page and preview rules as V1. For `eras` earned pages, `decade=1990` selects 1990–1999. Do not combine with `preview`. Optional `also_advances` lists other active public pins that the unseen film can advance. |
+| GET | `/{key}/films` | Same page and preview rules as V1. For `eras` and `signature` earned pages, `decade=1990` selects 1990–1999. Do not combine with `preview`. Optional `also_advances` lists other active public pins that the unseen film can advance. |
+| GET | `/screenings` | Lists relevant verified programmes and the current profile’s saved selections as `items` and `total`. Incomplete lists come first. Use `suggestion_id` when present with the page `revision` to adopt a complete set. |
+| GET | `/screenings/films` | Search available matched Films by optional `q` (up to 80 characters). Returns `items` with local poster fields and `watched`, plus `total`. |
+| POST | `/screenings` | Submit `film_ids` (exactly three distinct local Film IDs), the catalog `revision`, and optional `replace` (as for adoption). Returns `{id}`. Reordering the same set returns the original selection. |
 | GET | `/suggestions` | Returns `items`, `total`, and `revision`. Items include opaque `sug_` IDs, kind, label, goal, count, initial_size and up to three local poster examples. |
 | POST | `/suggestions/{suggestion}/adopt` | Send the exact `revision` from suggestions and optional `replace` (a current personal ID). A full active shelf needs a replacement for another active target. The server recomputes eligibility. Returns `{id}`, including on an idempotent retry. |
 | GET | `/directors` | Lists locally confirmable candidates with `id`, `label`, `count`, `confirmed`, and examples. Accepts optional `q` up to 80 characters. |
@@ -1340,19 +1343,53 @@ by 32 lowercase hexadecimal characters. Never use them as artwork paths.
 | POST | `/notifications/claim` | Atomically consumes both kinds of receipts. Returns `history` and `unlocked` arrays of IDs. Use `include_history=false` outside the hall. This is a mutation. |
 
 List endpoints accept a nonnegative `offset` and an optional `limit` from 1 to
-100. Suggestions, directors and film pages default to 20. V2 catalog fields
+100. Suggestions, screenings, directors and film pages default to 20. V2 catalog fields
 extend the classic shape with `version=2`, `enabled`, `tracked`, `revision`,
 `unmatched` (available films lacking an identity match for new topics),
 `syncing`, `incomplete`, `aliases` (old pin ID to surviving pin ID after an
 identity merge), `classic_earned`, `personal_earned`, `total`, and `next_offset`.
 The two earned counts and recommendation refer to the whole hall.
 
-A personal pin adds `kind` (director, country, genre, decade or eras), `label`,
+A personal pin adds `kind` (director, country, genre, decade, eras or the V2.1 kinds below), `label`,
 `initial_size`, `variant`, `shelved`, `waiting`, `needs_confirmation`, `outside`,
 `option_count` and `covered`. The display templates are local. `count` and
 `option_count` count distinct release decades for eras. `film_count` and
 `candidate_count` always count distinct Films. Other pins count distinct Films
 for both measures. Confirmed viewings can contribute even if media is gone.
+
+V2.1 adds the `achievement_roster` table in schema v17. The hall keeps
+`version=2` and the classic endpoints stay unchanged.
+
+* `series`, `showcase` and `personal` belong to group `screenings`. They store
+  the source, edition and ordered membership on publication. The detail
+  endpoint includes a `screening` with the same fields as a screenings list
+  row. Each member has a localized `name` (`zh`, `en`), `year`, `status`
+  (`watched`, `available`, `missing`, `conflict`) and optional local `film`
+  poster. A partial list has no `badge_id` until chosen. `source`, `source_url`,
+  `version` and `reviewed_on` describe the edition. For a personal set the
+  source is `personal`, the URL is empty and the date is when the user chose it.
+* `combo` (group `themes`) requires both `country` and either `genre` (canonical
+  concept key) or `decade` (start year) on each counted Film. These topics
+  and screenings supply bilingual `name` as well as the fallback `label`.
+* `signature` (group `milestones`) requires both 49 distinct Films and five
+  release decades. Read `era_goal` and `covered` separately. On pins and
+  suggestions use `unlocked` to determine completion. Personal pins include
+  `remaining` (minimum further units) and `progress` (the lower completion
+  ratio for dual goals). `initial_size` for screenings and the signature
+  counts the union of matched local Films and confirmed history at enrolment.
+* `partial_screenings` in the catalog counts relevant lists with a missing or
+  disputed title. It is zero while scanning is incomplete or discovery is off.
+* The catalog retains `recommended` and adds `recommendation.reason` of
+  `progress`, `tracked` or `preference`. Preference explanations include
+  `dimension`, `label`, `rated_count` and `average` (rounded to one decimal).
+  `has_preferences` indicates that at least one rating category is usable.
+  When true, use V2 for classic next-film suggestions even without a personal
+  pin. A series keeps its original running order ahead of secondary rewards.
+  A next Film can have an optional `preference` of the same shape. Ranking
+  uses the Cinema DNA film-level thresholds of 10 overall and 3 per category.
+  `alternative` is null or one other playable topic with `id`, `available`
+  and `watched` measured inside the current library. Choosing which to preview
+  has no write side effects. See the [V2.1 contract and sources](features/curated-achievements-v21.md).
 
 The worker compares committed projection revisions and settings, then rechecks
 the revision before publishing. A partial or interrupted scan postpones new
