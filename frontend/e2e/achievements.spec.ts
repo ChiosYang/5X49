@@ -458,3 +458,49 @@ test("personal suggestions swap a full shelf and cover all five badge designs", 
   await page.goBack();
   await expect(pins).toHaveCount(6);
 });
+
+test("publication refreshes the catalog without refetching an unchanged classic poster shelf", async ({ page, request }) => {
+  await control(request, "achievement_fixture");
+  const api = "/api/profile/v2/achievements";
+  await request.post(backend + "/profile/v2/achievements/notifications/claim");
+  let publish!: () => void;
+  const signal = new Promise<void>(resolve => { publish = resolve; });
+  await page.route("**/api/library/events", async route => {
+    await signal;
+    await route.fulfill({ contentType: "text/event-stream",
+      body: "retry: 60000\nevent: library_achievements_changed\ndata: {}\n\n" });
+  });
+  const requests: string[] = [];
+  page.on("request", req => {
+    const path = new URL(req.url()).pathname;
+    if (/\/profile\/achievements\/[^/]+\/films$/.test(path)) requests.push(path);
+  });
+  await page.goto("/zh" + hall, { waitUntil: "domcontentloaded" });
+  const film = page.getByRole("link", { name: "Midnight" });
+  await expect(film).toBeVisible();
+  const updated = page.waitForResponse(r => new URL(r.url()).pathname === api && r.ok());
+  publish();
+  await updated;
+  await expect(film).toBeVisible();
+  expect(requests).toEqual(["/api/profile/achievements/A03/films"]);
+});
+
+test("pending catalog recovers when publication precedes the event subscription", async ({ page, request }) => {
+  await control(request, "library_achievement_fixture");
+  const endpoint = backend + "/profile/v2/achievements";
+  await expect.poll(async () => (await (await request.get(endpoint)).json()).syncing).toBe(false);
+  await request.post(endpoint + "/notifications/claim");
+  // Replay only the first pre-publication response, with no SSE delivery.
+  // Subsequent reads and every poster request go to the live, completed backend.
+  await page.route("**/api/library/events", route => route.fulfill({ status: 204 }));
+  await page.route("**/api/profile/v2/achievements", async route => {
+    const before = await (await request.get(endpoint + "?scope=classic")).json();
+    await route.fulfill({ json: { ...before, recommended: null, syncing: true } });
+  }, { times: 1 });
+  await page.goto("/en" + hall);
+  const region = page.locator("#achievement-hall");
+  await expect(region.getByText(en.Achievements.libraryPins.syncing)).toBeVisible();
+  await expect(region.locator('button[id^="badge-lib_"]')).toHaveCount(2);
+  await expect(region.getByRole("heading", { name: "The Last Clue" })).toBeVisible();
+  await expect(region.getByText(en.Achievements.libraryPins.syncing)).toHaveCount(0);
+});
