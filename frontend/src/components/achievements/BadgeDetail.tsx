@@ -84,7 +84,7 @@ function DirectorPicker({ badge }: { badge: Badge }) {
               </>}
           {failed && <p role="alert">{t("directorError")}</p>}
           <div className={styles.actions}>
-            <button className={`focus-ring ${styles.goldButton}`} disabled={!candidate || busy}
+            <button className={`focus-ring ${styles.primaryButton}`} disabled={!candidate || busy}
               onClick={() => candidate && void bind(candidate.id)}>{t("confirm")}</button>
             {badge.director && <button className={`focus-ring ${styles.subButton}`} disabled={busy} onClick={() => void bind(null)}>{t("unbind")}</button>}
           </div>
@@ -196,7 +196,7 @@ export default function BadgeDetail({ badge, ...props }: HallActions & { badge: 
       badge.group !== "directors" || badge.director ?
         <PosterWall key={query.show + query.offset + query.country} badge={badge} query={query} navigate={navigate} /> : null}
     {(badge.unlocked || worn) && <div className={styles.actions}>
-      {badge.unlocked && <button className={`focus-ring ${styles.goldButton}`} onClick={() => setReplay(true)}>
+      {badge.unlocked && <button className={`focus-ring ${styles.primaryButton}`} onClick={() => setReplay(true)}>
         <RotateCcw size={16} />{t("replay")}
       </button>}
       {wear}
@@ -211,7 +211,7 @@ export default function BadgeDetail({ badge, ...props }: HallActions & { badge: 
         <Rarity badge={badge} />
         <p>{rule}</p><span className={styles.hint}>{date}</span>
         <div className={styles.actions}>
-          <button className={`focus-ring ${styles.goldButton}`} onClick={() => {
+          <button className={`focus-ring ${styles.primaryButton}`} onClick={() => {
             setReplay(false); navigate({ show: "summary", offset: 0 }, true);
           }}>{t(badge.id === "A11" ? "connections" : "fullCollection")}</button>
           {wear}
