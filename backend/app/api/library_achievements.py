@@ -5,6 +5,7 @@ from fastapi import APIRouter, Query
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 
 from app.api.achievements import _result
+from app.contracts.structured_metadata import normalize_metadata_text
 from app.services.library_achievements import library_achievements as service
 
 
@@ -40,9 +41,22 @@ class Visibility(Change):
     shelved: StrictBool
 
 
+FilmId = Annotated[str, Field(pattern=r"^film_[0-9a-f]{32}$")]
+
+
 class Adoption(Change):
     revision: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
     replace: Annotated[str, Field(pattern=r"^lib_[0-9a-f]{32}$")] | None = None
+
+
+class PersonalScreening(Adoption):
+    film_ids: list[FilmId] = Field(min_length=3, max_length=3)
+
+    @model_validator(mode="after")
+    def distinct_members(self):
+        if len(set(self.film_ids)) != 3:
+            raise ValueError("Choose three different films")
+        return self
 
 
 @router.get("")
@@ -61,6 +75,22 @@ def directors(q: str = Query("", max_length=80), limit: int = Query(20, ge=1, le
 @router.put("/directors/{person_id}")
 def confirm_director(person_id: PersonId, body: Confirmation):
     return _result(service.confirm_director, person_id, body.confirmed)
+
+
+@router.get("/screenings")
+def screenings(limit: int = Query(20, ge=1, le=100), offset: int = Query(0, ge=0, le=2**31 - 1)):
+    return _result(service.screenings, limit, offset)
+
+
+@router.get("/screenings/films")
+def screening_films(q: str = Query("", max_length=80), limit: int = Query(20, ge=1, le=100),
+                    offset: int = Query(0, ge=0, le=2**31 - 1)):
+    return _result(service.screening_films, normalize_metadata_text(q), limit, offset)
+
+
+@router.post("/screenings")
+def choose_screening(body: PersonalScreening):
+    return _result(service.choose_screening, body.film_ids, body.revision, body.replace)
 
 
 @router.get("/suggestions")

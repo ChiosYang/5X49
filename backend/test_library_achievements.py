@@ -449,7 +449,7 @@ class LibraryHallTests(unittest.TestCase):
             self._manual(film, True)
         self.assertIn(badge["id"], self._claim(True)["unlocked"])
         backup = create_verified_backup(self.database_path, self.root / "library-backup", app_version="test",
-                                        source_schema_version=16, target_schema_version=16)
+                                        source_schema_version=17, target_schema_version=17)
         library_manager.clear_all_data()
         self.engine.dispose()
         restore_verified_backup(backup.manifest_path, self.database_path,

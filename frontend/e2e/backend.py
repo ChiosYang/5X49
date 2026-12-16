@@ -165,6 +165,9 @@ def control(payload: dict, x_e2e_token: str = Header(default='')):
                     session.delete(receipt)
                 session.commit()
         return {'ids': ids}
+    if action in ('curated_screenings', 'curated_full', 'curated_dna', 'curated_signature', 'curated_classic'):
+        from curated_fixture import seed_curated
+        return seed_curated(root, action)
     if action in ('library_achievement_fixture', 'library_display_fixture'):
         from app.canonical_models import Film
         from app.database import engine

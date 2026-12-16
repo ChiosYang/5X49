@@ -16,7 +16,8 @@ from app.migrations.versions.v0013_analysis_translations import MIGRATION as V00
 from app.migrations.versions.v0014_genealogy_visibility import MIGRATION as V0014
 from app.migrations.versions.v0015_cinephile_achievements import MIGRATION as V0015
 from app.migrations.versions.v0016_library_achievements import MIGRATION as V0016
+from app.migrations.versions.v0017_achievement_rosters import MIGRATION as V0017
 
-MIGRATIONS: tuple[Migration, ...] = (V0001, V0002, V0003, V0004, V0005, V0006, V0007, V0008, V0009, V0010, V0011, V0012, V0013, V0014, V0015, V0016)
+MIGRATIONS: tuple[Migration, ...] = (V0001, V0002, V0003, V0004, V0005, V0006, V0007, V0008, V0009, V0010, V0011, V0012, V0013, V0014, V0015, V0016, V0017)
 
 __all__ = ["MIGRATIONS"]

@@ -33,6 +33,9 @@ export const API = {
     + (decade ? `&decade=${segment(decade)}` : ""),
   achievementPreferences: () => `${HALL}/preferences`,
   achievementVisibility: (id: string) => `${HALL}/${segment(id)}/visibility`,
+  screenings: (offset?: number) => `${HALL}/screenings` + (offset === undefined ? "" : `?limit=3&offset=${offset}`),
+  screeningFilms: (q: string, offset: number) =>
+    `${HALL}/screenings/films?${new URLSearchParams({ q, offset: String(offset), limit: "6" })}`,
   libraryDirectors: (offset: number) => `${HALL}/directors?limit=6&offset=${offset}`,
   libraryDirector: (id: string) => `${HALL}/directors/${segment(id)}`,
   achievementSuggestions: (offset: number) => `${HALL}/suggestions?limit=6&offset=${offset}`,

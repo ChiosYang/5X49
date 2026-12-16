@@ -8,7 +8,7 @@ import { Link } from "@/i18n/routing";
 import { API } from "@/lib/api";
 import { formatExploreFacetLabel } from "@/lib/explore";
 import { refreshAchievements, saveAchievement } from "@/lib/achievement-writes";
-import type { Artwork, Badge, BadgePath, DirectorOption } from "@/lib/achievements";
+import { isScreening, type Artwork, type Badge, type BadgePath, type DirectorOption } from "@/lib/achievements";
 import { rememberFilmReturn } from "@/lib/navigation-context";
 import { Dialog } from "@/components/ui/Dialog";
 import { StateMessage } from "@/components/ui/Feedback";
@@ -16,6 +16,7 @@ import type { HallActions } from "./Achievements";
 import { BadgeArt, Progress, Rarity } from "./BadgeArt";
 import { useBadgeText } from "./badgeText";
 import PosterWall, { Poster } from "./PosterWall";
+import { ScreeningDetail } from "./Screening";
 import styles from "./achievements.module.css";
 
 function DirectorPicker({ badge }: { badge: Badge }) {
@@ -181,15 +182,20 @@ function ThemeControls({ badge, catalog, save, saving, navigate, query }: HallAc
   const t = useTranslations("Achievements.libraryPins");
   const tracking = catalog.tracked === badge.id;
   const eras = badge.kind === "eras";
+  const signature = badge.kind === "signature";
+  const curated = useTranslations("Achievements.curated");
   const goal = badge.goal ?? 0;
   const missing = Math.max(0, goal - (badge.count ?? 0));
   return <div className={styles.theme}>
     {badge.needs_confirmation ? <p>{t("needsConfirmation")}</p> :
-      badge.waiting && <p>{t(eras ? "waitEras" : "waitReason", { missing, available: badge.option_count ?? 0 })}</p>}
+      badge.waiting && !isScreening(badge.kind) && <p>{signature ? curated("signatureWait")
+        : t(eras ? "waitEras" : "waitReason", { missing, available: badge.option_count ?? 0 })}</p>}
     <div className={styles.titleRow}>
       <details className={styles.reason}>
         <summary className="focus-ring">{t("explain")}</summary>
-        <p>{t(eras ? "eraReason" : "reason", { initial: badge.initial_size ?? 0, goal })}</p>
+        <p>{isScreening(badge.kind) ? curated("frozen") : signature ? curated("signatureNote") :
+          badge.kind === "combo" ? curated("comboNote", { initial: badge.initial_size ?? 0, goal }) :
+            t(eras ? "eraReason" : "reason", { initial: badge.initial_size ?? 0, goal })}</p>
         {!!badge.outside && <p>{t("outside", { count: badge.outside })}</p>}
       </details>
       <div className={styles.themeActions}>
@@ -201,7 +207,7 @@ function ThemeControls({ badge, catalog, save, saving, navigate, query }: HallAc
         <ShelfAction badge={badge} saving={saving} />
       </div>
     </div>
-    {eras && !!badge.covered?.length && <div className={styles.groups} role="group" aria-label={t("eraList")}>
+    {(eras || signature) && !!badge.covered?.length && <div className={styles.groups} role="group" aria-label={t("eraList")}>
       {badge.covered.map(year => <button key={year} className="focus-ring" aria-pressed={query.decade === year}
         onClick={() => navigate({ show: "earned", offset: 0, decade: query.decade === year ? "" : year })}>
         {formatExploreFacetLabel("decade", year, year, locale)}</button>)}
@@ -247,12 +253,14 @@ export default function BadgeDetail({ badge, ...props }: HallActions & { badge: 
         {badge.unlocked ? <p className={styles.date}><Check size={15} />{t("unlocked")} · {date}
           {badge.kind && " · " + t("libraryPins.totalWatched", { count: badge.film_count ?? 0 })}</p> :
           !badge.hidden && <Progress badge={badge} />}
+        {badge.unlocked && badge.kind === "signature" && <Progress badge={badge} />}
       </div>
       {!badge.kind && <span className={styles.serial} aria-hidden="true">Nº {badge.id.slice(1)}</span>}
     </section>
     {badge.kind && <ThemeControls {...props} badge={badge} />}
     {!badge.kind && badge.group === "directors" && <DirectorPicker badge={badge} />}
     {badge.hidden ? <HiddenClue /> : badge.id === "A11" ? <PathMemory badge={badge} /> :
+      isScreening(badge.kind) && query.show === "summary" ? <ScreeningDetail badge={badge} navigate={navigate} /> :
       badge.kind || badge.group !== "directors" || badge.director ?
         <PosterWall key={query.show + query.offset + query.country + query.decade} badge={badge} {...props} /> : null}
     {(badge.unlocked || worn) && <div className={styles.actions}>

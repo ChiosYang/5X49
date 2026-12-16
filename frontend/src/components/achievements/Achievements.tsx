@@ -9,10 +9,11 @@ import { Dialog } from "@/components/ui/Dialog";
 import { StateMessage } from "@/components/ui/Feedback";
 import { Link } from "@/i18n/routing";
 import { API } from "@/lib/api";
-import { filterBadges, groups, hallHref, hallQuery, type Badge, type Catalog, type HallQuery, type PreferenceChange } from "@/lib/achievements";
+import { classicGroups, filterBadges, hallHref, hallQuery, progressGap,
+  type Badge, type Catalog, type HallQuery, type PreferenceChange } from "@/lib/achievements";
 import { HISTORY_MESSAGE, dismissAwards, notifyAchievements, refreshAchievements, saveAchievement } from "@/lib/achievement-writes";
 import { BadgeArt, Progress, Rarity } from "./BadgeArt";
-import { useBadgeText } from "./badgeText";
+import { useBadgeText, useTasteText } from "./badgeText";
 import LibraryControls from "./LibraryControls";
 import BadgeDetail, { ShelfAction } from "./BadgeDetail";
 import { FeaturedPosters } from "./PosterWall";
@@ -68,20 +69,31 @@ export type HallActions = {
 function Featured({ catalog, navigate }: HallActions) {
   const t = useTranslations("Achievements");
   const describe = useBadgeText();
-  const next = catalog.items.find(b => b.id === catalog.recommended);
+  const tasteText = useTasteText();
+  const [exploreId, setExploreId] = useState("");
+  const alternative = catalog.alternative;
+  const explore = alternative && exploreId === alternative.id;
+  const reason = catalog.recommendation;
+  const next = catalog.items.find(b => b.id === (explore ? alternative.id : catalog.recommended));
   const earned = catalog.items.filter(b => b.unlocked && !b.shelved).sort((a, b) => (b.awarded_at ?? "").localeCompare(a.awarded_at ?? ""));
   const featured = next || earned[0] || catalog.items[0];
   const empty = !catalog.watched && !next?.kind;
   const complete = catalog.items.every(b => b.hidden || b.shelved || b.unlocked);
   const { name, rule } = describe(featured);
-  const close = (featured.goal ?? 0) - (featured.count ?? 0) === 1;
+  const close = progressGap(featured).total === 1;
+  const heading = empty ? "begin" : !next ? "collected" :
+    explore ? "curated.alternative" : reason?.reason === "tracked" ? "libraryPins.tracked" :
+      reason?.reason === "preference" ? "curated.preference" : close ? "libraryPins.chooseOne" : "libraryPins.tonight";
   return (
     <section className={styles.feature} data-badge={featured.id}>
       <div>
-        <p className={styles.kicker}><Sparkles size={16} />{t(empty ? "begin" : next ?
-          close ? "libraryPins.chooseOne" : "libraryPins.tonight" : "collected")}</p>
+        <p className={styles.kicker}><Sparkles size={16} />{t(heading)}</p>
         <h2>{empty && !catalog.available ? t("noFilms") : complete ? t("revisit") : name}</h2>
         <p className={styles.lead}>{empty ? t(catalog.available ? "firstViewing" : "import") : rule}</p>
+        {explore ? <p className={styles.taste}>{t("curated.coverage", { available: alternative.available, watched: alternative.watched })}</p>
+          : next && reason?.reason === "preference" && <details className={styles.taste}>
+            <summary className="focus-ring">{tasteText(reason)}</summary><p>{t("curated.method")}</p>
+          </details>}
         {next && !empty && <Progress badge={featured} />}
         {empty ? (
           <Link href="/library" className={`focus-ring ${styles.primaryButton}`}>{t("library")} <ArrowRight size={16} /></Link>
@@ -90,6 +102,10 @@ function Featured({ catalog, navigate }: HallActions) {
             complete ? { shelf: "memories" } : { badge: featured.id, show: next ? "next" : "summary" }
           )}>{t(complete ? "memories" : next ? "choose" : "detail")} <ArrowRight size={16} /></button>
         )}
+        {next && alternative && <button className={`focus-ring ${styles.textButton} ${styles.switchPick}`}
+          onClick={() => setExploreId(explore ? "" : alternative.id)}>
+          {t(explore ? "curated.back" : "curated.alternative")} <ArrowRight size={14} />
+        </button>}
       </div>
       <FeaturedPosters key={featured.id} badge={featured} catalog={catalog} />
     </section>
@@ -246,7 +262,7 @@ function Gallery(props: HallActions) {
         </select>
       </div>
       <div className={styles.groups} role="group" aria-label={t("category")}>
-        {["", ...groups.filter(g => g !== "genres")].map(g => (
+        {["", ...classicGroups].map(g => (
           <button key={g} className="focus-ring" aria-pressed={query.category === g} onClick={() => navigate({ category: g }, true)}>
             {g ? t(`groups.${g}`) : t("allGroups")}
           </button>

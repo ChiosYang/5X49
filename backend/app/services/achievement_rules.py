@@ -43,6 +43,7 @@ class FilmFacts:
     title: str | None = None
     genres: dict[str, str] = field(default_factory=dict)
     matched: bool = True
+    rating: int | None = None
 
     def add_fact(self, dimension: str, key: str, source: dict) -> None:
         if dimension == "country":

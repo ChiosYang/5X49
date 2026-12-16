@@ -8,20 +8,33 @@ from functools import cached_property
 from threading import Lock
 from weakref import WeakKeyDictionary
 
-from sqlmodel import Session, and_, select
+from sqlmodel import Session, and_, func, select
 
 from app.canonical_models import (
     AchievementAward as Award, LibraryAchievement as Entry, LibraryAchievementState as Settings,
-    Concept, Person, ProjectionState, Setting, Viewing, canonical_utc_now_iso,
+    Concept, LibraryFilmReadModel as Library, LibraryItem, Person, ProjectionState, Setting, Viewing, canonical_utc_now_iso,
 )
 from app.services.achievement_facts import available_films, film_page, library_directors, poster_rows, watched_films
+from app.services import achievement_recommendations as dna
+from app.services.achievement_catalog import COMBINATIONS, ROSTERS
 from app.services.achievement_rules import BADGES, RULE_VERSION, FilmFacts
+from app.services.achievement_screenings import (
+    Screening, frozen_rosters, personal_key, personal_roster, publish, resolve_screenings, screening_rows,
+)
 from app.services.achievements import (
     AchievementError, _session, _Snapshot, achievement_service, claim_classic, set_notifications,
 )
-from app.services.library_achievement_rules import Topic, collect_topics, memberships, select_topics
+from app.services.library_achievement_rules import SIGNATURE_ERAS, Topic, collect_topics, memberships, select_topics
 
-GROUPS = {"director": "directors", "country": "world", "genre": "genres", "decade": "history", "eras": "history"}
+GROUPS = {"director": "directors", "country": "world", "genre": "genres", "decade": "history", "eras": "history",
+          "series": "screenings", "showcase": "screenings", "personal": "screenings", "combo": "themes",
+          "signature": "milestones"}
+
+
+def _genres(session: Session) -> dict[str, str]:
+    return dict(session.exec(select(Concept.canonical_key, Concept.id).where(
+        Concept.kind == "genre", Concept.lifecycle_status == "active",
+        Concept.canonical_key.in_([c.genre for c in COMBINATIONS.values() if c.genre]))).all())
 
 
 def _published(session: Session, profile: str, matching: set[str] | None = None):
@@ -75,6 +88,8 @@ class _Index:
     watched: dict[str, FilmFacts]
     topics: dict[str, Topic]
     people: dict[str, dict]
+    screenings: dict[str, Screening]
+    scores: dict[str, dna.Preference]
 
 
 _indexes = WeakKeyDictionary()
@@ -95,7 +110,8 @@ class Hall(_Snapshot):
         # These stamps are committed with the facts. Lost browser events and restarts cannot lose work.
         stamps = session.exec(select(ProjectionState).where(ProjectionState.name.in_(
             ("library", "explore_films", "explore_facets", "cinema_dna"))).order_by(ProjectionState.name))
-        signature = [self.profile, self.settings.changed_at, self.settings.directors, self.preferences.directors,
+        signature = ["library-v2.1-r1", self.profile, self.settings.changed_at,
+                     self.settings.directors, self.preferences.directors,
                      [(s.name, s.digest, s.status, s.projection_version, s.updated_at) for s in stamps]]
         self.revision = hashlib.sha256(json.dumps(signature, sort_keys=True).encode()).hexdigest()
 
@@ -126,7 +142,7 @@ class Hall(_Snapshot):
     def index(self) -> _Index:
         if not self.settings.enabled:
             return _Index(self.revision, available_films(self.session, self.profile, self.directors),
-                          watched_films(self.session, self.profile), {}, {})
+                          watched_films(self.session, self.profile), {}, {}, {}, {})
         engine = self.session.get_bind()
         with _index_lock:
             previous = _indexes.get(engine)
@@ -136,12 +152,17 @@ class Hall(_Snapshot):
         # reader may use its own result but cannot evict a newer published index.
         available = available_films(self.session, self.profile, self.directors, all_topics=True)
         watched = watched_films(self.session, self.profile)
-        topics = collect_topics(available, watched)
+        topics = collect_topics(available, watched, _genres(self.session))
         ids = {key.split("/", 1)[1] for key in topics if key.startswith("director/")}
         people = library_directors(self.session, ids, set(self.directors.values()), set(self.settings.directors))
         for pid, info in people.items():
             topics["director/" + pid].label = info["label"]
-        index = _Index(self.revision, available, watched, topics, people)
+        rosters = ROSTERS | frozen_rosters(self.session, self.profile)
+        screenings = resolve_screenings(self.session, rosters, available, watched)
+        topics.update({key: item.topic for key, item in screenings.items()})
+        names = {pid: info["label"] for pid, info in people.items() if info["source"] != "pending"}
+        names.update({info["id"]: info["label"] for info in self.bindings.values()})
+        index = _Index(self.revision, available, watched, topics, people, screenings, dna.preferences(watched, names))
         with _index_lock:
             if _indexes.get(engine) is previous:
                 _indexes[engine] = index
@@ -198,20 +219,32 @@ class Hall(_Snapshot):
         entry.shelved = shelved
         self.invalidate()
 
+    def name(self, topic: Topic) -> dict:
+        if topic.kind == "signature":
+            return {"era_goal": SIGNATURE_ERAS}
+        if combo := COMBINATIONS.get(topic.key):
+            return {"name": {"zh": combo.zh, "en": combo.en}, "country": combo.country,
+                    "genre": combo.genre, "decade": combo.decade}
+        screening = self.index.screenings.get(topic.key)
+        if screening:
+            return {"name": {"zh": screening.roster.zh, "en": screening.roster.en}}
+        return {}
+
     def personal_summary(self, entry: Entry) -> dict:
         topic = self.topic(entry)
-        done = topic.count >= entry.goal
+        done = topic.done(entry.goal)
         award = self.personal_awards.get(entry.id) if done else None
         return {
             "id": entry.id, "group": GROUPS[topic.kind], "kind": topic.kind,
-            "label": topic.label or entry.label, "initial_size": entry.initial_size,
+            "label": topic.label or entry.label, "initial_size": entry.initial_size, **self.name(topic),
             "variant": hashlib.sha256(entry.topic.encode()).digest()[0] % 2,
-            "count": topic.count, "goal": entry.goal, "unlocked": done, "hidden": False,
+            "count": topic.count, "goal": entry.goal, "remaining": topic.remaining(entry.goal),
+            "progress": topic.progress(entry.goal), "unlocked": done, "hidden": False,
             "shelved": entry.shelved, "waiting": not topic.reachable(entry.goal),
             "needs_confirmation": not topic.eligible(self.eligible_directors),
             "outside": topic.outside, "candidate_count": len(topic.next_ids),
             "film_count": len(topic.watched), "option_count": topic.options,
-            "covered": sorted(topic.covered) if topic.kind == "eras" else [],
+            "covered": sorted(topic.covered) if topic.kind in ("eras", "signature") else [],
             "source": award.source if award else "history" if done else None,
             "awarded_at": award.awarded_at if award else None,
         }
@@ -236,7 +269,7 @@ class Hall(_Snapshot):
     def playable(self) -> list[dict]:
         result = []
         for badge in self.items:
-            if badge["unlocked"] or badge["hidden"] or badge.get("shelved") or not badge["candidate_count"]:
+            if badge["unlocked"] or badge["hidden"] or badge.get("shelved") or badge.get("waiting") or not badge["candidate_count"]:
                 continue
             if badge["id"] == "A06":
                 covered = set(self.progress.countries)
@@ -249,17 +282,33 @@ class Hall(_Snapshot):
             result.append(badge)
         return result
 
-    def recommend(self) -> str | None:
+    @cached_property
+    def subjects(self):
+        return {"A07": "country/JP", "A08": "country/FR",
+                **{k: "director/" + pid for k, pid in self.directors.items()}, **self.published[1]}
+
+    def recommendations(self) -> dict:
+        default = {"recommended": None, "recommendation": {"reason": "progress"}, "alternative": None}
         if not self.settings.enabled:
-            return self.progress.recommend(self.choices)
-        if not self.playable:
-            return None
-        return min(self.playable, key=lambda b: (
-            b["id"] != self.links.get(self.settings.tracked, self.settings.tracked),
-            not self.watched and "kind" not in b,
-            b["goal"] - b["count"] != 1, -b["count"] / b["goal"],
-            self.entries[b["id"]].topic if b["id"] in self.entries else b["id"],
+            return {**default, "recommended": self.progress.recommend(self.choices)}
+        if self.blocked or not self.playable:
+            return default
+        tracked = self.links.get(self.settings.tracked, self.settings.tracked)
+        topics = {b["id"]: self.topic(self.entries[b["id"]]) for b in self.playable if b["id"] in self.entries}
+        scores = {key: self.index.scores.get(subject) for key, subject in self.subjects.items()}
+        primary = min(self.playable, key=lambda b: (
+            b["id"] != tracked, not self.watched and "kind" not in b,
+            b.get("remaining", b["goal"] - b["count"]) != 1, -b.get("progress", b["count"] / b["goal"]),
+            -dna.rank(scores.get(b["id"])), self.entries[b["id"]].topic if b["id"] in self.entries else b["id"],
         ))["id"]
+        reason = {"reason": "progress"}
+        score = scores.get(primary)
+        if primary == tracked:
+            reason = {"reason": "tracked"}
+        elif score and score.average > 3:
+            reason = score.reason()
+        return {"recommended": primary, "recommendation": reason,
+                "alternative": dna.alternative(topics, primary, self.next_films(primary)) if self.watched else None}
 
     def next_films(self, key: str) -> list[str]:
         if key in BADGES:
@@ -277,13 +326,24 @@ class Hall(_Snapshot):
                 for fid in self.next_films(other["id"]):
                     if fid in allowed:
                         overlaps.setdefault(fid, []).append(other["id"])
-        # Original order is canonical sort title, then Film ID.
-        ordered = sorted(ids, key=lambda fid: -len(overlaps.get(fid, ())))
-        if key in self.entries and self.entries[key].topic == "eras/all":
-            topic = self.topic(self.entries[key])
+        topic = self.topic(self.entries[key]) if key in self.entries else None
+        if topic and topic.kind == "series":
+            # Keep the next unviewed instalment first, even when the finale advances more badges.
+            return ids, overlaps
+        needs_eras = topic and topic.kind == "signature" and len(topic.covered) < SIGNATURE_ERAS
+        subject = self.subjects.get(key)
+
+        def order(fid: str):
+            preference = dna.film_preference(self.index.scores, self.available[fid], subject)
+            regions = len(self.available[fid].countries - self.progress.countries) if key == "A06" else 0
+            return bool(needs_eras and not topic.new_era(fid)), -len(overlaps.get(fid, ())), -regions, -dna.rank(preference)
+
+        ordered = sorted(ids, key=order)
+        if topic and (topic.kind == "eras" or needs_eras):
             first = {}
             for fid in ordered:
-                first.setdefault(topic.available[fid], fid)
+                if topic.new_era(fid):
+                    first.setdefault(topic.available[fid], fid)
             chosen = set(first.values())
             ordered = [*first.values(), *(fid for fid in ordered if fid not in chosen)]
         return ordered, overlaps
@@ -295,7 +355,9 @@ class Hall(_Snapshot):
         return {
             "version": 2, "items": items, "available": len(self.available), "watched": len(self.watched),
             "unmatched": sum(not f.matched for f in self.available.values()),
-            "recommended": self.recommend(),
+            "has_preferences": bool(self.index.scores),
+            "partial_screenings": 0 if self.blocked else sum(s.partial for s in self.index.screenings.values()),
+            **self.recommendations(),
             "notifications": self.preferences.notifications, "enabled": self.settings.enabled,
             "selected": selected if any(b["id"] == selected for b in items) else None,
             "equipped": selected if selected in unlocked else None,
@@ -319,8 +381,16 @@ def capture_library_viewing(state: _Snapshot, film_id: str, viewing_id: str) -> 
     settings = state.session.get(Settings, state.profile)
     if not settings or not settings.enabled:
         return
-    units = {key: unit for key, _, unit in memberships(film)}
-    entries, _, _ = _published(state.session, state.profile, set(units))
+    genres = _genres(state.session) if film.countries and film.genres else {}
+    units = {key: unit for key, _, unit in memberships(film, genres)}
+    lists = frozen_rosters(state.session, state.profile)
+    screenings = resolve_screenings(state.session, lists, {}, state.watched)
+    matching = {k for k, item in screenings.items() if film_id in item.topic.watched}
+    entries, _, _ = _published(state.session, state.profile, set(units) | matching)
+    for key in matching.intersection(entries):
+        entry = entries.pop(key)
+        if screenings[key].topic.crossed(film_id, entry.goal):
+            state.record(entry.id, "viewing", trigger=viewing_id, silent=entry.shelved)
     if not entries:
         return
     nominees = {key: Topic(key, e.label) for key, e in entries.items()}
@@ -331,12 +401,12 @@ def capture_library_viewing(state: _Snapshot, film_id: str, viewing_id: str) -> 
     for seen in state.watched.values():
         if not nominees:
             return
-        for key, _, unit in memberships(seen):
+        for key, _, unit in memberships(seen, genres):
             topic = nominees.get(key)
             if topic:
                 topic.watched[seen.id] = unit
                 already_covered = key == "eras/all" and seen.id != film_id and unit == units[key]
-                if already_covered or (key != "eras/all" and len(topic.watched) > entries[key].goal):
+                if already_covered or (key not in ("eras/all", "signature/5x49") and len(topic.watched) > entries[key].goal):
                     del nominees[key]
     for key, entry in entries.items():
         topic = nominees.get(key)
@@ -372,7 +442,7 @@ class LibraryAchievementService:
                     award.claimed = True
                 if settings.enabled:
                     for entry in state.entries.values():
-                        if entry.id not in state.personal_awards and state.topic(entry).count >= entry.goal:
+                        if entry.id not in state.personal_awards and state.topic(entry).done(entry.goal):
                             state.record(entry.id, "history", silent=True)
                 state.invalidate()
             if "equipped" in changes:
@@ -382,7 +452,7 @@ class LibraryAchievementService:
                         done = state.progress.unlocked(key)
                     else:
                         entry = state.require_entry(key)
-                        done = state.topic(entry).count >= entry.goal
+                        done = state.topic(entry).done(entry.goal)
                     if not done:
                         raise AchievementError("achievement_locked")
                 prefs.equipped = key
@@ -410,7 +480,7 @@ class LibraryAchievementService:
             result = claim_classic(state, include_history)
             if include_history and state.settings.enabled:
                 for entry in state.entries.values():
-                    if entry.id not in state.personal_awards and state.topic(entry).count >= entry.goal:
+                    if entry.id not in state.personal_awards and state.topic(entry).done(entry.goal):
                         state.record(entry.id, "history", silent=entry.shelved)
             receipts = select(Award, Viewing.film_id).outerjoin(Viewing, and_(
                 Viewing.id == Award.trigger_viewing_id, Viewing.profile_id == Award.profile_id,
@@ -425,7 +495,7 @@ class LibraryAchievementService:
                 entry = state.entries.get(award.badge_id)
                 if state.settings.enabled and state.preferences.notifications and entry and not entry.shelved:
                     topic = state.topic(entry)
-                    if topic.count >= entry.goal and (award.source == "history" or trigger_film in topic.watched):
+                    if topic.done(entry.goal) and (award.source == "history" or trigger_film in topic.watched):
                         result["history" if award.source == "history" else "unlocked"].append(entry.id)
                 award.claimed = True
             return result
@@ -435,7 +505,12 @@ class LibraryAchievementService:
             return achievement_service.detail(key)
         with _session() as session:
             state = Hall(session)
-            return state.personal_summary(state.require_entry(key))
+            entry = state.require_entry(key)
+            result = state.personal_summary(entry)
+            if entry.topic in state.index.screenings:
+                result["screening"] = screening_rows(session, [state.index.screenings[entry.topic]],
+                                                      {entry.topic: entry.id})[0]
+            return result
 
     def films(self, key, kind, limit, offset, country, preview, decade=None) -> dict:
         if decade and (key in BADGES or kind != "earned" or preview):
@@ -453,10 +528,10 @@ class LibraryAchievementService:
                 topic = state.topic(entry)
                 ids, films = list(topic.watched), state.watched
                 if decade:
-                    if topic.kind != "eras":
+                    if topic.kind not in ("eras", "signature"):
                         raise AchievementError("invalid_achievement_filter", 422)
                     ids = [fid for fid in ids if topic.watched[fid] == decade]
-                if entry.id in state.personal_awards and topic.count >= entry.goal:
+                if entry.id in state.personal_awards and topic.done(entry.goal):
                     trigger = state.personal_awards[entry.id].trigger_viewing_id
             else:
                 ids, overlaps = state.order_choices(key)
@@ -465,7 +540,67 @@ class LibraryAchievementService:
                              offset=offset, trigger=trigger, country=None, preview=preview)
             for item in page["items"]:
                 item["also_advances"] = overlaps.get(item["film_id"], [])
+                if not earned:
+                    score = dna.film_preference(state.index.scores, films[item["film_id"]], state.subjects.get(key))
+                    if score and score.average > 3:
+                        item["preference"] = score.reason()
             return page
+
+    def screenings(self, limit: int, offset: int) -> dict:
+        with _session() as session:
+            state = Hall(session)
+            if not state.settings.enabled or state.blocked:
+                return {"items": [], "total": 0}
+            published = {k: e.id for k, e in state.published[0].items()}
+            visible = [item for key, item in state.index.screenings.items() if key in published or item.relevant]
+            visible.sort(key=lambda item: (not item.partial, item.roster.key in published))
+            page = visible[offset:offset + limit]
+            rows = screening_rows(session, page, published)
+            candidates = set()
+            if not state.pending_sync and any(not s.partial and s.roster.key not in published for s in page):
+                candidates = {t.key for t in state.selection.suggestions}
+            for row, item in zip(rows, page, strict=True):
+                key = item.roster.key
+                row["suggestion_id"] = state.suggestion_id(key) if key in candidates else None
+            return {"items": rows, "total": len(visible), "revision": state.revision}
+
+    def screening_films(self, query: str, limit: int, offset: int) -> dict:
+        with _session() as session:
+            state = Hall(session)
+            if not state.settings.enabled or state.blocked:
+                return {"items": [], "total": 0}
+            matched = select(LibraryItem.film_id).where(
+                LibraryItem.profile_id == state.profile, LibraryItem.availability_status == "available",
+                LibraryItem.resolution_status == "matched")
+            films = select(Library.film_id).where(Library.visible.is_(True), Library.film_id.in_(matched))
+            if query:
+                films = films.where(Library.sort_title.contains(query, autoescape=True))
+            total = session.exec(select(func.count()).select_from(films.subquery())).one()
+            ids = session.exec(films.order_by(Library.sort_title, Library.film_id).offset(offset).limit(limit)).all()
+            posters = poster_rows(session, ids)
+            return {"items": [{**posters[fid], "watched": fid in state.watched} for fid in ids], "total": total}
+
+    def choose_screening(self, film_ids: list[str], revision: str, replace: str | None) -> dict:
+        with _session(write=True) as session:
+            state = Hall(session)
+            if not state.settings.enabled:
+                raise AchievementError("achievement_unavailable")
+            previous = state.published[0].get(personal_key(film_ids))
+            if previous:
+                return {"id": previous.id}
+            if state.revision != revision or state.blocked:
+                raise AchievementError("suggestion_changed")
+            if any(fid not in state.available or not state.available[fid].matched for fid in film_ids):
+                raise AchievementError("achievement_unavailable")
+            # The saved key intentionally stays stable across canonical merges.
+            # A retry with the surviving Film IDs must still open the original pin.
+            selected = set(film_ids)
+            for key, item in state.index.screenings.items():
+                if item.topic.kind == "personal" and item.topic.available.keys() == selected:
+                    return {"id": state.published[0][key].id}
+            roster = personal_roster(session, film_ids)
+            lists = resolve_screenings(session, {roster.key: roster}, state.available, state.watched)
+            return self._choose(state, lists[roster.key].topic, replace, lists)
 
     def suggestions(self, limit: int, offset: int) -> dict:
         with _session() as session:
@@ -473,9 +608,10 @@ class LibraryAchievementService:
             topics = state.selection.suggestions if state.settings.enabled and not state.blocked else []
             items = []
             for t in topics[offset:offset + limit]:
-                done = t.count >= t.goal
-                items.append({"id": state.suggestion_id(t.key), "kind": t.kind, "label": t.label,
-                              "count": t.count, "goal": t.goal, "initial_size": t.size,
+                done = t.done(t.goal)
+                items.append({"id": state.suggestion_id(t.key), "kind": t.kind, "label": t.label, **state.name(t),
+                              "count": t.count, "goal": t.goal, "initial_size": t.size, "unlocked": done,
+                              "covered": sorted(t.covered) if t.kind == "signature" else [],
                               "examples": list(t.watched)[:3] if done else t.next_ids[:3]})
             _attach_examples(session, items)
             return {"items": items, "total": len(topics), "revision": state.revision}
@@ -493,20 +629,24 @@ class LibraryAchievementService:
             topic = next((t for t in state.selection.suggestions if state.suggestion_id(t.key) == suggestion), None)
             if not topic:
                 raise AchievementError("suggestion_not_found", 404)
-            done = topic.count >= topic.goal
-            active = {b["id"] for b in state.playable if b["id"] in state.entries}
-            if replace is not None:
-                if done or replace not in active:
-                    raise AchievementError("replacement_unavailable")
-                state.shelve(state.entries[replace], True)
-            elif not done and len(active) >= 6:
-                raise AchievementError("achievement_slots_full")
-            entry = new_entry(state.profile, topic, "chosen")
-            session.add(entry)
-            if done:
-                state.record(entry.id, "history")
-            state.invalidate()
-            return {"id": entry.id}
+            return self._choose(state, topic, replace, state.index.screenings)
+
+    @staticmethod
+    def _choose(state: Hall, topic: Topic, replace: str | None, screenings: dict[str, Screening]) -> dict:
+        done = topic.done(topic.goal)
+        active = {b["id"] for b in state.playable if b["id"] in state.entries}
+        if replace is not None:
+            if done or replace not in active:
+                raise AchievementError("replacement_unavailable")
+            state.shelve(state.entries[replace], True)
+        elif not done and len(active) >= 6:
+            raise AchievementError("achievement_slots_full")
+        entry = new_entry(state.profile, topic, "chosen")
+        publish(state.session, [entry], screenings)
+        if done:
+            state.record(entry.id, "history")
+        state.invalidate()
+        return {"id": entry.id}
 
     def directors(self, query: str, limit: int, offset: int) -> dict:
         with _session() as session:
@@ -555,13 +695,14 @@ class LibraryAchievementService:
             plan = state.selection
             entries = [new_entry(state.profile, t, "automatic") for t in plan.active]
             entries.extend(new_entry(state.profile, t, "history") for t in plan.history)
+            screenings = state.index.screenings
             reached = [(e.id, e.shelved) for e in [*state.entries.values(), *entries]
-                       if e.id not in state.personal_awards and state.topic(e).count >= e.goal]
+                       if e.id not in state.personal_awards and state.topic(e).done(e.goal)]
         with _session(write=True) as session:
             state = Hall(session)
             if not state.pending_sync or state.revision != revision:
                 return False
-            session.add_all(entries)
+            publish(session, entries, screenings)
             for key, silent in reached:
                 state.record(key, "history", silent=silent)
             state.settings.published_revision = revision

@@ -108,7 +108,8 @@ export default function WorkflowRuntimeStatus() {
     // own events, so a completed reconciliation should not reload existing posters.
     const refreshPublished = () => {
       const catalog = API.achievements();
-      void mutate(key => typeof key === "string" && (key === catalog || key.startsWith(catalog + "/suggestions?")));
+      void mutate(key => typeof key === "string" && (key === catalog ||
+        key.startsWith(catalog + "/suggestions?") || key.startsWith(catalog + "/screenings?")));
     };
 
     const scheduleRefresh = () => {

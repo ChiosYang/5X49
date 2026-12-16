@@ -10,13 +10,13 @@ import { StateMessage } from "@/components/ui/Feedback";
 import { useFilmViewings } from "@/hooks/useFilm";
 import { Link } from "@/i18n/routing";
 import { API } from "@/lib/api";
-import { viewingLabel, type Artwork, type Badge, type BadgeFilm, type BadgePage, type Catalog } from "@/lib/achievements";
+import { progressGap, viewingLabel, type Artwork, type Badge, type BadgeFilm, type BadgePage, type Catalog } from "@/lib/achievements";
 import { collectionHref } from "@/lib/collections";
 import { formatExploreFacetLabel } from "@/lib/explore";
 import { rememberFilmReturn } from "@/lib/navigation-context";
 import type { HallActions } from "./Achievements";
 import { BadgeArt } from "./BadgeArt";
-import { useBadgeText } from "./badgeText";
+import { useBadgeText, useTasteText } from "./badgeText";
 import styles from "./achievements.module.css";
 
 function Rating({ value }: { value: number | null }) {
@@ -111,7 +111,7 @@ function MemoryDialog({ items, current, setCurrent }: {
   </Dialog>;
 }
 
-function usePosterMemory(items: BadgeFilm[]) {
+export function usePosterMemory(items: BadgeFilm[]) {
   const [selected, setSelected] = useState<string>();
   // Keep the open record bound to its Film when a backdated entry reorders the wall.
   useEffect(() => {
@@ -141,7 +141,8 @@ export function FeaturedPosters({ badge, catalog }: { badge: Badge; catalog: Cat
   // Use just the featured collection. Graph endpoints and locked hints stay in their own detail views.
   const count = badge.hidden || badge.id === "A11" ? 0 : (earned ? badge.film_count : badge.candidate_count) ?? 0;
   const { data, error, isLoading } = useSWR<BadgePage>(
-    count ? API.achievementFilms(badge.id, earned ? "earned" : "next", 3, 0, "", earned, catalog.items.some(b => b.kind)) : null,
+    count ? API.achievementFilms(badge.id, earned ? "earned" : "next", 3, 0, "", earned,
+      catalog.has_preferences || catalog.items.some(b => b.kind)) : null,
     { revalidateOnFocus: true }
   );
   const films = data?.items ?? [];
@@ -182,12 +183,14 @@ function Regions({ film, badge }: { film: BadgeFilm; badge: Badge }) {
 export default function PosterWall({ badge, query, navigate, catalog }: Pick<HallActions, "query" | "navigate" | "catalog"> & { badge: Badge }) {
   const t = useTranslations("Achievements");
   const locale = useLocale();
+  const taste = useTasteText();
   const choosing = query.show === "next";
+  const byDecade = badge.kind === "eras" || badge.kind === "signature";
   const gap = !badge.unlocked && !!badge.candidate_count;
   const limit = query.show === "summary" ? (gap ? 4 : 5) : choosing ? 3 : 20;
   const { data, error, mutate } = useSWR<BadgePage>(
     API.achievementFilms(badge.id, choosing ? "next" : "earned", limit, query.offset, query.country,
-      query.show === "summary", catalog.items.some(b => b.kind), badge.kind === "eras" ? query.decade : ""),
+      query.show === "summary", catalog.has_preferences || catalog.items.some(b => b.kind), byDecade ? query.decade : ""),
     { revalidateOnFocus: true }
   );
   const { openMemory, dialog } = usePosterMemory(data?.items ?? []);
@@ -196,18 +199,20 @@ export default function PosterWall({ badge, query, navigate, catalog }: Pick<Hal
     {error ? <button className="focus-ring underline" onClick={() => void mutate()}>{t("loadError")}</button> : t("loading")}
   </StateMessage>;
   const slot = gap && query.show === "summary";
-  const missing = Math.max(0, (badge.goal ?? 0) - (badge.count ?? 0));
+  const { films: missing, eras } = progressGap(badge);
+  const left = eras ? (missing ? t("curated.eraAndFilms", { films: missing, eras }) : t("curated.eraOnly", { count: eras }))
+    : t(badge.kind === "eras" ? "libraryPins.remainingEras" : badge.id === "A06" ? "countriesLeft" : "remaining", { count: missing });
   const toDetail = () => navigate({ show: "summary", offset: 0 });
   const browse = badge.director ? collectionHref({ kind: "director", key: badge.director.id }) : "/explore";
   return (
     <section className={styles.wall} aria-label={t(choosing ? "choose" : "watched")}>
       <div className={styles.titleRow}>
         <h3>{t(choosing ? "choose" : badge.id === "A12" ? "rewatch" : "watched")}
-          {badge.kind === "eras" && query.decade && " · " + formatExploreFacetLabel("decade", query.decade, query.decade, locale)}</h3>
+          {byDecade && query.decade && " · " + formatExploreFacetLabel("decade", query.decade, query.decade, locale)}</h3>
         {query.show !== "summary" ? <button onClick={toDetail} className={`focus-ring ${styles.textButton}`}>{t("detail")}</button>
-          : <span className={styles.hint}>{badge.unlocked ? t("watchOrder") :
-            t(badge.kind === "eras" ? "libraryPins.remainingEras" : badge.id === "A06" ? "countriesLeft" : "remaining", { count: missing })}</span>}
+          : <span className={styles.hint}>{badge.unlocked ? t("watchOrder") : left}</span>}
       </div>
+      {choosing && !!eras && <p className={styles.hint}>{left}</p>}
       {!choosing && (query.country || Object.keys(data.regions).length > 1) && (
         <select className={`focus-ring mb-4 ${styles.select}`} aria-label={t("filterCountry")} value={query.country}
           onChange={e => navigate({ show: "earned", country: e.target.value, offset: 0 })}>
@@ -225,6 +230,7 @@ export default function PosterWall({ badge, query, navigate, catalog }: Pick<Hal
             <Poster film={film} />
             <span className={styles.caption}>{film.title} <ArrowUpRight size={16} /></span>
             <AlsoAdvances film={film} catalog={catalog} />
+            {film.preference && <span className={styles.also}>{taste(film.preference)}</span>}
             <Regions film={film} badge={badge} />
           </Link> :
           <button key={film.film_id} id={`film-link-${film.film_id}`} className={`focus-ring ${styles.ticket}`}

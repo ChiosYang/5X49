@@ -1,13 +1,18 @@
 import { useId } from "react";
 import type { LibraryKind } from "@/lib/achievements";
 
-// The same five enamel dies are used from the tiny diary title to the zoomed atlas.
+// Shared enamel finishes from the tiny diary title to the zoomed atlas.
 const palettes = {
   director: [["#bc5346", "#661922"], ["#509990", "#113e45"]],
   country: [["#37a88e", "#0a454c"], ["#4892b5", "#164264"]],
   genre: [["#a366a9", "#452554"], ["#d0564f", "#681c35"]],
   decade: [["#e28b43", "#8b3625"], ["#649bbb", "#15465e"]],
   eras: [["#488baf", "#233361"], ["#b2749f", "#552f67"]],
+  series: [["#ba5559", "#451829"], ["#4c9eae", "#142e4f"]],
+  showcase: [["#6487ba", "#2e305a"], ["#997dc1", "#412960"]],
+  personal: [["#d5787e", "#702b4b"], ["#51b3a7", "#155759"]],
+  combo: [["#3fb2aa", "#12545f"], ["#d57f53", "#813c35"]],
+  signature: [["#9282da", "#35275e"], ["#799bd4", "#1b3066"]],
 };
 
 const flare = "M0 -9 Q1 -2 8 0 Q1 1 0 9 Q-1 1 -8 0 Q-1 -2 0 -9Z";
@@ -109,6 +114,55 @@ export function LibraryPin({ kind, variant = 0, label }: { kind: LibraryKind; va
         <path d={film} stroke={enamel} strokeWidth="20" strokeDasharray="29 4"/>
         <path d={flare} transform="translate(79 79) scale(2.65)" fill={pearl} stroke={rim} strokeWidth=".8"/>
         <path d={flare} transform="translate(38 73)" fill={pearl}/><path d={flare} transform="translate(119 111)" fill={pearl}/>
+      </g>}
+      {kind === "series" && <g>
+        {[0, 1, 2].map(i => <g key={i} transform={`translate(${(i - 1) * 44} ${i === 1 ? 0 : 20})`}>
+          <path d="M60 111V36L80 15L100 36V111L80 120Z" fill={enamel} {...outline}/>
+          <path d="M66 103V39L80 24L94 39V103Z" fill={face} stroke={pearl} strokeWidth="1.6"/>
+          <path d="M66 103L76 58H84L94 103Z" fill={enamel}/>
+          <path d={flare} transform="translate(80 52) scale(1.5)" fill={pearl}/>
+          <path d="M69 90H91M68 97H92" stroke={pearl} strokeWidth="1.6"/>
+        </g>)}
+        <path d="M40 112L80 104L120 112L105 126L80 144L55 126Z" fill={face} {...outline}/>
+        {[-9,0,9].map(x => <path key={x} d="M80 114V130" transform={`translate(${x} 0)`} stroke="#f9e4be" strokeWidth="4"/>)}
+      </g>}
+      {kind === "showcase" && <g>
+        <path d="M14 136V60L35 48V36L58 23H102L125 36V48L146 60V136Z" fill={enamel} {...outline}/>
+        <path d="M25 135V81Q80 8 135 81V135Z" fill={face} stroke={rim} strokeWidth="3"/>
+        <path d="M26 82Q80 32 134 82Q110 95 80 74Q50 95 26 82Z" fill={enamel} stroke={rim} strokeWidth="2"/>
+        <path d="M80 77L45 129H115Z" fill={enamel}/><path d={flare} transform="translate(80 101) scale(2)" fill={pearl}/>
+        {[0,1].map(i => <g key={i} transform={i ? "translate(160 0) scale(-1 1)" : ""}>
+          <path d="M25 82H57Q54 103 35 110L52 134H25Z" fill={enamel} stroke={rim} strokeWidth="2"/>
+          <path d="M28 108L40 110M45 86L33 104M31 115L37 130" stroke={pearl} strokeWidth="2"/>
+        </g>)}
+        <path d={flare} transform="translate(80 33) scale(1.8)" fill={pearl}/>
+        <path d="M9 131H151V140H9Z" fill={face} {...outline}/>
+      </g>}
+      {kind === "personal" && <g transform="translate(0 -4)">
+        {[-25,25,0].map(angle => <g key={angle} transform={`rotate(${angle} 80 119)`}>
+          <path d="M45 27H115V51Q103 58 115 65V137H45V65Q57 58 45 51Z" fill={angle ? face : enamel} {...outline}/>
+          <path d="M51 58H109M53 119H106" stroke={pearl} strokeDasharray="4 4" strokeWidth="2"/>
+          <path d="M58 43H102" stroke={rim} strokeWidth="6"/>
+          <path d="M80 108Q58 94 58 81C58 67 73 66 80 76C87 66 102 67 102 81Q102 94 80 108Z" fill={pearl}/>
+        </g>)}
+      </g>}
+      {kind === "combo" && <g transform="rotate(-9 80 80)">
+        <path d="M7 80L59 18L111 80L59 142Z" fill={enamel} {...outline}/>
+        <path d="M49 80L101 18L153 80L101 142Z" fill={face} {...outline}/>
+        <path d="M49 80L80 43L111 80L80 117Z" fill={paint("lens")} stroke={pearl} strokeWidth="3"/>
+        <path d="M25 80L56 43M104 117L135 80" stroke={pearl} strokeWidth="6" strokeDasharray="6 5"/>
+        <path d={flare} transform="translate(80 80) scale(2.4)" fill={pearl}/>
+        <path d={flare} transform="translate(44 86)" fill={pearl}/><path d={flare} transform="translate(116 74)" fill={pearl}/>
+      </g>}
+      {kind === "signature" && <g>
+        <path d="M18 54L80 10L142 54L122 124L80 149L38 124Z" fill={enamel} {...outline}/>
+        <path d="M28 59L80 21L132 59L115 117L80 139L45 117Z" fill={face} stroke={rim} strokeWidth="2"/>
+        {[-2,-1,0,1,2].map(i => <path key={i} d={flare} fill={pearl}
+          transform={`translate(${80 + 18 * i} ${42 + 7 * Math.abs(i)}) scale(${i ? .9 : 1.7})`}/>)}
+        <path d="M8 66L80 59L152 66V105L80 112L8 105Z" fill={enamel} {...outline}/>
+        <path d="M13 71L80 65L147 71V100L80 106L13 100Z" fill={face}/>
+        <text x="80" y="98" fill={pearl} textAnchor="middle" fontFamily="Georgia,serif" fontSize="38" fontWeight="700">5×49</text>
+        <path d="M62 117L80 128L98 117" stroke={rim} strokeWidth="3"/>
       </g>}
     </svg>
   );
