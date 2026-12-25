@@ -2,9 +2,19 @@ const API_BASE_URL = "/api";
 const HALL = `${API_BASE_URL}/profile/v2/achievements`;
 
 const segment = (value: string) => encodeURIComponent(value);
+const preEncodedSegment = (value: string) => {
+  try {
+    const decoded = decodeURIComponent(value);
+    if (decoded === "." || decoded === "..") return encodeURIComponent(value);
+    return encodeURIComponent(decoded);
+  } catch {
+    return encodeURIComponent(value);
+  }
+};
 const mediaPath = (path: string) => {
   const normalized = path.startsWith("/") ? path : `/${path}`;
-  return normalized.split("/").map(segment).join("/");
+  const encode = normalized.startsWith("/media/_roots/") ? preEncodedSegment : segment;
+  return normalized.split("/").map(encode).join("/");
 };
 
 export const API = {

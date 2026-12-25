@@ -22,6 +22,11 @@ services:
       - MEDIA_DIR=/media
       - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-http://localhost:5549}
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     healthcheck:
       test: ["CMD", "python", "-c", "import requests; requests.get('http://localhost:8000/health', timeout=5).raise_for_status()"]
       interval: 30s
@@ -38,6 +43,11 @@ services:
     depends_on:
       - backend
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
 volumes:
   backend_data:
