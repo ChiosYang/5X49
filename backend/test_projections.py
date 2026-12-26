@@ -7,6 +7,7 @@ from contextlib import closing, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
+from sqlalchemy import event
 from sqlmodel import Session, create_engine, delete, select
 
 import app.database as database
@@ -45,6 +46,7 @@ from app.services.structured_metadata_sync import structured_metadata_synchroniz
 from app.services.projections import (
     PROJECTION_VERSIONS,
     ProjectionUnavailable,
+    ProjectionVerificationError,
     projection_coordinator,
     projection_reader,
 )
@@ -161,6 +163,40 @@ class ProjectionTests(unittest.TestCase):
             projection_coordinator.refresh_states(session)
             session.flush()
             self.assertEqual(projection_coordinator.verify_session(session)["status"], "passed")
+
+    def test_verification_releases_payloads_and_checks_the_last_batch(self):
+        self._seed("Batch verification")
+        with Session(self.engine) as session:
+            template = session.exec(select(ExploreFacetReadModel)).first().model_dump()
+            for index in range(200):
+                row = ExploreFacetReadModel(**{**template, "facet_key": f"test-{index:03}"})
+                row.source_hash = projection_coordinator._expected_hash(row)
+                session.add(row)
+            session.flush()
+            projection_coordinator.refresh_states(session)
+            session.commit()
+
+        with Session(self.engine) as session:
+            sizes = []
+            keys = []
+
+            @event.listens_for(session, "loaded_as_persistent")
+            def record_batch(active, row):
+                if isinstance(row, ExploreFacetReadModel):
+                    sizes.append(len(active.identity_map))
+                    keys.append((row.dimension, row.facet_key, row.film_id))
+
+            report = projection_coordinator.verify_session(session)
+            self.assertEqual(len(keys), report["checks"]["explore_facets"]["row_count"])
+            self.assertGreaterEqual(len(keys), 200)
+            self.assertLess(max(sizes), len(keys))
+            # Corrupt only the last payload. The stored row hash and overall
+            # digest still agree, so this requires checking the row itself.
+            last = session.get(ExploreFacetReadModel, keys[-1])
+            last.payload = {"unexpected": True}
+            session.flush()
+            with self.assertRaisesRegex(ProjectionVerificationError, "explore_facets row hash mismatch"):
+                projection_coordinator.verify_session(session)
 
     def test_cli_rebuild_repairs_corrupt_projection_even_when_startup_would_fail(self):
         film_id = self._seed("Repair")

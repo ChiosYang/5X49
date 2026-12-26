@@ -366,21 +366,25 @@ class ProjectionCoordinator:
             raise ProjectionVerificationError("projection state is missing or stale")
         checks: dict[str, dict[str, Any]] = {}
         for name, model in _TABLES.items():
-            rows = session.exec(select(model)).all()
-            for row in rows:
+            # Startup checks every projection. Retain only IDs and hashes for
+            # the digest, releasing large decoded payloads between batches.
+            pairs = []
+            for row in session.exec(select(model).execution_options(yield_per=32)):
                 expected = self._expected_hash(row)
                 if expected != row.source_hash:
                     raise ProjectionVerificationError(f"{name} row hash mismatch")
                 payload = getattr(row, "payload", None)
                 if payload is not None:
                     self._validate_public_payload(payload)
-            digest = _hash(sorted((self._row_id(row), row.source_hash) for row in rows))
+                pairs.append((self._row_id(row), row.source_hash))
+            pairs.sort()
+            digest = _hash(pairs)
             state = session.get(ProjectionState, name)
-            if state is None or state.row_count != len(rows) or state.digest != digest:
+            if state is None or state.row_count != len(pairs) or state.digest != digest:
                 raise ProjectionVerificationError(f"{name} projection digest mismatch")
             checks[name] = {
                 "status": "passed",
-                "row_count": len(rows),
+                "row_count": len(pairs),
                 "digest": digest[:16],
                 "version": state.projection_version,
             }
