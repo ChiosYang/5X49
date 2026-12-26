@@ -76,6 +76,25 @@ test.describe('desktop with a mouse', () => {
     await capture(page, `library-ui-${width}x1080.png`);
   });
 
+  test('moving away closes the inspector after marking a film watched or unwatched', async ({ page }) => {
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await page.goto('/en/library');
+    const media = page.locator('.library-card-media').first();
+    const inspector = media.locator('.library-card-inspector');
+    const title = page.locator('.library-card-title').first();
+    for (const [action, saved] of [['Mark Watched', 'Mark Unwatched'], ['Mark Unwatched', 'Mark Watched']]) {
+      await media.locator('a').hover();
+      await expect(inspector).toHaveCSS('opacity', '1');
+      await inspector.getByRole('button', { name: action, exact: true }).click();
+      await expect(inspector.getByRole('button', { name: saved, exact: true })).toBeVisible();
+      await page.mouse.move(0, 0);
+      await expect(inspector).toBeHidden();
+      await expect(media.locator('.library-card-overlay')).toBeHidden();
+      await expect(title).toHaveCSS('opacity', '1');
+      await expect(title).toHaveCSS('pointer-events', 'auto');
+    }
+  });
+
   test('historic hover panel, safe adjacent actions, focus reveal and Escape', async ({ page, request }) => {
     await page.setViewportSize({ width: 1920, height: 1080 });
     await page.goto('/en/library');
@@ -108,6 +127,8 @@ test.describe('desktop with a mouse', () => {
     await firstLink.focus();
     await expect(inspector).toBeVisible();
     await page.keyboard.press('Tab');
+    await firstLink.hover();
+    await page.mouse.move(0, 0); // Pointer exit must preserve keyboard focus.
     await expect(inspector.getByRole('button').first()).toBeFocused();
     await expect(inspector).toHaveCSS('opacity', '1');
     await capture(page, 'library-ui-focus.png');

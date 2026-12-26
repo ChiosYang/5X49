@@ -381,6 +381,11 @@ export default function LibraryMovieCard({ movie, priority = false, readOnly = f
         <div className={`${readOnly ? "" : "library-card-media group"} relative aspect-video w-full bg-surface-raised`}
           data-actions-open={actionsOpen} data-actions-dismissed={actionsDismissed} data-touch-control={touchControl}
           onPointerEnter={() => setActionsDismissed(false)}
+          onPointerLeave={(event) => {
+            if (touchControl || event.pointerType === "touch") return;
+            // Release click focus so :focus-within only keeps keyboard actions open.
+            event.currentTarget.querySelector<HTMLButtonElement>("button:focus:not(:focus-visible)")?.blur();
+          }}
           onFocusCapture={(event) => {
             if (!event.currentTarget.contains(event.relatedTarget)) setActionsDismissed(false);
           }}
