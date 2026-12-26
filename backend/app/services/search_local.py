@@ -24,15 +24,32 @@ class LocalSearch:
         self.engine = engine
         self.executor = SearchPlanExecutor(engine)
 
+    @staticmethod
+    def _visible_search_ids():
+        # Test visibility on matches so a miss only scans the narrow search
+        # table, without walking every full library card first.
+        film, search = LibraryFilmReadModel, FilmSearchReadModel
+        visible = select(film.film_id).where(film.film_id == search.film_id, film.visible.is_(True))
+        return select(search.film_id).where(visible.exists())
+
+    def _exact_title_ids(self, text):
+        term = normalize_metadata_text(text)
+        return self._visible_search_ids().where(
+            FilmSearchReadModel.exact_titles.contains("\n" + term + "\n", autoescape=True))
+
     def reference_candidates(self, title):
-        term = normalize_metadata_text(keyword_text(title))
+        matches = self._exact_title_ids(keyword_text(title)).order_by(FilmSearchReadModel.film_id).limit(9)
         with Session(self.engine) as session:
-            rows = session.exec(select(LibraryFilmReadModel).join(FilmSearchReadModel,
-                FilmSearchReadModel.film_id == LibraryFilmReadModel.film_id).where(
-                LibraryFilmReadModel.visible.is_(True), FilmSearchReadModel.exact_titles.contains(
-                    "\n" + term + "\n", autoescape=True)).order_by(LibraryFilmReadModel.film_id).limit(9)).all()
-            return [{"key": row.film_id, "label": row.payload.get("title", ""),
-                     "year": row.release_year} for row in rows]
+            film = LibraryFilmReadModel
+            rows = session.exec(select(film.film_id, film.payload, film.release_year).where(
+                film.film_id.in_(matches)).order_by(film.film_id))
+            return [{"key": key, "label": payload.get("title", ""), "year": year}
+                    for key, payload, year in rows]
+
+    def has_literal_identity(self, text):
+        with Session(self.engine) as session:
+            exact = session.exec(self._exact_title_ids(text).limit(1)).first()
+            return bool(exact) or AskService._people(session, text, exact_only=True)[1]
 
     def has_keyword_matches(self, text):
         """Existing literal projection evidence, not inferred semantic relevance."""
@@ -40,9 +57,7 @@ class LocalSearch:
         if not term or len(term) > 200:
             return False
         with Session(self.engine) as session:
-            return session.exec(select(FilmSearchReadModel.film_id).join(LibraryFilmReadModel,
-                FilmSearchReadModel.film_id == LibraryFilmReadModel.film_id).where(
-                LibraryFilmReadModel.visible.is_(True),
+            return session.exec(self._visible_search_ids().where(
                 FilmSearchReadModel.search_text.contains(term, autoescape=True)).limit(1)).first() is not None
 
     def known_literal(self, text):
@@ -59,12 +74,15 @@ class LocalSearch:
     def title_mentions(self, text):
         """Literal aliases only; no fuzzy match or name-based identity merge."""
         with Session(self.engine) as session:
-            rows = session.exec(select(FilmSearchReadModel).join(LibraryFilmReadModel,
+            rows = session.exec(select(FilmSearchReadModel.exact_titles).join(LibraryFilmReadModel,
                 FilmSearchReadModel.film_id == LibraryFilmReadModel.film_id).where(
-                LibraryFilmReadModel.visible.is_(True))).all()
-            aliases = {alias for row in rows for alias in row.exact_titles.split("\n") if alias}
+                LibraryFilmReadModel.visible.is_(True)))
+            aliases = {alias for titles in rows for alias in titles.split("\n") if 0 < len(alias) <= len(text)}
         matches = []
+        ascii_text = text.lower() if text.isascii() else None
         for alias in aliases:
+            if ascii_text is not None and alias.isascii() and alias.lower() not in ascii_text:
+                continue
             boundary = (r"(?<!\w)" + re.escape(alias) + r"(?!\w)") if alias.isascii() else re.escape(alias)
             for match in re.finditer(boundary, text, re.I):
                 matches.append({"title": text[match.start():match.end()], "start": match.start(), "end": match.end()})
@@ -120,6 +138,7 @@ class LocalSearch:
 
     def summaries(self, ids):
         with Session(self.engine) as session:
-            rows = session.exec(select(LibraryFilmReadModel).where(LibraryFilmReadModel.visible.is_(True),
-                LibraryFilmReadModel.film_id.in_(ids))).all()
-            return {row.film_id: row.payload for row in rows}
+            film = LibraryFilmReadModel
+            rows = session.exec(select(film.film_id, film.payload).where(film.visible.is_(True),
+                film.film_id.in_(ids)))
+            return {key: payload for key, payload in rows}

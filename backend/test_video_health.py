@@ -171,6 +171,34 @@ class HealthTests(unittest.TestCase):
         self.service.queue_all(); self.service.discover()
         self.assertEqual(self.rows()[0].attempts, 1)
 
+    def test_badge_reuses_only_unchanged_counts_and_tracks_receipts_and_roots(self):
+        self.add()
+        row = self.queued()
+        self.engine.dispose()  # Start the two consecutive polls on one physical connection.
+        status = video_health_views.status()
+        self.assertEqual(status["counts"]["queued"], 1)
+        status["counts"]["queued"] = 99
+        self.service.reason = "waiting_idle"
+        with patch.object(video_health_views, "_evidence", side_effect=AssertionError("Unexpected full read")):
+            again = video_health_views.status()
+        self.assertEqual((again["counts"]["queued"], again["reason"]), (1, "waiting_idle"))
+
+        # An external writer must invalidate the existing reader's cache.
+        with self.engine.connect(), self.engine.begin() as writer:
+            writer.exec_driver_sql(
+                "UPDATE video_health SET status='abnormal', notified=1 WHERE id=?", (row.id,))
+        for _ in range(2):
+            summary = video_health_views.status()
+            self.assertEqual((summary["counts"]["abnormal"], summary["unread"]), (1, 1))
+        self.assertEqual(video_health_views.records()[0]["id"], row.id)
+        self.assertTrue(video_health_views.records()[0]["unread"])
+        with self.engine.begin() as writer:
+            writer.exec_driver_sql("UPDATE video_health SET acknowledged=1 WHERE id=?", (row.id,))
+        self.assertEqual(video_health_views.status()["unread"], 0)
+        settings.set_media_dirs([])
+        self.assertEqual(video_health_views.status()["total"], 0)
+        self.assertEqual(video_health_views.records(), [])
+
     def test_scan_version_change_invalidates_previous_pass_without_bulk_stat(self):
         path, row = self.inspect()
         path.write_bytes(path.read_bytes() + b"changed")

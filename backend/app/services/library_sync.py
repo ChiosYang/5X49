@@ -1,3 +1,4 @@
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import Lock
@@ -190,7 +191,7 @@ class LibrarySyncService:
         if not folder.exists() or not folder.is_dir():
             return None
 
-        scanner = NFOScanner(media_root or str(folder.parent), video_probe_cache=self._video_probe_cache())
+        scanner = NFOScanner(media_root or str(folder.parent), video_probe_cache=self._video_probe_cache(folder))
         self._progress(ctx, "inspect", "Inspecting media folder")
         locator = None
         if library_item_id:
@@ -264,7 +265,7 @@ class LibrarySyncService:
         if ctx is not None and hasattr(ctx, "raise_if_cancelled"):
             ctx.raise_if_cancelled()
 
-    def _video_probe_cache(self) -> dict[str, dict]:
+    def _video_probe_cache(self, folder: Path | None = None) -> dict[str, dict]:
         # The same primary edition and first live video as the operation context,
         # without constructing the canonical film, profile, credits and artwork.
         primary = LibraryFilmReadModel
@@ -286,6 +287,13 @@ class LibrarySyncService:
             .select_from(primary).join(MediaAsset, MediaAsset.id == first_video)
             .where(primary.visible.is_(True)).order_by(primary.film_id)
         )
+        if folder is not None:
+            # A single-folder watcher job should not load the stream metadata
+            # for the entire library. Keep the same primary/first-video rules.
+            prefix = os.path.join(os.path.abspath(folder), "")
+            owners = select(MediaAsset.library_item_id).where(
+                MediaAsset.asset_kind == "video", MediaAsset.locator.startswith(prefix, autoescape=True))
+            statement = statement.where(primary.primary_item_id.in_(owners))
         with Session(database.engine) as session:
             return {row["media_path"]: dict(row) for row in session.execute(statement).mappings() if row["media_path"]}
 

@@ -48,6 +48,11 @@ class SynopsisRankingTests(unittest.TestCase):
         self.assertEqual(rank_synopses("想看因为送错午饭而成为朋友的故事", [("film", overview)]),
                          [("film", source)])
 
+    def test_shared_terms_do_not_transfer_phrase_evidence_to_a_different_passage(self):
+        rows = [("fragments", "自行经过后才行车。"), ("phrase", "他骑着自行车。")]
+        for order in (rows, reversed(rows)):
+            self.assertEqual(rank_synopses("自行车", order), [rows[1]])
+
 
 class LocalPlotRouteTests(unittest.TestCase):
     _seed_library = fixture.ExploreQueryTests._seed_library

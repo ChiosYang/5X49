@@ -1,6 +1,7 @@
 import logging
 from typing import Optional
 
+from sqlalchemy import and_, case, func
 from sqlmodel import Session, select
 
 from app.database import engine
@@ -9,6 +10,35 @@ from app.models import EventRecord
 
 
 logger = logging.getLogger("event_store")
+
+
+def _activity_query():
+    # Each join uses a primary or unique key. Preserve events after deletion,
+    # and read just the snapshot ID rather than its private before/after data.
+    owner = func.coalesce(
+        case((EventRecord.aggregate_type == "film", EventRecord.aggregate_id)),
+        LibraryItem.film_id, AnalysisRun.film_id, Viewing.film_id, Assertion.subject_entity_id,
+    )
+    # A non-film assertion subject must not become a film link.
+    film_id = case((EventRecord.aggregate_type == "assertion", Film.id), else_=owner)
+    statement = select(
+        EventRecord.__table__, film_id.label("film_id"), Film.canonical_title.label("display_title"),
+        OperationSnapshot.id.label("operation_snapshot_id"),
+    ).select_from(EventRecord)
+    for kind, model in (("library_item", LibraryItem), ("analysis_run", AnalysisRun),
+                        ("viewing", Viewing), ("assertion", Assertion)):
+        statement = statement.outerjoin(model, and_(
+            EventRecord.aggregate_type == kind, EventRecord.aggregate_id != "",
+            model.id == EventRecord.aggregate_id,
+        ))
+    return (
+        statement.outerjoin(Film, Film.id == func.nullif(owner, ""))
+        .outerjoin(OperationSnapshot, OperationSnapshot.event_id == EventRecord.id)
+        .order_by(EventRecord.occurred_at.desc(), EventRecord.id.desc())
+    )
+
+
+_ACTIVITY_QUERY = _activity_query()
 
 
 class EventStore:
@@ -95,7 +125,7 @@ class EventStore:
         limit: int = 100,
     ) -> list[dict]:
         limit = max(1, min(limit, 500))
-        statement = select(EventRecord)
+        statement = _ACTIVITY_QUERY
         if aggregate_type:
             statement = statement.where(EventRecord.aggregate_type == aggregate_type)
         if aggregate_id:
@@ -106,50 +136,8 @@ class EventStore:
             statement = statement.where(EventRecord.command_id == command_id)
         if correlation_id:
             statement = statement.where(EventRecord.correlation_id == correlation_id)
-        statement = statement.order_by(EventRecord.occurred_at.desc(), EventRecord.id.desc()).limit(limit)
-
-        with Session(engine) as session:
-            events = session.exec(statement).all()
-            snapshots = {
-                snapshot.event_id: snapshot.id
-                for snapshot in session.exec(
-                    select(OperationSnapshot).where(
-                        OperationSnapshot.event_id.in_([event.id for event in events])
-                    )
-                ).all()
-            } if events else {}
-            return [
-                {
-                    **event.model_dump(),
-                    **self._display_context(session, event),
-                    "operation_snapshot_id": snapshots.get(event.id),
-                }
-                for event in events
-            ]
-
-    @staticmethod
-    def _display_context(session: Session, event: EventRecord) -> dict:
-        film_id: str | None = None
-        if event.aggregate_type == "film":
-            film_id = event.aggregate_id
-        elif event.aggregate_type == "library_item" and event.aggregate_id:
-            item = session.get(LibraryItem, event.aggregate_id)
-            film_id = item.film_id if item else None
-        elif event.aggregate_type == "analysis_run" and event.aggregate_id:
-            run = session.get(AnalysisRun, event.aggregate_id)
-            film_id = run.film_id if run else None
-        elif event.aggregate_type == "viewing" and event.aggregate_id:
-            viewing = session.get(Viewing, event.aggregate_id)
-            film_id = viewing.film_id if viewing else None
-        elif event.aggregate_type == "assertion" and event.aggregate_id:
-            assertion = session.get(Assertion, event.aggregate_id)
-            if assertion and session.get(Film, assertion.subject_entity_id):
-                film_id = assertion.subject_entity_id
-        film = session.get(Film, film_id) if film_id else None
-        return {
-            "film_id": film_id,
-            "display_title": film.canonical_title if film else None,
-        }
+        with engine.connect() as connection:
+            return [dict(row) for row in connection.execute(statement.limit(limit)).mappings()]
 
 
 event_store = EventStore()

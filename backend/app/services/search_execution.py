@@ -1,8 +1,6 @@
 """Resolve literal identities locally and execute complete v2 plans in SQLite."""
 from __future__ import annotations
 
-import json
-
 from sqlalchemy import case, func
 from sqlmodel import Session, select
 
@@ -11,7 +9,6 @@ from app.contracts.bound_search_plan import SearchPlan
 from app.services import ask as ask_module
 from app.services.ask import AskError
 from app.services.explore_query import ExploreQueryService, EXPLORE_VISIBILITY_POLICY, EXPLORE_PROJECTION_VERSION
-from app.services.projections import ProjectionReader
 from app.services.structured_metadata_vocab import STRUCTURED_METADATA_VOCABULARY as vocabulary
 
 
@@ -119,7 +116,6 @@ class SearchPlanExecutor:
         positive = {"genre": [], "country": [], "person": [], "decade": []}
         with Session(self._engine()) as session:
             ExploreQueryService._require(session)
-            ProjectionReader._require(session, "library")
             # Positive alternatives are OR within a dimension; all dimensions,
             # each person/role and each exclusion combine with AND.
             for dimension in ("genre", "country"):
@@ -178,27 +174,28 @@ class SearchPlanExecutor:
                     .join_from(film, library, film.film_id == library.film_id).where(*conditions))
                 ranked = rank_synopses(plot_text, texts)
                 ids = [key for key, _ in ranked]
-                summaries = {row.film_id: row.payload for row in session.exec(select(library)
+                summaries = {key: payload for key, payload in session.exec(select(library.film_id, library.payload)
                     .join(film, film.film_id == library.film_id).where(*conditions, library.film_id.in_(ids)))}
                 # SQLite readers can see a refresh between these two SELECTs.
                 return {**result, "status": "plot", "plan": None, "plot_matches": [
                     {"film": summaries[key], "excerpt": excerpt} for key, excerpt in ranked
                     if key in summaries and excerpt in (summaries[key].get("overview") or "")]}
-            base = select(film).join(library, film.film_id == library.film_id).where(*conditions)
+            base = select(film.film_id, library.payload).join_from(film, library,
+                film.film_id == library.film_id).where(*conditions)
             if _ids_limit is not None:
-                ids = session.exec(base.with_only_columns(film.film_id).order_by(
+                ids = session.scalars(base.with_only_columns(film.film_id).order_by(
                     film.film_id).limit(_ids_limit + 1)).all()
                 if len(ids) > _ids_limit:
                     raise AskError("search_candidate_limit", 422)
                 return {**result, "eligible_ids": ids}
-            total = session.exec(select(func.count()).select_from(base.subquery())).one()
+            total = session.exec(select(func.count()).select_from(
+                base.with_only_columns(film.film_id).subquery())).one()
             limit = 40
             offset = min(offset, max(0, (total - 1) // limit * limit))
             value = film.release_year if plan.sort == "year" else film.sort_title
             rows = session.exec(base.order_by(value.is_(None), value.desc() if plan.direction == "desc" else value.asc(),
                 film.sort_title, film.film_id).limit(limit).offset(offset)).all()
-            ids = [row.film_id for row in rows]
-            summaries = {row.film_id: row.payload for row in session.exec(select(library).where(library.film_id.in_(ids))).all()}
+            ids = [key for key, _ in rows]
             matches = ExploreQueryService()._matched_facts(session, ids, positive)
         result["results"] = {"visibility_policy": EXPLORE_VISIBILITY_POLICY, "strict": True,
             "projection_version": EXPLORE_PROJECTION_VERSION, "projection_versions": ExploreQueryService._projection_versions(),
@@ -206,8 +203,7 @@ class SearchPlanExecutor:
             "filters": [{"dimension": c["dimension"], "key": c["key"], "label": c["label"]}
                 for c in result["constraints"] if c["dimension"] in positive and not c.get("exclude")],
             "unresolved_filters": [], "language_coverage": language_coverage, "items": [
-                {"film": json.loads(json.dumps(summaries[row.film_id], ensure_ascii=False)),
-                 "matched_facts": matches.get(row.film_id, [])} for row in rows],
+                {"film": payload, "matched_facts": matches.get(key, [])} for key, payload in rows],
             "total": total, "limit": limit, "offset": offset,
             "next_offset": offset + len(rows) if offset + len(rows) < total else None}
         return result

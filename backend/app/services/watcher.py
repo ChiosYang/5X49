@@ -88,13 +88,13 @@ class _RootWatcher:
             self._pending_folders = {}
             self._snapshot = {}
             self._path_types = {}
+            # Event mode builds both indexes in _watch_directories before
+            # registering its watches. Do not walk every root twice at startup.
             if mode == "polling":
                 try:
                     self._snapshot = self._build_snapshot(target_dir)
                 except (OSError, ValueError):
                     self._snapshot = {}
-            else:
-                self._path_types = self._build_path_type_index(target_dir)
 
             self._status.update({
                 "running": True,
@@ -191,32 +191,31 @@ class _RootWatcher:
         safe_path(root_abs, root_abs)
         while pending:
             directory, ancestor_has_movie = pending.pop()
-            child_ancestor_has_movie = ancestor_has_movie
+            child_ancestor_has_movie: bool | None = ancestor_has_movie
             if directory != root_abs and not child_ancestor_has_movie:
-                child_ancestor_has_movie = _folder_has_movie_content(directory, root_abs)
+                # Most film directories have no children. Only re-open one for
+                # extras classification if we encounter a real subdirectory.
+                child_ancestor_has_movie = None
             with _open_safe_scandir(directory, root_abs) as entries:
                 for entry in entries:
                     if entry.name.startswith('.'):
                         continue
                     path = directory / entry.name
+                    is_directory = entry.is_dir(follow_symlinks=False)
+                    if not is_directory and path.suffix.lower() not in self.tracked_extensions:
+                        continue
                     if is_link(path):
                         continue
                     safe_path(path, root_abs)
-                    is_directory = entry.is_dir(follow_symlinks=False)
                     if is_directory:
+                        if child_ancestor_has_movie is None:
+                            child_ancestor_has_movie = _folder_has_movie_content(directory, root_abs)
                         if is_extras_directory(path, root_abs, ancestor_has_movie=child_ancestor_has_movie):
                             continue
                         pending.append((path, child_ancestor_has_movie))
-                    if is_directory or path.suffix.lower() in self.tracked_extensions:
-                        stat = entry.stat(follow_symlinks=False)
-                        snapshot[str(path)] = (stat.st_mtime, stat.st_size, is_directory)
+                    stat = entry.stat(follow_symlinks=False)
+                    snapshot[str(path)] = (stat.st_mtime, stat.st_size, is_directory)
         return snapshot
-
-    def _build_path_type_index(self, media_dir: Path) -> dict[str, bool]:
-        try:
-            return {path: value[2] for path, value in self._build_snapshot(media_dir).items()}
-        except (OSError, ValueError):
-            return {}
 
     def _watch_directories(self, media_dir: Path):
         self._indexed_at = time.time()
@@ -387,7 +386,7 @@ class _RootWatcher:
         try:
             root = configured_root(Path(folder))
             for path in Path(folder).iterdir():
-                if not is_link(path) and safe_path(path, root).is_file() and path.suffix.lower() in self.video_extensions:
+                if path.suffix.lower() in self.video_extensions and not is_link(path) and safe_path(path, root).is_file():
                     if path.stat().st_mtime > cutoff:
                         return True
         except (OSError, ValueError):

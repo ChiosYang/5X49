@@ -20,6 +20,74 @@ test.beforeEach(async ({ context }) => {
 const cards = (page: Page) => page.locator('.library-card-title');
 const href = '/en/library?q=Archive&sort=duration&dir=asc&year_min=1990';
 
+test.describe('desktop scroll batches', () => {
+  test.use({ hasTouch: false, viewport: { width: 1440, height: 900 } });
+  test('a slow overlapping batch is requested once and its actions work on first focus and hover', async ({ page }) => {
+    // Isolate scrolling from the independent event-stream reconciliation.
+    await page.route('**/api/library/events', route => route.fulfill({ status: 204 }));
+    const detailRequests: string[] = [];
+    page.on('request', request => {
+      const url = new URL(request.url());
+      if (url.pathname.includes('/library/film_')) detailRequests.push(url.pathname);
+    });
+    let requests = 0;
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    await page.route(url => url.pathname === '/api/library/films/page' && url.searchParams.get('offset') === '40', async route => {
+      requests++;
+      await gate;
+      await route.continue();
+    });
+    await page.goto(href);
+    await expect(page.getByRole('slider')).toBeVisible();
+    const media = page.locator('.library-card-media');
+    const top = (await media.first().boundingBox())!.y;
+    const pitch = (await media.nth(4).boundingBox())!.y - top;
+    try {
+      await page.evaluate(y => window.scrollTo(0, y), top + 6 * pitch);
+      await expect.poll(() => requests).toBe(1);
+      await page.evaluate(y => window.scrollTo(0, y), top + 16 * pitch);
+      await expect(cards(page).filter({ hasText: 'Archive 080' })).toHaveCount(1);
+    } finally { release(); }
+    const card = (title: string) => media.filter({ has: page.getByRole('link', { name: title, exact: true }) });
+    const focused = card('Archive 068');
+    await focused.getByRole('link').focus();
+    await page.keyboard.press('Tab');
+    await expect(focused.getByRole('button', { name: 'Mark Watched' })).toBeFocused();
+    await page.keyboard.press('Escape');
+    const hovered = card('Archive 069');
+    await hovered.getByRole('link').hover();
+    await expect(hovered.getByRole('button', { name: 'Favorite' })).toBeVisible();
+    expect(requests).toBe(1);
+    expect(detailRequests).toEqual([]);
+  });
+
+  test('a rapid jump back does not lose an already loaded batch', async ({ page }) => {
+    await page.route('**/api/library/events', route => route.fulfill({ status: 204 }));
+    await page.goto(href);
+    const media = page.locator('.library-card-media');
+    const top = (await media.first().boundingBox())!.y;
+    const pitch = (await media.nth(4).boundingBox())!.y - top;
+    const jump = (row: number) => page.evaluate(y => window.scrollTo(0, y), top + row * pitch);
+    await jump(13);
+    const target = cards(page).filter({ hasText: 'Archive 052' });
+    await expect(target).toBeInViewport();
+    const distant = page.waitForResponse(response => {
+      const url = new URL(response.url());
+      return url.pathname === '/api/library/films/page' && url.searchParams.get('offset') === '160';
+    });
+    await jump(43);
+    await distant;
+    await jump(13);
+    await expect(target).toBeInViewport();
+    await expect(cards(page).filter({ hasText: 'Archive 172' })).toHaveCount(0);
+    await target.focus();
+    await expect(target).toBeFocused();
+    // Next also mounts a route announcer with role="alert".
+    await expect(page.getByRole('button', { name: 'Retry loading films', exact: true })).toHaveCount(0);
+  });
+});
+
 test('drag jumps directly to a distant batch, restores detail and releases offscreen cards', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const offsets = new Set<number>();
@@ -109,5 +177,8 @@ test('scroll prefetch respects filters, retries locally and collapses in the mob
   await index.press('End');
   await expect(cards(page).last()).toHaveText(/Archive 200/);
   await expect(cards(page).last()).toBeInViewport();
+  const lastCard = page.locator('.library-card-media').last();
+  await lastCard.locator('button[id^="film-link-"]').tap();
+  await expect(lastCard.getByRole('link', { name: 'View film details' })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
 });

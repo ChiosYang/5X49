@@ -372,6 +372,7 @@ class CanonicalRuntimeWriter:
         session: Session,
         film_id: str,
         *,
+        profile_id: str | None = None,
         watched: bool | None = None,
         watched_at: str | None = None,
         rating: int | None = None,
@@ -382,7 +383,7 @@ class CanonicalRuntimeWriter:
         fields_set = fields_set or set()
         if session.get(Film, film_id) is None:
             return None
-        profile_id = self.local_profile_id(session)
+        profile_id = profile_id or self.local_profile_id(session)
         now = utc_now_iso()
 
         profile_state = session.get(FilmProfileState, (profile_id, film_id))
@@ -408,21 +409,25 @@ class CanonicalRuntimeWriter:
         if profile_state is not None:
             session.add(profile_state)
 
-        manual_viewing = session.exec(
-            select(Viewing)
-            .where(Viewing.profile_id == profile_id)
-            .where(Viewing.film_id == film_id)
-            .where(Viewing.source == "manual")
-            .where(Viewing.source_record_id == film_id)
-            .order_by(Viewing.updated_at.desc(), Viewing.id.desc())
-        ).first()
+        remove_manual = "watched" in fields_set and watched is False
+        mark_manual = watched is True or ("watched_at" in fields_set and watched_at is not None)
+        manual_viewing = None
+        if remove_manual or mark_manual:
+            manual_viewing = session.exec(
+                select(Viewing)
+                .where(Viewing.profile_id == profile_id)
+                .where(Viewing.film_id == film_id)
+                .where(Viewing.source == "manual")
+                .where(Viewing.source_record_id == film_id)
+                .order_by(Viewing.updated_at.desc(), Viewing.id.desc())
+            ).first()
 
-        if "watched" in fields_set and watched is False:
+        if remove_manual:
             if manual_viewing is not None and manual_viewing.deleted_at is None:
                 manual_viewing.deleted_at = now
                 manual_viewing.updated_at = now
                 session.add(manual_viewing)
-        elif watched is True or ("watched_at" in fields_set and watched_at is not None):
+        elif mark_manual:
             if manual_viewing is None:
                 manual_viewing = Viewing(
                     id=f"view_{uuid4().hex}",
@@ -471,6 +476,15 @@ class CanonicalRuntimeWriter:
             ),
             None,
         )
+        return self.profile_state_view(film_id, profile_state, confirmed, manual is not None)
+
+    @staticmethod
+    def profile_state_view(
+        film_id: str,
+        profile_state: FilmProfileState | None,
+        confirmed: Viewing | None,
+        manual_watched: bool,
+    ) -> dict[str, Any]:
         updated_values = [
             value
             for value in (
@@ -482,7 +496,7 @@ class CanonicalRuntimeWriter:
         return {
             "film_id": film_id,
             "watched": confirmed is not None,
-            "manual_watched": manual is not None,
+            "manual_watched": manual_watched,
             "watched_at": confirmed.watched_at if confirmed else None,
             "rating": profile_state.rating if profile_state else None,
             "favorite": bool(profile_state.favorite) if profile_state else False,

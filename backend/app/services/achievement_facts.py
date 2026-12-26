@@ -4,7 +4,8 @@ from __future__ import annotations
 from collections import Counter
 from urllib.parse import quote, unquote
 
-from sqlalchemy import case, func, or_
+from pydantic_core import from_json
+from sqlalchemy import String, case, func, or_, type_coerce
 from sqlmodel import Session, select
 
 from app.canonical_models import (
@@ -20,7 +21,11 @@ from app.services.projections import projection_reader
 def watched_films(session: Session, profile_id: str) -> dict[str, FilmFacts]:
     projection_reader._require(session, "cinema_dna")
     films = {}
-    for row in session.exec(select(DNA.payload).where(DNA.profile_id == profile_id)):
+    # Read the JSON text for the whole profile without retaining decoded rows
+    # in the ORM result buffer or interning titles and IDs between requests.
+    payloads = select(type_coerce(DNA.payload, String)).where(DNA.profile_id == profile_id)
+    for raw in session.exec(payloads.execution_options(yield_per=64)):
+        row = from_json(raw, cache_strings=False)
         film = FilmFacts(row["film_id"], row["year"], row["viewing_count"], title=row["title"],
                          rating=row.get("rating"))
         for fact in row["facts"]:

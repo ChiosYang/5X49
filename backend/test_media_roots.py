@@ -116,6 +116,33 @@ class MediaRootsTests(unittest.TestCase):
         self.assertEqual(len(set(urls)), 2)
         self.assertEqual({self.client.get(url).content for url in urls}, {b'A', b'B'})
 
+    def test_artwork_listing_is_per_scan_and_preserves_priority_and_link_checks(self):
+        video = self.movie(self.a, 'Shelf/Film.mkv', 130)
+        folder = video.parent
+        scanner = NFOScanner(str(self.a))
+        def artwork():
+            with patch('app.services.scanner.artwork_cache.generate', return_value=None):
+                film = scanner.scan_folder_editions_observed(folder, video_path=str(video.resolve()))[0].film
+            return tuple(Path(film[key]).name if film[key] else None for key in ('poster_local', 'backdrop_local'))
+
+        with patch.object(scanner, '_safe_file', wraps=scanner._safe_file) as checked:
+            self.assertEqual(artwork(), (None, None))
+            self.assertEqual({call.args[0].suffix for call in checked.call_args_list}, {'.mkv', '.nfo'})
+        for name in ('poster.jpg', 'thumb.webp', 'fanart.png'):
+            (folder / name).write_bytes(b'image')
+        self.assertEqual(artwork(), ('poster.jpg', 'fanart.png'))
+        for name in ('Z-poster.jpg', 'A-poster.jpg', 'B-poster.png', 'Film-poster.webp'):
+            (folder / name).write_bytes(b'image')
+        self.assertEqual(artwork(), ('Film-poster.webp', 'fanart.png'))
+        original = Path.is_symlink
+        with patch.object(Path, 'is_symlink', lambda path: path == folder / 'Film-poster.webp' or original(path)):
+            self.assertEqual(artwork(), ('A-poster.jpg', 'fanart.png'))
+        (folder / 'Film-poster.webp').unlink()
+        (folder / 'fanart.png').unlink()
+        self.assertEqual(artwork(), ('A-poster.jpg', 'thumb.webp'))
+        self.movie(folder, 'Z.mp4', 131)
+        self.assertEqual(artwork(), ('poster.jpg', 'thumb.webp'))
+
     def test_offline_second_root_never_falls_back_to_same_named_first_folder(self):
         from app.services.metadata.scraper import metadata_scraper
         self.movie(self.a, 'Same/Film.mkv', 124)
@@ -291,6 +318,66 @@ class MediaRootsTests(unittest.TestCase):
             with self.assertRaises(ValueError): actors.scan_folder({'path_ref': reference}, Mock())
             with self.assertRaises(ValueError): actors.reconcile_library({'media_root_ref': reference}, Mock())
         with self.assertRaises(ValueError): actors.reconcile_library({'root_ids':[root_id(self.b)]}, Mock())
+
+    def test_event_watcher_builds_indexes_once_and_queues_the_initial_files(self):
+        movie = self.movie(self.a, 'event/Movie.mkv', 120)
+        watcher = _RootWatcher()
+        with (
+            patch('app.services.watcher.get_watch_mode', return_value='events'),
+            patch('app.services.watcher.watch'),
+            patch('app.services.watcher.threading.Thread'),
+            patch.object(watcher, '_build_snapshot', wraps=watcher._build_snapshot) as build,
+        ):
+            self.assertEqual(watcher.start(str(self.a))['mode'], 'events')
+            build.assert_not_called()
+            directories = watcher._watch_directories(self.a)
+            build.assert_called_once_with(self.a)
+        self.assertIn(movie.parent, directories)
+        self.assertIs(watcher._path_types[str(movie)], False)
+        self.assertIn(str(movie.parent), watcher._pending_folders)
+
+    def test_folder_probe_cache_is_scoped_and_treats_wildcards_literally(self):
+        selected = self.movie(self.a, '50%_off/Movie.mkv', 121)
+        other = self.movie(self.a, '50extra_off/Movie.mkv', 122)
+        self.service.reconcile()
+        all_probes = self.service._video_probe_cache()
+        self.assertIn(str(other), all_probes)
+        self.assertEqual(self.service._video_probe_cache(selected.parent),
+                         {str(selected): all_probes[str(selected)]})
+
+    def test_leaf_scans_skip_extra_directory_reads_and_still_detect_media_changes(self):
+        video = self.movie(self.a, 'Feature.srt/Film.mkv', 128)
+        folder = video.parent
+        nfo = video.with_suffix('.nfo')
+        subtitle = folder / 'Film.srt'
+        subtitle.write_text('not tracked')
+        watcher = _RootWatcher()
+        scanner = NFOScanner(str(self.a))
+        with (
+            patch('app.services.watcher._folder_has_movie_content') as watch_content,
+            patch('app.services.scanner._folder_has_movie_content') as scan_content,
+            patch('app.services.watcher.safe_path', wraps=safe_path) as checked,
+        ):
+            first = watcher._build_snapshot(self.a)
+            self.assertEqual(set(first), {str(folder), str(video), str(nfo)})
+            self.assertNotIn(subtitle, [call.args[0] for call in checked.call_args_list])
+            self.assertEqual(scanner.scan()[0]['title'], 'Film 128')
+            nfo.write_text('<movie><title>Updated</title></movie>')
+            second = watcher._build_snapshot(self.a)
+            self.assertNotEqual(first[str(nfo)], second[str(nfo)])
+            self.assertEqual(scanner.scan()[0]['title'], 'Updated')
+            self.assertEqual(scanner.errors, [])
+            watch_content.assert_not_called()
+            scan_content.assert_not_called()
+        watcher._handle_snapshot_changes(first, second)
+        self.assertIn(str(folder), watcher._pending_folders)
+        other = self.movie(folder, 'Other.mp4', 129)
+        third = watcher._build_snapshot(self.a)
+        self.assertIn(str(other), third)
+        other.unlink()
+        with patch.object(watcher, '_enqueue_job') as enqueue:
+            watcher._handle_snapshot_changes(third, watcher._build_snapshot(self.a))
+            enqueue.assert_called_once_with('library.mark_path_missing', {'path': str(other)})
 
     def test_permission_failure_preserves_old_polling_snapshot_and_missing_state(self):
         video = self.movie(self.a, 'nested/Film.mkv', 108)

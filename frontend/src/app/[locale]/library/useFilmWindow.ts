@@ -11,48 +11,70 @@ type Batch = { source: LibraryFilmPage; page: LibraryFilmPage | null };
 // client batches. Keep the current cards mounted while their replacements load.
 function useBatches(initial: LibraryFilmPage, params: string, start: number, end: number) {
   const router = useRouter();
-  const [pages, setPages] = useState<Map<number, Batch>>(new Map());
+  const [pages, setPages] = useState(() => new Map<number, Batch>());
+  const cache = useRef(pages);
   const [attempt, setAttempt] = useState(0);
+  const requests = useRef(new Map<number, AbortController>());
   const { limit, total } = initial;
   const first = Math.floor(start / limit) * limit;
-  const cached = useEffectEvent((offset: number) => pages.get(offset));
+  const received = useEffectEvent((offset: number, batch: Batch) => {
+    if (batch.source !== initial || offset < first || offset >= end) return;
+    if (batch.page && (batch.page.total !== total || batch.page.offset !== offset)) {
+      // A concurrent filter mutation or scan may have moved the last page.
+      router.refresh();
+      return;
+    }
+    // A new scroll can arrive before React commits this batch. Base request
+    // and eviction decisions on the latest received data, not the last paint.
+    const next = new Map(cache.current);
+    for (const key of next.keys()) {
+      if (key < first - limit || key >= end + limit) next.delete(key);
+    }
+    cache.current = next.set(offset, batch);
+    setPages(next);
+  });
 
   useEffect(() => {
-    const controller = new AbortController();
-    const { signal } = controller;
+    const pending = requests.current;
+    return () => {
+      for (const controller of pending.values()) controller.abort();
+      pending.clear();
+    };
+  }, [initial, params]);
+
+  useEffect(() => {
+    // A scroll often changes just one edge. Keep requests for overlapping
+    // batches running, even when a slow server has not produced a result yet.
+    const pending = requests.current;
+    for (const [offset, controller] of pending) {
+      if (offset < first || offset >= end) {
+        controller.abort();
+        pending.delete(offset);
+      }
+    }
     const load = async (offset: number) => {
+      const controller = new AbortController();
+      const { signal } = controller;
+      pending.set(offset, controller);
       const query = new URLSearchParams(params);
       query.set("offset", String(offset));
       let page: LibraryFilmPage | null = null;
       try {
-        const response = await fetch(API.libraryFilmPage(query), { signal, cache: "no-store" });
+        const response = await fetch(API.libraryFilmPage(query), { signal, cache: "no-store", priority: "high" });
         if (!response.ok) throw new Error("Film batch unavailable");
-        const data: LibraryFilmPage = await response.json();
-        if (signal.aborted) return;
-        if (data.total !== total || data.offset !== offset) {
-          // A concurrent filter mutation or scan may have moved the last page.
-          router.refresh();
-          return;
-        }
-        page = data;
+        page = await response.json();
       } catch {
-        if (signal.aborted) return;
+        // Publish a retryable failure only for a still-visible batch.
       }
-      const batch = { source: initial, page };
-      setPages(previous => {
-        const next = new Map(previous);
-        for (const key of next.keys()) {
-          if (key < first - limit || key >= end + limit) next.delete(key);
-        }
-        return next.set(offset, batch);
-      });
+      if (signal.aborted) return;
+      pending.delete(offset);
+      received(offset, { source: initial, page });
     };
     for (let offset = first; offset < end; offset += limit) {
-      const batch = cached(offset);
-      if (offset !== initial.offset && !(batch?.source === initial && batch.page)) void load(offset);
+      const batch = cache.current.get(offset);
+      if (offset !== initial.offset && !pending.has(offset) && !(batch?.source === initial && batch.page)) void load(offset);
     }
-    return () => controller.abort();
-  }, [initial, params, first, end, limit, total, attempt, router]);
+  }, [initial, params, first, end, limit, attempt]);
 
   const at = (index: number) => {
     const offset = index - index % limit;
@@ -64,6 +86,16 @@ function useBatches(initial: LibraryFilmPage, params: string, start: number, end
   return { at, failed, retry: () => setAttempt(n => n + 1) };
 }
 
+function gridMetrics(node: HTMLDivElement, width: number) {
+  const styles = getComputedStyle(node);
+  const columns = styles.gridTemplateColumns.split(" ").length;
+  const cell = (width - (columns - 1) * parseFloat(styles.columnGap)) / columns;
+  // Unmounted rows reserve one landscape image, the title and the grid gap.
+  // Mounted rows use natural heights for wrapping titles and touch inspectors.
+  const gap = parseFloat(styles.rowGap);
+  return { width, columns, pitch: cell * 9 / 16 + 46 + gap, gap };
+}
+
 export function useFilmWindow(grid: RefObject<HTMLDivElement | null>, initial: LibraryFilmPage, params: string) {
   const { total, limit, offset } = initial;
   const [range, setRange] = useState({ start: offset, end: offset + initial.items.length, before: 0, after: 0, minHeight: 0, ready: false });
@@ -73,16 +105,13 @@ export function useFilmWindow(grid: RefObject<HTMLDivElement | null>, initial: L
   useLayoutEffect(() => {
     const node = grid.current!;
     let frame = 0;
+    let metrics: ReturnType<typeof gridMetrics> | undefined;
     const measure = () => {
+      frame = 0;
       const rect = node.getBoundingClientRect();
       if (!rect.width) return;
-      const styles = getComputedStyle(node);
-      const columns = styles.gridTemplateColumns.split(" ").length;
-      const width = (rect.width - (columns - 1) * parseFloat(styles.columnGap)) / columns;
-      // Unmounted rows reserve one landscape image, the title and the grid gap.
-      // Mounted rows use natural heights for wrapping titles and touch inspectors.
-      const gap = parseFloat(styles.rowGap);
-      const pitch = width * 9 / 16 + 46 + gap;
+      if (!metrics || metrics.width !== rect.width) metrics = gridMetrics(node, rect.width);
+      const { columns, gap, pitch } = metrics;
       const top = window.scrollY + rect.top;
       if (!entered.current) {
         entered.current = true;
@@ -100,17 +129,20 @@ export function useFilmWindow(grid: RefObject<HTMLDivElement | null>, initial: L
         ? old : { ...next, ready: true });
     };
     const schedule = () => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(measure);
+      if (!frame) frame = requestAnimationFrame(measure);
     };
-    const observer = new ResizeObserver(schedule);
+    const resize = () => {
+      metrics = undefined;
+      schedule();
+    };
+    const observer = new ResizeObserver(resize);
     observer.observe(node);
-    window.addEventListener("resize", schedule);
+    window.addEventListener("resize", resize);
     window.addEventListener("scroll", schedule);
     measure();
     return () => {
       observer.disconnect();
-      window.removeEventListener("resize", schedule);
+      window.removeEventListener("resize", resize);
       window.removeEventListener("scroll", schedule);
       cancelAnimationFrame(frame);
     };

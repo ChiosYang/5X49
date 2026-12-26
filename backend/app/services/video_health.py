@@ -157,7 +157,7 @@ class VideoHealthService:
             session.commit()
         return {"status": "queued", "batched": True}
 
-    def scoped_receipts(self, statement):
+    def scoped_receipts(self, session, statement):
         """Latest receipts in currently configured, active edition boundaries."""
         receipt = aliased(VideoHealth)
         latest = select(receipt.id).where(receipt.asset_id == VideoHealth.asset_id).order_by(
@@ -166,16 +166,20 @@ class VideoHealthService:
             LibraryItem, LibraryItem.id == MediaAsset.library_item_id).where(
                 VideoHealth.id == latest, MediaAsset.availability_status == "present",
                 LibraryItem.availability_status == "available")
-        prefixes = [str(Path(root)).rstrip('/\\') + os.sep for root in get_media_dirs()]
+        prefixes = [str(Path(root)).rstrip('/\\') + os.sep for root in get_media_dirs(session=session)]
         return statement.where(or_(*(MediaAsset.locator.startswith(prefix, autoescape=True)
                                      for prefix in prefixes))) if prefixes else statement.where(False)
 
     def has_manual_work(self, session):
-        statement = self.scoped_receipts(select(VideoHealth.id)).where(
+        candidates = select(VideoHealth.id).where(
             VideoHealth.priority == 20, VideoHealth.cancel_requested == False,
             or_(VideoHealth.status.in_(["unchecked", "queued", "checking"]),
                 and_(VideoHealth.status == "incomplete", VideoHealth.error_code.in_(RETRYABLE))))
-        return session.exec(statement.limit(1)).first() is not None
+        # Most idle ticks have no manual work at all. Only resolve media roots
+        # and latest receipts when there is a possible match.
+        if session.exec(candidates.limit(1)).first() is None:
+            return False
+        return session.exec(self.scoped_receipts(session, candidates).limit(1)).first() is not None
 
     def recover(self):
         with Session(database.engine) as session:
@@ -285,7 +289,7 @@ class VideoHealthService:
             if due:
                 self.discover(batch=4)
             with Session(database.engine) as session:
-                statement = self.scoped_receipts(select(VideoHealth)).where(VideoHealth.status == "queued")
+                statement = self.scoped_receipts(session, select(VideoHealth)).where(VideoHealth.status == "queued")
                 if not self.config(session)["enabled"] and not self.runtime(session)["manual"]:
                     statement = statement.where(VideoHealth.priority == 20)
                 row = session.exec(statement
@@ -305,7 +309,7 @@ class VideoHealthService:
             base = select(MediaAsset).join(LibraryItem, LibraryItem.id == MediaAsset.library_item_id).where(
                 MediaAsset.asset_kind.in_(["video", "video_part"]), MediaAsset.availability_status == "present",
                 LibraryItem.availability_status == "available")
-            roots = get_media_dirs()
+            roots = get_media_dirs(session=session)
             prefixes = [str(Path(root)).rstrip('/\\') + os.sep for root in roots]
             base = base.where(or_(*(MediaAsset.locator.startswith(prefix, autoescape=True) for prefix in prefixes))) if prefixes else base.where(False)
             recent = session.exec(base.where(MediaAsset.updated_at > state["recent_since"])

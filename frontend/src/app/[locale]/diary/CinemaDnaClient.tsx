@@ -12,6 +12,7 @@ import { Link, useRouter } from "@/i18n/routing";
 import { changeDnaQuery, DNA_DIMENSIONS, dnaHref, parseDnaQuery } from "@/lib/cinema-dna";
 import type { DnaQuery } from "@/lib/cinema-dna";
 import { formatExploreFacetLabel } from "@/lib/explore";
+import { subscribeLibraryEvents } from "@/lib/library-events";
 import type { DnaFacet, DnaMetric } from "@/types/cinema-dna";
 
 const subscribe = () => () => {};
@@ -29,7 +30,6 @@ export default function CinemaDnaClient() {
   const { mutate: refreshContributors } = contributors;
 
   useEffect(() => {
-    const source = new EventSource("/api/library/events");
     let timer: ReturnType<typeof setTimeout> | undefined;
     const refresh = () => {
       clearTimeout(timer);
@@ -39,8 +39,8 @@ export default function CinemaDnaClient() {
         void refreshContributors();
       }, 750);
     };
-    source.addEventListener("library_changed", refresh);
-    return () => { clearTimeout(timer); source.close(); };
+    const unsubscribe = subscribeLibraryEvents([["library_changed", refresh]]);
+    return () => { clearTimeout(timer); unsubscribe(); };
   }, [refreshOverview, refreshFacets, refreshContributors]);
 
   const navigate = (patch: Partial<DnaQuery>) => router.push(dnaHref(changeDnaQuery(query, patch)), { scroll: false });

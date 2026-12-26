@@ -1,6 +1,7 @@
 "use client";
 
 import { shouldRefreshLibraryEvent } from "@/lib/library-interactions";
+import { subscribeLibraryEvents } from "@/lib/library-events";
 import { useLocale } from "next-intl";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef } from "react";
@@ -11,8 +12,6 @@ export default function LibraryEventsRefresher() {
   const refreshTimer = useRef<number | null>(null);
 
   useEffect(() => {
-    const eventSource = new EventSource("/api/library/events");
-
     const scheduleRefresh = () => {
       if (refreshTimer.current) {
         window.clearTimeout(refreshTimer.current);
@@ -35,16 +34,13 @@ export default function LibraryEventsRefresher() {
 
     // Reconcile changes between the server-rendered read and subscription,
     // including updates missed while the stream was reconnecting.
-    eventSource.addEventListener("connected", scheduleRefresh);
-    eventSource.addEventListener("library_changed", handleLibraryChange);
+    const unsubscribe = subscribeLibraryEvents([["library_changed", handleLibraryChange]], scheduleRefresh);
 
     return () => {
       if (refreshTimer.current) {
         window.clearTimeout(refreshTimer.current);
       }
-      eventSource.removeEventListener("connected", scheduleRefresh);
-      eventSource.removeEventListener("library_changed", handleLibraryChange);
-      eventSource.close();
+      unsubscribe();
     };
   }, [router, locale]);
 

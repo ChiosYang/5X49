@@ -1,3 +1,5 @@
+from typing import Any
+
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
@@ -28,7 +30,7 @@ async def get_library_events(request: Request):
     )
 
 
-@router.get("/activity/events")
+@router.get("/activity/events", response_model=Any)
 def get_activity_events(
     aggregate_type: str | None = Query(default=None),
     aggregate_id: str | None = Query(default=None),

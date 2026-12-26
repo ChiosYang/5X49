@@ -13,6 +13,7 @@ import type { WorkflowRunView } from "@/types/movie";
 import { useSettingsScanGuard } from "@/hooks/useSettingsScanGuard";
 import { settingsScanBlocked } from "@/lib/settings-scan-guard";
 import { isLibraryScanWorkflow } from "@/lib/workflow-status";
+import { subscribeLibraryEvents } from "@/lib/library-events";
 import { useSWRConfig } from "swr";
 import { isGlobalGraphCacheKey } from "@/lib/film-graph";
 import { achievementLibraryEvent, refreshAchievements } from "@/lib/achievement-writes";
@@ -102,8 +103,6 @@ export default function WorkflowRuntimeStatus() {
   const hasRecentFailure = workflows.some((workflow) => workflow.status === "failed");
 
   useEffect(() => {
-    const eventSource = new EventSource("/api/library/events");
-
     // Publication changes the selected themes. Film and diary changes have their
     // own events, so a completed reconciliation should not reload existing posters.
     const refreshPublished = () => {
@@ -134,18 +133,16 @@ export default function WorkflowRuntimeStatus() {
       }
     };
 
-    eventSource.addEventListener("library_changed", scheduleRefresh);
-    eventSource.addEventListener("library_changed", achievementLibraryEvent);
-    eventSource.addEventListener("library_achievements_changed", refreshPublished);
-    WORKFLOW_EVENTS.forEach((eventName) => eventSource.addEventListener(eventName, handleWorkflowEvent));
+    const unsubscribe = subscribeLibraryEvents([
+      ["library_changed", scheduleRefresh],
+      ["library_changed", achievementLibraryEvent],
+      ["library_achievements_changed", refreshPublished],
+      ...WORKFLOW_EVENTS.map(name => [name, handleWorkflowEvent] as const),
+    ]);
 
     return () => {
       if (refreshTimer.current) window.clearTimeout(refreshTimer.current);
-      eventSource.removeEventListener("library_changed", scheduleRefresh);
-      eventSource.removeEventListener("library_changed", achievementLibraryEvent);
-      eventSource.removeEventListener("library_achievements_changed", refreshPublished);
-      WORKFLOW_EVENTS.forEach((eventName) => eventSource.removeEventListener(eventName, handleWorkflowEvent));
-      eventSource.close();
+      unsubscribe();
     };
   }, [refreshWorkflows, upsertWorkflow, mutate]);
 

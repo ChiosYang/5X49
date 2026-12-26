@@ -40,6 +40,24 @@ class LibraryFilterTests(unittest.TestCase):
     def titles(self, **query):
         return [item["title"] for item in library_manager.film_page(**query)["items"]]
 
+    def test_pagination_counts_follow_writes_and_payloads_are_independent(self):
+        first = library_manager.film_page(limit=1)
+        first["items"][0]["profile_state"]["favorite"] = False
+        self.assertTrue(library_manager.film_page(limit=1)["items"][0]["profile_state"]["favorite"])
+        self.assertEqual((first["library_total"], first["metadata_reviews"]), (6, 0))
+        with self.engine.connect(), self.engine.begin() as writer:
+            writer.exec_driver_sql("UPDATE library_film_read_model SET visible=0 WHERE film_id=?",
+                                   (self.ids["Range Alpha"],))
+            writer.exec_driver_sql("UPDATE library_film_read_model SET payload="
+                "json_set(payload,'$.primary_item.metadata.scrape_status','needs_review') WHERE film_id=?",
+                (self.ids["Range Beta"],))
+        for _ in range(3):
+            page = library_manager.film_page(metadata_status="needs_review", limit=1, offset=100)
+            self.assertEqual((page["library_total"], page["metadata_reviews"], page["total"]), (5, 1, 1))
+            self.assertEqual(page["items"][0]["title"], "Range Beta")
+        self.assertEqual(library_manager.film_page()["total"], 5)
+        self.assertEqual(library_manager.film_page()["items"], library_manager.list_films())
+
     def test_all_conditions_intersect_before_count_pagination_and_sort(self):
         result = library_manager.film_page(query="RANGE", filter="watched", favorite=True,
             duration_min=90, duration_max=120, year_min=1999, year_max=2001,
@@ -51,6 +69,9 @@ class LibraryFilterTests(unittest.TestCase):
         self.assertEqual(self.titles(filter="favorite"), ["Range Alpha", "Range Beta"])
         self.assertEqual(self.titles(query="%_"), [])
         self.assertEqual(self.titles(query="absent", duration_min=1), [])
+        # An arbitrary offset within the last page is clamped to its start.
+        page = library_manager.film_page(query="Range", limit=4, offset=5)
+        self.assertEqual((page["offset"], page["total"], len(page["items"])), (4, 6, 2))
 
     def test_inclusive_one_sided_ranges_unknowns_and_second_precision(self):
         self.assertEqual(self.titles(duration_min=90, duration_max=90), ["Range Alpha"])

@@ -3,6 +3,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from sqlalchemy import event
 from sqlmodel import Session, create_engine, select
 
 import app.database as database
@@ -10,7 +11,7 @@ import app.services.event_store as event_store_module
 import app.services.library as library_module
 import app.services.user_state as user_state_module
 import app.services.viewings as viewings_module
-from app.canonical_models import Film, LocalProfile, Viewing
+from app.canonical_models import Film, FilmMetadataOverride, LocalProfile, Viewing
 from app.database import configure_sqlite_engine
 from app.migrations.runner import run_migrations
 from app.models import EventRecord
@@ -94,6 +95,26 @@ class DiaryServiceTests(unittest.TestCase):
         filtered = viewing_manager.list_profile(limit=100, offset=0, film_id=self.film_id)
         self.assertEqual(filtered["total"], 3)
 
+    def test_batched_timeline_preserves_off_page_state_and_manual_metadata(self):
+        oldest = viewing_manager.create(self.film_id, None)
+        film_profile_state_manager.upsert(
+            self.film_id, watched=True, watched_at="2024", favorite=True, rating=3,
+            fields_set={"watched", "watched_at", "favorite", "rating"},
+        )
+        viewing_manager.create(self.film_id, "2026-02-20")
+        with Session(self.engine) as session:
+            session.add(FilmMetadataOverride(film_id=self.film_id, values={"title": "Revised", "year": 1999}))
+            session.commit()
+        expected = film_profile_state_manager.get(self.film_id)
+        self.assertEqual(expected["watched_at"], "2026-02-20")
+        self.assertTrue(expected["manual_watched"])
+        page = viewing_manager.list_profile(limit=1, offset=2)
+        self.assertEqual(page["items"], [{
+            "film": {"id": self.film_id, "title": "Revised", "year": 1999, "in_library": True},
+            "viewing": oldest, "profile_state": expected,
+        }])
+        self.assertEqual(viewing_manager.list_profile(view="recent", offset=1)["items"], [])
+
     def test_recent_view_selects_one_per_film_before_pagination(self):
         viewing_manager.create(self.film_id, "2024-01-01")
         latest = viewing_manager.create(self.film_id, "2026-08-31")
@@ -119,6 +140,20 @@ class DiaryServiceTests(unittest.TestCase):
             film["id"] for film in library_manager.list_films() if film["id"] != self.film_id
         )
         second_latest = viewing_manager.create(second_film_id, "2025")
+
+        queries = []
+        def count_reads(_conn, _cursor, statement, *_args):
+            if statement.startswith("SELECT"):
+                queries.append(statement)
+        event.listen(self.engine, "before_cursor_execute", count_reads)
+        try:
+            for view in ("timeline", "recent"):
+                queries.clear()
+                items = viewing_manager.list_profile(view=view)["items"]
+                self.assertEqual(len(items), 4 if view == "timeline" else 2)
+                self.assertLessEqual(len(queries), 4)
+        finally:
+            event.remove(self.engine, "before_cursor_execute", count_reads)
 
         first_page = viewing_manager.list_profile(view="recent", limit=1, offset=0)
         second_page = viewing_manager.list_profile(view="recent", limit=1, offset=1)

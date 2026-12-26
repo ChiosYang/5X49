@@ -36,6 +36,7 @@ from app.migrations.runner import run_migrations
 from app.services.explore_query import explore_query_service
 from app.services.library import library_manager
 from app.services.projections import ProjectionUnavailable, projection_coordinator
+from app.services.read_cache import sqlite_read_version
 
 
 NOW = "2026-09-01T00:00:00+00:00"
@@ -227,15 +228,68 @@ class ExploreQueryTests(unittest.TestCase):
         args = dict(view="unwatched", sort="year", direction="desc", limit=40, offset=0)
         before = explore_query_service.collection("country", "JP", **args)
         self.assertEqual(before["results"]["total"], 1)
+        self.assertEqual(explore_query_service.catalog(query="JP")["items"], [before["collection"]])
         user_state_module.film_profile_state_manager.upsert(self.films["Alpha"], watched=True,
             favorite=True, fields_set={"watched", "favorite"})
         after = explore_query_service.collection("country", "JP", **args)
+        self.assertEqual(explore_query_service.catalog(query="JP")["items"], [after["collection"]])
         self.assertEqual(after["results"]["total"], 0)
         self.assertEqual(after["collection"]["id"], before["collection"]["id"])
         self.assertEqual(after["collection"]["count"], 2)
         self.assertEqual(after["collection"]["unwatched_count"], 0)
         self.assertTrue(all(film["profile_state"]["watched"] for film in after["collection"]["previews"]))
         self.assertTrue(all(film["id"] != self.films["Gamma"] for film in after["collection"]["previews"]))
+
+    def test_catalog_reuses_memberships_across_prefixes_and_tracks_other_writers(self):
+        before = explore_query_service.catalog(query="Japan")
+        self.assertEqual(before["total"], 1)
+        before["items"][0]["previews"][0]["title"] = "mutated response"
+        statements = []
+
+        def record(_connection, _cursor, statement, *_args):
+            statements.append(statement)
+
+        sqlalchemy_event.listen(self.engine, "before_cursor_execute", record)
+        try:
+            same = explore_query_service.catalog(query="日本")
+        finally:
+            sqlalchemy_event.remove(self.engine, "before_cursor_execute", record)
+        self.assertEqual(same["total"], 1)
+        self.assertNotIn("mutated response", str(same))
+        self.assertFalse(any("explore_facet_read_model" in sql for sql in statements))
+
+        # A second physical connection commits a change without touching
+        # projection stamps. Counts stay the same, but labels must be fresh.
+        writer = create_engine(f"sqlite:///{self.database_path}")
+        try:
+            with writer.begin() as connection:
+                facet = ExploreFacetReadModel
+                connection.execute(facet.__table__.update().where(
+                    facet.dimension == "country", facet.facet_key == "JP").values(display_label="Renamed"))
+        finally:
+            writer.dispose()
+        fresh = explore_query_service.catalog(query="Renamed")
+        self.assertEqual([item["key"] for item in fresh["items"]], ["JP"])
+
+    def test_catalog_does_not_retain_oversized_imported_labels(self):
+        oversized = "影" * (128 * 1024 + 1)
+        with self.engine.begin() as connection:
+            connection.exec_driver_sql("UPDATE explore_film_read_model SET sort_title = ?", (oversized,))
+        with Session(self.engine) as session:
+            films, _ = explore_query_service._catalog_snapshot(session)
+            self.assertIn(oversized, [title for title, _ in films.values()])
+            self.assertNotIn(explore_query_module._CATALOG_CACHE, session.connection().info)
+
+    def test_catalog_never_publishes_a_rolled_back_snapshot(self):
+        before = explore_query_service.catalog()
+        self.assertGreater(before["total"], 0)
+        with Session(self.engine) as session:
+            session.exec(delete(ExploreFacetReadModel))
+            self.assertIsNone(sqlite_read_version(session.connection()))
+            _, entries = explore_query_service._catalog_snapshot(session)
+            self.assertEqual(entries, [])
+            session.rollback()
+        self.assertEqual(explore_query_service.catalog(), before)
 
     def test_catalog_empty_sparse_and_conflicted_definitions_fail_closed(self):
         args = dict(view="all", sort="title", direction="asc", limit=40, offset=0)
@@ -423,9 +477,12 @@ class ExploreQueryTests(unittest.TestCase):
         self.assertTrue(result["strict"])
 
     def test_missing_projection_fails_closed(self):
+        explore_query_service.catalog()
         with Session(self.engine) as session:
             session.exec(delete(ProjectionState).where(ProjectionState.name == "explore_facets"))
             session.commit()
+        with self.assertRaises(ProjectionUnavailable):
+            explore_query_service.catalog()
         with self.assertRaises(ProjectionUnavailable):
             explore_query_service.overview()
         with self.assertRaises(ProjectionUnavailable):

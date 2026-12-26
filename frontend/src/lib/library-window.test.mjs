@@ -24,6 +24,15 @@ test("a three-column final row and a shrinking filtered set remain reachable", (
   assert.deepEqual(filmWindow(3,40,4,300,8000,900,48),{start:0,end:3,before:0,after:0,minHeight:252});
 });
 
+test("a narrow grid gets enough lead time in both directions, with a bounded window on jumps", () => {
+  const at = row => filmWindow(500, 40, 1, 300, row * 300, 840, 48);
+  assert.equal(at(0).end, 40);
+  assert.equal(at(26).end, 80);
+  assert.equal(at(51).start, 0);
+  assert.equal(at(54).start, 40);
+  assert.deepEqual([at(493).start, at(493).end], [480, 500]);
+});
+
 test("index follows the backend's duration fallback, title and primary addition month", () => {
   const film = {title:"  电影",runtime_minutes:123,primary_item:{added_at:"2025-11-02",video:{duration_seconds:5460}}};
   assert.equal(indexLabel(film,"title"),"电");

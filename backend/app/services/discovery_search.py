@@ -6,13 +6,11 @@ whole request, and an AI plan must be grounded in the original, not just valid J
 from __future__ import annotations
 
 import re
-from sqlmodel import Session, select
+import unicodedata
 
 from app.contracts.ask import AskPlan, AskQueryRequest, AskResolveRequest
 from app.contracts.discovery_search import DiscoveryQuestion, DiscoveryQuery
 from app.contracts.bound_search_plan import SearchPlan
-from app.canonical_models import FilmSearchReadModel, LibraryFilmReadModel
-from app.contracts.structured_metadata import normalize_metadata_text
 from app.services import ask as ask_module
 from app.services.ask import AskError, ask_service, has_private_input
 from app.services.search_execution import search_plan_executor
@@ -53,18 +51,27 @@ def _term_pattern(term):
     return (r"(?<!\w)" + escaped + r"(?!\w)") if term.isascii() else escaped
 
 
-def _aliases(text, aliases):
-    found = {}
+def _alias_patterns(aliases):
+    # The fixed bilingual vocabulary exceeds re's pattern cache. Keep the
+    # longest-first substitution order, including ties and repeated aliases.
     for term, value in sorted(aliases.items(), key=lambda item: -len(item[0])):
         # Lowercase two-letter ISO codes such as 'in' and 'us' are ordinary words.
         if len(term) == 2 and term.isascii():
-            pattern = r"(?<!\w)" + re.escape(term.upper()) + r"(?!\w)"
-            if re.search(pattern, text):
-                found[value] = value
-                text = re.sub(pattern, " ", text)
-        elif re.search(_term_pattern(term), text, re.IGNORECASE):
+            yield re.compile(_term_pattern(term.upper())), value, value
+        else:
+            yield re.compile(_term_pattern(term), re.IGNORECASE), value, term
+
+
+_COUNTRIES = tuple(_alias_patterns({**vocabulary.country_aliases, **_COUNTRY_WORDS}))
+_GENRES = tuple(_alias_patterns({alias: item.canonical_name for alias, item in vocabulary.genre_aliases.items()}))
+
+
+def _aliases(text, patterns):
+    found = {}
+    for pattern, value, term in patterns:
+        if pattern.search(text):
             found[value] = term
-            text = _replace(text, _term_pattern(term))
+            text = pattern.sub(" ", text)
     return text, found
 
 
@@ -162,14 +169,12 @@ def local_plan(question):
         role = match.group(1).lower()
         values.update(person=name, person_role="director" if role in ("by", "directed by") else "actor" if role == "starring" else "any")
         text = text[:match.start()] + " " + text[match.end():]
-    countries = {**vocabulary.country_aliases, **_COUNTRY_WORDS}
-    text, found = _aliases(text, countries)
+    text, found = _aliases(text, _COUNTRIES)
     if len(found) > 1:
         return values, text, "multiple_values"
     if found:
         values["country"] = next(iter(found))
-    genres = {alias: genre.canonical_name for alias, genre in vocabulary.genre_aliases.items()}
-    text, found = _aliases(text, genres)
+    text, found = _aliases(text, _GENRES)
     if len(found) > 1:
         return values, text, "multiple_values"
     if found:
@@ -225,19 +230,16 @@ class DiscoverySearchService:
         if has_private_input(question):
             raise AskError("ask_private_input", 422)
         from app.services.search_local import LocalSearch
-        literal = LocalSearch(ask_module.engine).literal_request(question)
+        local = LocalSearch(ask_module.engine)
+        literal = local.literal_request(question)
         if literal is not None:
             return literal
-        # A known literal title wins even if it contains condition words or years.
+        # literal_request already checked the complete normalized title and
+        # person. Keep the v1 fallback for command prefixes and normalization
+        # differences, where keyword_text may produce a different identity.
         term = keyword_text(question)
-        if len(term) <= 200:
-            with Session(ask_module.engine) as session:
-                exact = session.exec(select(FilmSearchReadModel.film_id).join(LibraryFilmReadModel,
-                    FilmSearchReadModel.film_id == LibraryFilmReadModel.film_id).where(
-                    LibraryFilmReadModel.visible.is_(True), FilmSearchReadModel.exact_titles.contains(
-                        "\n" + normalize_metadata_text(term) + "\n", autoescape=True)).limit(1)).first()
-                exact_person = ask_module.AskService._people(session, term, exact_only=True)[1] if not exact else False
-            if exact or exact_person:
+        if len(term) <= 200 and (term != question or unicodedata.normalize("NFKC", question).strip() != question):
+            if local.has_literal_identity(term):
                 return self.state("keyword")
         if is_extended_request(question):
             plan, leftover, issue = parse_extended(question)
