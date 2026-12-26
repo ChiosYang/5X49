@@ -1,8 +1,8 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
-import type { FilmProfileState, LibraryFilmPage } from "@/types/movie";
+import type { FilmProfileState, LibraryFilmPage, LibraryFilmSummary } from "@/types/movie";
 import type { LibraryFilterKey, LibrarySortKey } from "@/lib/library-care";
 import { matchesLibraryFilter } from "@/lib/library-interactions";
 import LibraryScrollIndex from "./LibraryScrollIndex";
@@ -19,6 +19,13 @@ export default function LibraryFilmGrid({ initial, params, sort, filter, favorit
   const [overrides, setOverrides] = useState<Record<string, { baseline: string | null | undefined; state: FilmProfileState }>>({});
   const [notice, setNotice] = useState("");
   const noticeRef = useRef<HTMLParagraphElement>(null);
+  const onProfileSaved = useCallback((state: FilmProfileState, film: LibraryFilmSummary) => {
+    setOverrides(current => ({ ...current, [film.id]: { baseline: film.profile_state.updated_at, state } }));
+    if (!matchesLibraryFilter(state, filter, favorite, ratingMin, ratingMax)) {
+      setNotice(t("removedFromFilter", { title: film.title }));
+      requestAnimationFrame(() => noticeRef.current?.focus({ preventScroll: true }));
+    }
+  }, [filter, favorite, ratingMin, ratingMax, t]);
   const seen = new Set<string>();
   return <>
     <p ref={noticeRef} tabIndex={-1} role="status" className="focus-ring mt-5 min-h-6 text-sm text-ink-muted">{notice}</p>
@@ -33,15 +40,11 @@ export default function LibraryFilmGrid({ initial, params, sort, filter, favorit
         if (seen.has(film.id)) return null;
         seen.add(film.id);
         const override = overrides[film.id];
-        const movie = override && override.baseline === film.profile_state.updated_at ? { ...film, profile_state: override.state } : film;
-        if (!matchesLibraryFilter(movie.profile_state, filter, favorite, ratingMin, ratingMax)) return null;
-        return <LibraryMovieCard key={movie.id} movie={movie} priority={index === initial.offset} onProfileSaved={(state) => {
-          setOverrides((current) => ({ ...current, [movie.id]: { baseline: film.profile_state.updated_at, state } }));
-          if (!matchesLibraryFilter(state, filter, favorite, ratingMin, ratingMax)) {
-            setNotice(t("removedFromFilter", { title: movie.title }));
-            requestAnimationFrame(() => noticeRef.current?.focus({ preventScroll: true }));
-          }
-        }} />;
+        const profile = override && override.baseline === film.profile_state.updated_at ? override.state : film.profile_state;
+        if (!matchesLibraryFilter(profile, filter, favorite, ratingMin, ratingMax)) return null;
+        return <LibraryMovieCard key={film.id} movie={film} profile={profile} priority={index === initial.offset}
+          deferInspector={index < initial.offset || index >= initial.offset + initial.items.length}
+          onProfileSaved={onProfileSaved} />;
       })}
     </div>
     {failed && <div className="fixed bottom-6 left-1/2 z-sticky flex -translate-x-1/2 items-center gap-4 bg-surface-raised px-4 py-2 text-sm" role="alert">

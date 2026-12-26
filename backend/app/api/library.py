@@ -1,7 +1,7 @@
 import os
 import hashlib
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field as PydanticField
@@ -51,7 +51,9 @@ def _require_viewing_revision(revision):
             "message": "Reload the Viewing before editing"})
 
 
-@router.get("/library/films")
+# These read models already contain public JSON values. Let FastAPI use its
+# Pydantic JSON serializer without changing the open response schema.
+@router.get("/library/films", response_model=Any)
 def get_library_films(q: str | None = Query(default=None, max_length=200)):
     return library_manager.list_films(query=q)
 
@@ -62,7 +64,7 @@ def get_missing_library_items():
     return {"count": len(items), "items": items}
 
 
-@router.get("/library/films/page")
+@router.get("/library/films/page", response_model=Any)
 def get_library_film_page(
     q: str | None = Query(default=None, max_length=200),
     filter: Literal["all", "watched", "unwatched", "favorite"] = "all",
@@ -90,7 +92,7 @@ def get_library_film_page(
         rating_min=rating_min, rating_max=rating_max, limit=limit, offset=offset, rank_exact=rank_exact)
 
 
-@router.get("/library/films/{film_id}")
+@router.get("/library/films/{film_id}", response_model=Any)
 def get_library_film(film_id: str):
     _validate_id(film_id, "film")
     film = library_manager.get_film(film_id)
@@ -132,7 +134,7 @@ def update_film_profile_state(film_id: str, request: FilmProfileStateUpdate):
     return state
 
 
-@router.get("/profile/viewings")
+@router.get("/profile/viewings", response_model=Any)
 def get_profile_viewings(
     limit: int = Query(default=100, ge=1, le=200),
     offset: int = Query(default=0, ge=0),

@@ -36,6 +36,8 @@ _EXTRA_VIDEO_FILENAME_RE = re.compile(
     r"(?:^|[ ._-])(sample|trailer|teaser|featurette|behind[ ._-]the[ ._-]scenes)$",
     re.I,
 )
+_IMAGE_EXTENSIONS = (".jpg", ".jpeg", ".png", ".webp")
+_SIDECAR_EXTENSIONS = frozenset((".nfo", *_IMAGE_EXTENSIONS))
 _UNAMBIGUOUS_EXTRAS_DIRS = frozenset({
     "behind the scenes",
     "bonus features",
@@ -223,13 +225,14 @@ def is_in_extras_directory(path: Path, media_dir: Path, *, is_directory: bool | 
     parts = rel.parts if is_directory else rel.parts[:-1]
     current = root
     ancestor_has_movie = False
-    for part in parts:
+    for index, part in enumerate(parts):
         current = current / part
         if is_link(current):
             return False
         if is_extras_directory(current, root, ancestor_has_movie=ancestor_has_movie):
             return True
-        if not ancestor_has_movie and _folder_has_movie_content(current, root):
+        # Only a later directory can use this one's movie/collection context.
+        if index + 1 < len(parts) and not ancestor_has_movie and _folder_has_movie_content(current, root):
             ancestor_has_movie = True
     return False
 
@@ -288,7 +291,8 @@ class NFOScanner:
                 folder_movies = self.scan_folder_editions_observed(folder)
                 movies.extend(folder_movies)
                 child_ancestor_has_movie = ancestor_has_movie or (
-                    folder != self.media_dir and _folder_has_movie_content(folder, self.media_dir)
+                    folder != self.media_dir and any(is_dir for _, _, is_dir in children)
+                    and _folder_has_movie_content(folder, self.media_dir)
                 )
                 for _name, path, is_dir in reversed(children):
                     if is_link(path):
@@ -349,9 +353,12 @@ class NFOScanner:
 
         video_file = video_file or self._find_video_file(folder)
 
-        nfo_file = self._find_nfo_file(folder, video_file)
+        # Reuse this directory listing for artwork discovery within this scan
+        # only. Every selected file still passes the live media boundary check.
+        sidecars = [p for p in folder.iterdir() if p.suffix.lower() in _SIDECAR_EXTENSIONS]
+        nfo_file = self._find_nfo_file(folder, video_file, sidecars=sidecars)
         if nfo_file:
-            return self._parse_nfo_observed(nfo_file, folder, video_file=video_file)
+            return self._parse_nfo_observed(nfo_file, folder, video_file=video_file, sidecars=sidecars)
 
         if not video_file:
             return None
@@ -395,7 +402,8 @@ class NFOScanner:
         observed = self._parse_nfo_observed(nfo_path, folder)
         return observed.film if observed else None
 
-    def _parse_nfo_observed(self, nfo_path: Path, folder: Path, *, video_file: Path | None = None) -> Optional[FilmObservation]:
+    def _parse_nfo_observed(self, nfo_path: Path, folder: Path, *, video_file: Path | None = None,
+                            sidecars: list[Path] | None = None) -> Optional[FilmObservation]:
         """Parse one NFO into Film and structured metadata observations."""
         try:
             tree = ET.parse(nfo_path)
@@ -451,8 +459,12 @@ class NFOScanner:
             
             # Image paths (local files)
             folder_name = folder.name
-            poster_local = self._find_image(folder, "-poster", video_file)
-            fanart_local = self._find_image(folder, "-fanart", video_file)
+            if sidecars is None:
+                with _open_safe_scandir(folder.absolute(), self.media_dir) as entries:
+                    sidecars = [folder / entry.name for entry in entries]
+            images = [path for path in sidecars if path.suffix.lower() in _IMAGE_EXTENSIONS]
+            poster_local = self._find_image(folder, "-poster", video_file, images)
+            fanart_local = self._find_image(folder, "-fanart", video_file, images)
             poster_thumb_local = artwork_cache.generate(folder / poster_local, "poster") if poster_local else None
             backdrop_thumb_local = artwork_cache.generate(folder / fanart_local, "backdrop") if fanart_local else None
             
@@ -618,17 +630,20 @@ class NFOScanner:
             self.errors.append({"directory": str(path.parent.relative_to(self.media_dir)), "code": "scan_failed"})
             return False
 
-    def _find_image(self, folder: Path, suffix: str, video_file: Optional[Path] = None) -> Optional[str]:
+    def _find_image(self, folder: Path, suffix: str, video_file: Optional[Path], images: list[Path]) -> Optional[str]:
         """Find an image file with the given suffix (-poster, -fanart, etc.)."""
+        if not images:
+            return None
+        names = {path.name.casefold() for path in images}
         if video_file:
-            for ext in ['.jpg', '.jpeg', '.png', '.webp']:
+            for ext in _IMAGE_EXTENSIONS:
                 preferred = folder / f"{video_file.stem}{suffix}{ext}"
-                if self._safe_file(preferred):
+                if preferred.name.casefold() in names and self._safe_file(preferred):
                     return preferred.name
-        single_video = len(self._find_video_groups(folder)) <= 1
-        for ext in ['.jpg', '.jpeg', '.png', '.webp'] if single_video else []:
-            matches = sorted(folder.glob(f"*{suffix}{ext}"), key=lambda path: path.name.lower())
-            if matches:
+        candidates = [path for path in images if path.stem.lower().endswith(suffix)]
+        if candidates and len(self._find_video_groups(folder)) <= 1:
+            for ext in _IMAGE_EXTENSIONS:
+                matches = sorted((p for p in candidates if p.match(f"*{suffix}{ext}")), key=lambda p: p.name.lower())
                 matches = [p for p in matches if self._safe_file(p)]
                 if matches:
                     return matches[0].name
@@ -638,17 +653,19 @@ class NFOScanner:
             "-fanart": ["fanart", "thumb"],
         }.get(suffix, [])
         for name in fallback_names:
-            for ext in ['.jpg', '.jpeg', '.png', '.webp']:
+            for ext in _IMAGE_EXTENSIONS:
                 image_path = folder / f"{name}{ext}"
-                if self._safe_file(image_path):
+                if image_path.name.casefold() in names and self._safe_file(image_path):
                     return image_path.name
 
         return None
 
-    def _find_nfo_file(self, folder: Path, video_file: Optional[Path]) -> Optional[Path]:
+    def _find_nfo_file(self, folder: Path, video_file: Optional[Path], *,
+                       sidecars: list[Path] | None = None) -> Optional[Path]:
+        paths = sidecars if sidecars is not None else folder.iterdir()
         nfo_files = sorted(
             (
-                p for p in folder.iterdir()
+                p for p in paths
                 if not p.name.startswith(".") and p.suffix.lower() == ".nfo" and self._safe_file(p)
             ),
             key=lambda path: (path.name.casefold(), path.name),

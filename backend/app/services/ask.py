@@ -225,18 +225,19 @@ class AskService:
 
     @staticmethod
     def _people(session: Session, name: str, *, exact_only=False) -> tuple[list[dict], bool]:
-        eligible_people = select(ExploreFacetReadModel.facet_key).where(
-            ExploreFacetReadModel.dimension == "person", ExploreFacetReadModel.eligible.is_(True))
+        eligible = select(ExploreFacetReadModel.facet_key).where(
+            ExploreFacetReadModel.dimension == "person", ExploreFacetReadModel.eligible.is_(True),
+            ExploreFacetReadModel.facet_key == Person.id).exists()
         statement = select(Person).join(GraphEntity, Person.id == GraphEntity.id).where(
-            Person.lifecycle_status == "active", GraphEntity.lifecycle_status == "active",
-            Person.id.in_(eligible_people))
+            Person.lifecycle_status == "active", GraphEntity.lifecycle_status == "active", eligible)
         term = normalize_metadata_text(name)
         aliases = select(PersonAlias.person_id).join(ExternalIdentity, PersonAlias.identity_id == ExternalIdentity.id).where(
             PersonAlias.superseded_at.is_(None), ExternalIdentity.identity_status == "active")
-        exact_rows = session.exec(statement.where(or_(Person.normalized_name == term,
-            Person.id.in_(aliases.where(PersonAlias.normalized_name == term)))).order_by(Person.id).limit(9)).all()
+        exact = statement.where(or_(Person.normalized_name == term,
+            Person.id.in_(aliases.where(PersonAlias.normalized_name == term))))
         if exact_only:
-            return [], bool(exact_rows)
+            return [], session.exec(exact.with_only_columns(Person.id).limit(1)).first() is not None
+        exact_rows = session.exec(exact.order_by(Person.id).limit(9)).all()
         rows = exact_rows or session.exec(statement.where(or_(Person.normalized_name.contains(term, autoescape=True),
             Person.id.in_(aliases.where(PersonAlias.normalized_name.contains(term, autoescape=True)))))
                                          .order_by(Person.normalized_name, Person.id).limit(9)).all()

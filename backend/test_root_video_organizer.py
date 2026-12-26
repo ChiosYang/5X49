@@ -32,6 +32,19 @@ class RootVideoOrganizerTests(unittest.TestCase):
                 with self.assertRaisesRegex(PermissionError, "Cannot read media directory"):
                     organizer.list_root_videos(str(root))
 
+    def test_only_possible_videos_need_per_entry_filesystem_checks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            (root / "Folder").mkdir()
+            (root / "Folder.mkv").mkdir()
+            (root / "Sidecar.srt").touch()
+            (root / "Film.MKV").touch()
+            (root / "Link.mp4").touch()
+            with patch("app.services.metadata.organizer.is_link", side_effect=lambda p: p.name == "Link.mp4") as link:
+                self.assertEqual(RootVideoOrganizer()._videos_in_directory(root), [root / "Film.MKV"])
+            self.assertCountEqual([call.args[0].name for call in link.call_args_list],
+                                  ["Folder.mkv", "Film.MKV", "Link.mp4"])
+
     def test_controlled_manifest_restores_video_and_sidecar_without_public_paths(self):
         with tempfile.TemporaryDirectory() as tmp:
             workspace = Path(tmp)

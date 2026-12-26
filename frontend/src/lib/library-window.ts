@@ -13,8 +13,12 @@ export function indexLabel(film: LibraryFilmSummary, sort: LibrarySortKey) {
 
 // Fetch whole batches but keep each CSS row intact, even at three columns.
 export function filmWindow(total: number, limit: number, columns: number, pitch: number, y: number, height: number, gap: number) {
-  const first = Math.max(0, Math.floor((y - 2 * height) / pitch) * columns);
-  const last = Math.ceil((y + 3 * height) / pitch) * columns;
+  // Two screens can be just a handful of films on a phone. Start the next
+  // batch a little earlier there, without increasing the number of batches
+  // requested at the top of the grid or fetching intermediate pages on jumps.
+  const buffer = Math.max(2 * height, Math.floor(limit / (3 * columns)) * pitch);
+  const first = Math.max(0, Math.floor((y - buffer) / pitch) * columns);
+  const last = Math.ceil((y + height + buffer) / pitch) * columns;
   const from = Math.floor(Math.min(first, Math.max(0, total - columns)) / limit) * limit;
   const to = Math.min(total, Math.max(from + limit, Math.ceil(last / limit) * limit));
   const start = Math.ceil(from / columns) * columns;

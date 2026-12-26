@@ -5,7 +5,7 @@ import asyncio
 import time
 from threading import Event, Lock
 from collections import OrderedDict
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from starlette.concurrency import run_in_threadpool
@@ -126,7 +126,7 @@ async def interpret_discovery(request: DiscoveryQuestion, http_request: Request)
     return await run_in_threadpool(lambda: _discovery_call(lambda: discovery_search_service.interpret(request)))
 
 
-@router.post("/explore/search/plot")
+@router.post("/explore/search/plot", response_model=Any)
 def query_plot(request: AskQuestion):
     search = LocalSearch(ask_module.engine)
     parsed = _discovery_call(lambda: plot_request(request.question, search))
@@ -136,7 +136,7 @@ def query_plot(request: AskQuestion):
     return result if result["status"] == "plot" else search.state("clarify", "incomplete_request")
 
 
-@router.post("/explore/search/query")
+@router.post("/explore/search/query", response_model=Any)
 def query_discovery(request: DiscoveryQuery):
     if request.semantic_snapshot:
         runtime = _discovery_call(_evaluation)
@@ -184,7 +184,9 @@ def get_explore_collections(
     return explore_query_service.collections(view=view, limit=limit)
 
 
-@router.get("/explore/catalog")
+# Large previews and result pages are already public JSON. Use the fast
+# serializer while retaining the existing open response schema.
+@router.get("/explore/catalog", response_model=Any)
 def get_explore_catalog(
     category: Literal["all", "director", "country", "decade"] = "all",
     q: str = Query(default="", max_length=200),
@@ -195,7 +197,7 @@ def get_explore_catalog(
     return explore_query_service.catalog(category=category, query=q, featured=featured, limit=limit, offset=offset)
 
 
-@router.get("/explore/collections/{kind}/{key}")
+@router.get("/explore/collections/{kind}/{key}", response_model=Any)
 def get_explore_collection(
     kind: Literal["director", "person", "country", "decade"],
     key: str,
@@ -213,7 +215,7 @@ def get_explore_collection(
     return result
 
 
-@router.get("/explore/facets/{dimension}")
+@router.get("/explore/facets/{dimension}", response_model=Any)
 def get_explore_facets(
     dimension: Literal["genre", "person", "country", "decade"],
     q: str | None = Query(default=None, max_length=100),
@@ -228,7 +230,7 @@ def get_explore_facets(
     )
 
 
-@router.get("/explore/films")
+@router.get("/explore/films", response_model=Any)
 def get_explore_films(
     genre: list[str] = Query(default=[]),
     person: list[str] = Query(default=[]),

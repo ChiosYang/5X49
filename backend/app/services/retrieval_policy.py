@@ -22,6 +22,7 @@ GENERIC_EN = frozenset("a an the and or of in on with to from at by for as is ar
     "when where can could would should find search show give looking look please "
     "film films movie movies story stories about featuring during into through".split())
 GENERIC_ZH = frozenset(("电影", "影片", "故事", "寻找", "搜索", "推荐", "一部", "一些", "一段", "有关", "关于"))
+_GENERIC_ZH_SPANS = re.compile("|".join(sorted(GENERIC_ZH)))
 FUNCTION_ZH = frozenset("的了与和在中里地于以为并而是个这那们着及后前将把让来去")
 SPLIT = re.compile(r"\b(?:and|while|with|where|under|featuring)\b|[，,;；。]|并且|以及|同时|而且|和|与", re.I)
 
@@ -76,9 +77,11 @@ def features(text):
     """Words + CJK word-like bigrams and weak character fallback, without a model."""
     text = normalize_metadata_text(text)
     counts = Counter("w:" + _stem(w) for w in re.findall(r"[a-z0-9]+", text))
+    if text.isascii():
+        return counts
     # Split generic spans before n-grams: 电影故事 must not create the spurious
     # substantive bridge 影故, or acquire admission through character overlap.
-    cjk_text = re.sub("|".join(sorted(GENERIC_ZH)), " ", text)
+    cjk_text = _GENERIC_ZH_SPANS.sub(" ", text)
     for run in re.findall(r"[\u3400-\u9fff\u3040-\u30ff\uac00-\ud7af]+", cjk_text):
         counts.update("c:" + c for c in run if c not in FUNCTION_ZH)
         counts.update("b:" + run[i:i + 2] for i in range(len(run) - 1)
@@ -157,12 +160,16 @@ class LexicalIndex:
         denominator = sum(self.idf(t) for t in sorted(wanted))
         return sum(self.idf(t) for t in sorted(wanted & actual)) / denominator if denominator else 0.
 
-    def evidence(self, query, key):
-        wanted, actual = features(query), self.terms[key]
+    def bm25(self, wanted, key):
+        actual = self.terms[key]
         normalization = self.policy.k1 * (1 - self.policy.b + self.policy.b *
             self.lengths[key] / self.average_length)
-        value = sum(weight(t) * self.idf(t) * (actual[t] * (self.policy.k1 + 1)) /
-                    (actual[t] + normalization) for t in wanted if actual[t])
+        return sum(weight(t) * self.idf(t) * (actual[t] * (self.policy.k1 + 1)) /
+                   (actual[t] + normalization) for t in wanted if actual[t])
+
+    def evidence(self, query, key):
+        wanted, actual = features(query), self.terms[key]
+        value = self.bm25(wanted, key)
         clauses = [features(part) for part in SPLIT.split(query)]
         clauses = [part for part in clauses if substantive(part)]
         matched = tuple(sorted(substantive(wanted) & set(actual)))

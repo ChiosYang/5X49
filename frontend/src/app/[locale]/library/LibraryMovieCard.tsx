@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import { useSWRConfig } from "swr";
-import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import { memo, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslations } from "next-intl";
 import { ArrowUpRight, Check, Globe2, Loader2, Star } from "lucide-react";
 import { Link, useRouter } from "@/i18n/routing";
@@ -15,20 +15,25 @@ import type { AudioTrack, FilmProfileState, LibraryFilmSummary } from "@/types/m
 import ExternalScoreStrip from "../components/ExternalScoreStrip";
 
 // An additional touchscreen must not disable hover for a primary mouse/trackpad.
-const touchQuery = "(hover: none), (pointer: coarse)";
+let touchQuery: MediaQueryList | undefined;
+function getTouchQuery() {
+  return touchQuery ??= window.matchMedia("(hover: none), (pointer: coarse)");
+}
 function subscribeTouchInput(callback: () => void) {
-  const media = window.matchMedia(touchQuery);
+  const media = getTouchQuery();
   media.addEventListener("change", callback);
   return () => media.removeEventListener("change", callback);
 }
-const getTouchSnapshot = () => window.matchMedia(touchQuery).matches;
+const getTouchSnapshot = () => getTouchQuery().matches;
 const getTouchServerSnapshot = () => false;
 
 interface LibraryMovieCardProps {
   movie: LibraryFilmSummary;
+  profile?: FilmProfileState;
   priority?: boolean;
   readOnly?: boolean;
-  onProfileSaved?: (state: FilmProfileState) => void;
+  deferInspector?: boolean;
+  onProfileSaved?: (state: FilmProfileState, film: LibraryFilmSummary) => void;
 }
 
 type MediaSpecBadge = {
@@ -241,19 +246,21 @@ function getMetadataBadge(movie: LibraryFilmSummary) {
   return "metadataUnmatched";
 }
 
-
-
-export default function LibraryMovieCard({ movie, priority = false, readOnly = false, onProfileSaved }: LibraryMovieCardProps) {
+function LibraryMovieCard({ movie, profile = movie.profile_state, priority = false, readOnly = false,
+  deferInspector = false, onProfileSaved }: LibraryMovieCardProps) {
   const t = useTranslations("Library");
   const { cache } = useSWRConfig();
   const router = useRouter();
   const { trigger, isMutating } = useUpdateFilmProfileState(movie.id);
   const artwork = movie.primary_item.artwork;
   const [localState, setLocalState] = useState<{ baseline: string | null | undefined; state: FilmProfileState } | null>(null);
-  const profileState = localState && localState.baseline === movie.profile_state.updated_at ? localState.state : movie.profile_state;
-  const setProfileState = (state: FilmProfileState) => setLocalState({ baseline: movie.profile_state.updated_at, state });
+  const profileState = localState && localState.baseline === profile.updated_at ? localState.state : profile;
+  const setProfileState = (state: FilmProfileState) => setLocalState({ baseline: profile.updated_at, state });
   const [actionsOpen, setActionsOpen] = useState(false);
   const [actionsDismissed, setActionsDismissed] = useState(false);
+  // Keep server-rendered cards complete. Client batches only need the hidden
+  // panel's contents on first interaction, then retain them across focus changes.
+  const [inspectorReady, setInspectorReady] = useState(!deferInspector);
   const [feedback, setFeedback] = useState<"failed" | "refreshFailed" | null>(null);
   const [retryAction, setRetryAction] = useState<"favorite" | "watched" | null>(null);
   const submitting = useRef(false);
@@ -262,6 +269,14 @@ export default function LibraryMovieCard({ movie, priority = false, readOnly = f
   const touchInput = useSyncExternalStore(subscribeTouchInput, getTouchSnapshot, getTouchServerSnapshot);
   const touchControl = touchInput && !readOnly;
   const panelId = useId();
+  // Film details are dynamic with no loading boundary. Viewport prefetches
+  // per card only fetch the route shell and compete with visible batches.
+  const detailLink = {
+    href: `/library/${movie.id}`,
+    prefetch: false,
+    scroll: false,
+    onClick: () => rememberFilmReturn(movie.id),
+  };
   useEffect(() => {
     if (!touchControl || !actionsOpen) return;
     const dismissOutside = (event: MouseEvent) => {
@@ -275,7 +290,10 @@ export default function LibraryMovieCard({ movie, priority = false, readOnly = f
   }, [actionsOpen, touchControl]);
   const watched = Boolean(profileState.watched);
   const favorite = Boolean(profileState.favorite);
-  const artworkVersion = movie.primary_item.metadata.updated_at
+  // Generated thumbnails already include the source path, timestamp and size
+  // in their cache key. Metadata-only edits should not re-encode every size.
+  const thumbnailKeyed = /^\/artwork-cache\/backdrop-[a-f0-9]{24}\.jpg$/.test(artwork.backdrop_thumb_local ?? "");
+  const artworkVersion = !thumbnailKeyed && movie.primary_item.metadata.updated_at
     ? `?v=${encodeURIComponent(movie.primary_item.metadata.updated_at)}`
     : "";
   const backdropPath = artwork.backdrop_thumb_local || artwork.backdrop_local;
@@ -287,7 +305,7 @@ export default function LibraryMovieCard({ movie, priority = false, readOnly = f
   const country = movie.countries?.[0];
   const countryCode = countryToCode(country);
   const extraCountryCount = Math.max((movie.countries?.length || 0) - 1, 0);
-  const mediaSpecBadges = getMediaSpecBadges(movie);
+  const mediaSpecBadges = inspectorReady ? getMediaSpecBadges(movie) : [];
   const metadataBadge = getMetadataBadge(movie);
   const tags = [
     movie.micro_genre,
@@ -320,7 +338,7 @@ export default function LibraryMovieCard({ movie, priority = false, readOnly = f
       return;
     }
     setProfileState(saved);
-    onProfileSaved?.(saved);
+    onProfileSaved?.(saved, movie);
     try { await invalidateViewingCaches(movie.id, cache.keys()); } catch { setFeedback("refreshFailed"); }
     submitting.current = false;
   };
@@ -380,13 +398,17 @@ export default function LibraryMovieCard({ movie, priority = false, readOnly = f
         {/* Landscape Still */}
         <div className={`${readOnly ? "" : "library-card-media group"} relative aspect-video w-full bg-surface-raised`}
           data-actions-open={actionsOpen} data-actions-dismissed={actionsDismissed} data-touch-control={touchControl}
-          onPointerEnter={() => setActionsDismissed(false)}
+          onPointerEnter={() => {
+            if (!touchControl && !inspectorReady) setInspectorReady(true);
+            setActionsDismissed(false);
+          }}
           onPointerLeave={(event) => {
             if (touchControl || event.pointerType === "touch") return;
             // Release click focus so :focus-within only keeps keyboard actions open.
             event.currentTarget.querySelector<HTMLButtonElement>("button:focus:not(:focus-visible)")?.blur();
           }}
           onFocusCapture={(event) => {
+            if (!touchControl && !inspectorReady) setInspectorReady(true);
             if (!event.currentTarget.contains(event.relatedTarget)) setActionsDismissed(false);
           }}
           onBlur={(event) => {
@@ -394,17 +416,17 @@ export default function LibraryMovieCard({ movie, priority = false, readOnly = f
           }}>
           {touchControl ? <button ref={(node) => { filmTrigger.current = node; }} type="button"
             id={`film-link-${movie.id}`} aria-label={t("cardActions", { title })} aria-expanded={actionsOpen} aria-controls={panelId}
-            onClick={() => { setActionsOpen(!actionsOpen); setActionsDismissed(actionsOpen); }}
+            onClick={() => { setInspectorReady(true); setActionsOpen(!actionsOpen); setActionsDismissed(actionsOpen); }}
             className="library-card-touch-image focus-ring relative block aspect-video w-full cursor-pointer overflow-hidden rounded-media bg-transparent p-0 text-left">
             <div className="absolute inset-0">{artworkContent}</div>
-          </button> : <Link ref={(node) => { filmTrigger.current = node; }} href={`/library/${movie.id}`} aria-label={title}
-            onClick={() => rememberFilmReturn(movie.id)} scroll={false} id={`film-link-${movie.id}`} className="focus-ring block h-full cursor-pointer rounded-media">
+          </button> : <Link {...detailLink} ref={(node) => { filmTrigger.current = node; }} aria-label={title}
+            id={`film-link-${movie.id}`} className="focus-ring block h-full cursor-pointer rounded-media">
             {artworkContent}
           </Link>}
 
           {!readOnly && <div id={panelId} className="library-card-inspector liquid-glass-popover z-inspector invisible absolute top-full right-0 left-0 overflow-hidden rounded-b-media border border-line/80 p-5 text-ink opacity-0 transition-[opacity,transform] duration-standard">
-            <div className="z-raised relative space-y-4">
-              {touchControl && <Link href={`/library/${movie.id}`} onClick={() => rememberFilmReturn(movie.id)} scroll={false}
+            {inspectorReady && <div className="z-raised relative space-y-4">
+              {touchControl && <Link {...detailLink}
                 className="focus-ring inline-flex min-h-11 items-center gap-2 text-sm font-medium text-ink underline underline-offset-4">
                 {t("viewFilmDetails")}<ArrowUpRight className="h-4 w-4" aria-hidden="true" />
               </Link>}
@@ -512,12 +534,12 @@ export default function LibraryMovieCard({ movie, priority = false, readOnly = f
                   ))}
                 </div>
               )}
-            </div>
+            </div>}
           </div>}
         </div>
 
         {/* Title & Info */}
-        <Link href={`/library/${movie.id}`} onClick={() => rememberFilmReturn(movie.id)} onFocus={() => { if (!touchControl) { setActionsOpen(false); setActionsDismissed(true); } }} scroll={false} className="library-card-title focus-ring duration-standard flex min-w-0 cursor-pointer items-start justify-between gap-3 transition-opacity">
+        <Link {...detailLink} onFocus={() => { if (!touchControl) { setActionsOpen(false); setActionsDismissed(true); } }} className="library-card-title focus-ring duration-standard flex min-w-0 cursor-pointer items-start justify-between gap-3 transition-opacity">
           <div className="min-w-0 space-y-1">
             <h3 className="break-words text-xl md:text-2xl font-bold uppercase leading-tight tracking-tight">
               {title}
@@ -536,3 +558,5 @@ export default function LibraryMovieCard({ movie, priority = false, readOnly = f
     </div>
   );
 }
+
+export default memo(LibraryMovieCard);

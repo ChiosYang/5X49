@@ -10,6 +10,7 @@ from weakref import WeakKeyDictionary
 
 from sqlmodel import Session, and_, func, select
 
+from app import database
 from app.canonical_models import (
     AchievementAward as Award, LibraryAchievement as Entry, LibraryAchievementState as Settings,
     Concept, LibraryFilmReadModel as Library, LibraryItem, Person, ProjectionState, Setting, Viewing, canonical_utc_now_iso,
@@ -25,6 +26,7 @@ from app.services.achievements import (
     AchievementError, _session, _Snapshot, achievement_service, claim_classic, set_notifications,
 )
 from app.services.library_achievement_rules import SIGNATURE_ERAS, Topic, collect_topics, memberships, select_topics
+from app.services.read_cache import sqlite_read_version
 
 GROUPS = {"director": "directors", "country": "world", "genre": "genres", "decade": "history", "eras": "history",
           "series": "screenings", "showcase": "screenings", "personal": "screenings", "combo": "themes",
@@ -687,9 +689,20 @@ class LibraryAchievementService:
 
     def reconcile(self) -> bool:
         """Compute outside the write lock. Publish only if the same profile and inputs are still current."""
-        with _session() as session:
+        with Session(database.engine) as session:
+            # The worker polls every second. Only remember a completed no-work
+            # check on this connection, never pending work or failed attempts.
+            connection = session.connection()
+            version = sqlite_read_version(connection)
+            if version is not None and connection.info.get("achievement_idle") == version:
+                return False
+            # Keep the explicit read snapshot from _session(). A commit between
+            # the version check and BEGIN can only force an extra check next poll.
+            connection.exec_driver_sql("BEGIN")
             state = Hall(session)
             if not state.pending_sync:
+                if version is not None:
+                    connection.info["achievement_idle"] = version
                 return False
             revision = state.revision
             plan = state.selection

@@ -1,4 +1,5 @@
 """Lexical matches against the current visible synopsis, with verbatim evidence."""
+from functools import lru_cache
 import re
 
 from app.services.content_request import split_content_request
@@ -30,20 +31,23 @@ def plot_request(question, local):
 
 # Normalise a small set of colloquial equivalents on both sides. Spaces keep
 # adjacent CJK concepts independent. Nothing in this vocabulary identifies a film.
-_EQUIVALENTS = (
+_EQUIVALENTS_ZH = tuple((re.compile(pattern, re.I), " " + form + " ") for pattern, form in (
     (r"送错|错送|误送", "误送"),
     (r"午饭|午餐", "午餐"),
     (r"交(?:上|到)?朋友|成为(?:了)?朋友|建立(?:了)?友谊|结下友谊", "友谊"),
     (r"听不见|听不到|听力(?:损失|受损|丧失)|失去听力|失聪", "听力损失"),
     (r"脚踏车|单车|自行车", "自行车"),
-    (r"\b(?:los(?:es?|ing)|lost) (?:his |her |their )?hearing\b", "hearing loss"),
-)
+))
+_HEARING_LOSS = re.compile(r"\b(?:los(?:es?|ing)|lost) (?:his |her |their )?hearing\b", re.I)
 _SCAFFOLD = re.compile(r"想看|找一部|渐渐|逐渐|重新|只好|因为|两个人|的电影|的故事")
 
 
 def _terms_text(text):
-    for pattern, form in _EQUIVALENTS:
-        text = re.sub(pattern, " " + form + " ", text, flags=re.I)
+    if text.isascii():
+        return _HEARING_LOSS.sub(" hearing loss ", text).strip()
+    for pattern, form in _EQUIVALENTS_ZH:
+        text = pattern.sub(form, text)
+    text = _HEARING_LOSS.sub(" hearing loss ", text)
     return _SCAFFOLD.sub(" ", text).strip()
 
 
@@ -69,13 +73,28 @@ def _passages(text):
 def rank_synopses(query, rows):
     originals = {key: text for key, text in rows if text and text.strip()}
     query = _terms_text(query)
-    wanted = substantive(features(query))
+    query_terms = features(query)
+    wanted = substantive(query_terms)
     if not wanted or not originals:
         return []
     texts = {key: _terms_text(text) for key, text in originals.items()}
     index = LexicalIndex(texts, dict.fromkeys(texts, ()), RetrievalPolicy())
     searchable = wanted.intersection(index.df)
     phrases = set(re.findall(r"(?=([\u3400-\u9fff]{4}))", query))
+    complete_word = len(wanted) == 1 and next(iter(wanted)).startswith("w:")
+    folded_query = query.casefold()
+
+    # Different passages often match the same subset of clues. Share only
+    # their numerical evidence within this request, never the quoted text.
+    @lru_cache(maxsize=128)
+    def passage_weight(matched, complete, phrase):
+        if not complete:
+            if len(matched) / len(wanted) < .18 or index.coverage(searchable, matched) < .45:
+                return 0.
+            if not phrase and anchor_count(query, matched) < 2:
+                return 0.
+        return sum(index.idf(term) for term in sorted(matched))
+
     ranked = []
     for key, text in originals.items():
         if not wanted.intersection(index.terms[key]):
@@ -89,16 +108,16 @@ def rank_synopses(query, rows):
             # clues in the very passage shown on the card.
             if not matched:
                 continue
-            complete_word = len(wanted) == 1 and next(iter(matched)).startswith("w:")
-            if not complete_word and query.casefold() not in normalized.casefold():
-                if len(matched) / len(wanted) < .18 or index.coverage(searchable, matched) < .45:
-                    continue
-                if not any(part in normalized for part in phrases) and anchor_count(query, matched) < 2:
-                    continue
-            weight = sum(index.idf(term) for term in sorted(matched))
+            complete = complete_word or folded_query in normalized.casefold()
+            phrase = not complete and any(part in normalized for part in phrases)
+            weight = passage_weight(frozenset(matched), complete, phrase)
+            if not weight:
+                continue
             if weight > best_weight or (weight == best_weight and len(passage) < len(excerpt)):
                 best_weight, excerpt = weight, passage
         if excerpt is not None:
-            ranked.append((index.evidence(query, key).bm25, key, excerpt))
+            # Passage checks already established the evidence. Ranking needs
+            # the full query's BM25 score, including low-weight generic terms.
+            ranked.append((index.bm25(query_terms, key), key, excerpt))
     ranked.sort(key=lambda row: (-row[0], row[1]))
     return [(key, excerpt) for _, key, excerpt in ranked[:5]]

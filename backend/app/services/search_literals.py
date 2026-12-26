@@ -180,7 +180,8 @@ def bind_literal(question, lookup, known_person=lambda text: False):
         choices = lookup(title)
     else:
         for term in terminal_variants(body):
-            if lookup(term) or known_person(term):
+            # Without a wrapper the first variant is the literal checked above.
+            if term != text and (lookup(term) or known_person(term)):
                 return literal(term)
         # No arbitrary truncation: a known full prefix and a complete qualifier
         # are both required, or an explicit exact-only phrase for an absent title.

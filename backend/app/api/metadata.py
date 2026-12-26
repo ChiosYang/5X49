@@ -192,7 +192,8 @@ def get_library_scrape_status():
 def get_library_organization_candidates():
     """List direct-root and legacy-inbox videos without exposing absolute paths."""
     try:
-        return root_video_organizer.list_organization_candidates(get_media_dir()) if get_media_dir() else []
+        root = get_media_dir()
+        return root_video_organizer.list_organization_candidates(root) if root else []
     except FileNotFoundError:
         return []
     except (PermissionError, ValueError) as exc:

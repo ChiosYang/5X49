@@ -37,17 +37,21 @@ from app.canonical_models import (
     IdentityReview,
     LibraryFilmReadModel,
     LibraryItem,
+    LocalProfile,
     MediaAsset,
     Person,
     PersonAlias,
     ProjectionState,
     StructuredMetadataReview,
     Viewing,
+    ViewingWriteReceipt,
 )
 from app.contracts.structured_metadata import normalize_metadata_text
+from app.models import EventRecord
 from app.services.provenance_resolver import provenance_resolver
 from app.services.factual_facets import FACT_DIMENSIONS, build_factual_facets
 from app.services.film_metadata import effective_film, display_sources
+from app.services.read_cache import sqlite_read_version
 
 
 PROJECTION_VERSIONS = {
@@ -81,6 +85,10 @@ _PRIVATE_KEYS = {
     "token",
 }
 _WINDOWS_ABSOLUTE = re.compile(r"^[A-Za-z]:[\\/]")
+# Only the two single-key, large-payload tables benefit from avoiding the scan.
+# Keep at most one immutable, compact list of (ID, hash) pairs per table.
+_PAIR_LIMIT = 256 * 1024
+_PAIR_CACHE: dict[str, tuple[int, bytes]] = {}
 
 
 class ProjectionUnavailable(RuntimeError):
@@ -114,6 +122,22 @@ def _chunks(values: list[str], size: int = 400):
         yield values[offset:offset + size]
 
 
+def _replace_pair(state: ProjectionState, film_id: str, old_hash: str, new_hash: str) -> bytes | None:
+    # Always authenticate the complete old list against the state in this
+    # transaction. Rollbacks, restores and other writers can only cause a miss.
+    cached = _PAIR_CACHE.get(state.name)
+    if not cached:
+        return None
+    count, encoded = cached
+    if count != state.row_count or hashlib.sha256(encoded).hexdigest() != state.digest:
+        return None
+    old = _canonical_json([film_id, old_hash]).encode()
+    new = _canonical_json([film_id, new_hash]).encode()
+    # The PK is unique and unchanged, so this pair keeps its sort position.
+    result = encoded.replace(old, new, 1)
+    return result if result != encoded else None
+
+
 class ProjectionCoordinator:
     def refresh_film(
         self,
@@ -121,9 +145,12 @@ class ProjectionCoordinator:
         film_id: str,
         *,
         update_states: bool = True,
+        personal_profile_id: str | None = None,
     ) -> None:
         from app.services.library import library_manager
 
+        if personal_profile_id and update_states and self._refresh_profile(session, film_id, personal_profile_id):
+            return
         film = effective_film(session, session.get(Film, film_id))
         resolved = (
             provenance_resolver.resolve_film(session, film_id)
@@ -172,6 +199,65 @@ class ProjectionCoordinator:
         self._upsert_search(session, film_id, detail_row.payload)
         return False
 
+    def _refresh_profile(self, session: Session, film_id: str, profile_id: str) -> bool:
+        """Patch personal fields only when the Film has a complete, visible projection."""
+        from app.services.canonical_runtime import canonical_runtime_writer
+
+        states = {row.name: row for row in session.exec(select(ProjectionState))}
+        if not self._states_ready(states) or any(states[name].digest is None for name in PROJECTION_VERSIONS):
+            return False
+        rows = session.exec(
+            select(LibraryFilmReadModel, FilmDetailReadModel, ExploreFilmReadModel, Film)
+            .join(FilmDetailReadModel, FilmDetailReadModel.film_id == LibraryFilmReadModel.film_id)
+            .join(ExploreFilmReadModel, ExploreFilmReadModel.film_id == LibraryFilmReadModel.film_id)
+            .join(Film, Film.id == LibraryFilmReadModel.film_id)
+            .join_from(LibraryFilmReadModel, LocalProfile, LocalProfile.id == profile_id)
+            .where(LibraryFilmReadModel.film_id == film_id, LibraryFilmReadModel.visible.is_(True),
+                   Film.lifecycle_status == "active", LocalProfile.profile_key == "local")
+        ).one_or_none()
+        if not rows:
+            return False
+        library, detail, explore, film = rows
+        for name, row in (("library", library), ("detail", detail), ("explore_films", explore)):
+            if not self._current_row(name, row):
+                return False
+        if (library.payload.get("id") != film_id or detail.payload.get("id") != film_id
+                or library.payload.get("profile_state") != detail.payload.get("profile_state")):
+            return False
+
+        profile = session.info.pop("personal_profile_state", None)
+        if profile is None or profile["film_id"] != film_id:
+            profile = canonical_runtime_writer.derived_profile_state(session, profile_id, film_id)
+        self._validate_public_payload(profile)
+        changed = []
+        replacements = {}
+        summary = {**library.payload, "profile_state": profile}
+        dna_changed = self._refresh_cinema_dna(session, film_id, film, local_profile=(profile_id, summary))
+        if dna_changed is None:
+            return False
+        if dna_changed:
+            changed.append("cinema_dna")
+        now = _now()
+        for name, row in (("library", library), ("detail", detail)):
+            if row.payload.get("profile_state") != profile:
+                old_hash = row.source_hash
+                row.payload = summary if name == "library" else {**row.payload, "profile_state": profile}
+                row.source_hash = self._expected_hash(row)
+                row.projected_at = now
+                changed.append(name)
+                replacements[name] = (film_id, old_hash, row.source_hash)
+        if explore.watched != profile["watched"]:
+            explore.watched = profile["watched"]
+            explore.source_hash = self._expected_hash(explore)
+            explore.projected_at = now
+            changed.append("explore_films")
+        session.flush()
+        self.refresh_states(session, names=changed, replacements=replacements)
+        return True
+
+    def _current_row(self, name: str, row: Any) -> bool:
+        return row.projection_version == PROJECTION_VERSIONS[name] and row.source_hash == self._expected_hash(row)
+
     def rebuild_all(self, session: Session) -> dict[str, Any]:
         session.info["skip_projection_hook"] = True
         try:
@@ -213,6 +299,10 @@ class ProjectionCoordinator:
         if not self.tables_available(session):
             return False
         states = {row.name: row for row in session.exec(select(ProjectionState)).all()}
+        return self._states_ready(states)
+
+    @staticmethod
+    def _states_ready(states: dict[str, ProjectionState]) -> bool:
         return all(
             name in states
             and states[name].status == "ready"
@@ -226,26 +316,27 @@ class ProjectionCoordinator:
         *,
         rebuilt: bool = False,
         names: Iterable[str] | None = None,
+        replacements: dict[str, tuple[str, str, str]] | None = None,
     ) -> None:
         now = _now()
         selected = _TABLES.items() if names is None else [(name, _TABLES[name]) for name in names]
         for name, model in selected:
-            # Match the compact UTF-8 JSON of sorted (stable ID, hash) pairs
-            # used by verify_session. SQLite already owns both strings.
-            first, *rest = model.__table__.primary_key.columns
-            row_id = first
-            for key in rest:
-                row_id = row_id + ":" + key
-            pairs = (select(row_id.label("row_id"), model.source_hash)
-                     .order_by(row_id.collate("BINARY"), model.source_hash).subquery())
-            count, encoded = session.execute(
-                select(func.count(), func.json_group_array(func.json_array(pairs.c.row_id, pairs.c.source_hash)))
-                .select_from(pairs)
-            ).one()
-            digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
             state = session.get(ProjectionState, name)
             if state is None:
                 state = ProjectionState(name=name, projection_version=PROJECTION_VERSIONS[name])
+            encoded = None
+            if replacements and name in replacements:
+                encoded = _replace_pair(state, *replacements[name])
+            if encoded is None:
+                count, encoded = self._aggregate_pairs(session, model)
+            else:
+                count = state.row_count
+            digest = hashlib.sha256(encoded).hexdigest()
+            if name in ("library", "detail"):
+                if 0 < count and len(encoded) <= _PAIR_LIMIT:
+                    _PAIR_CACHE[name] = (count, encoded)
+                else:
+                    _PAIR_CACHE.pop(name, None)
             state.projection_version = PROJECTION_VERSIONS[name]
             state.status = "ready"
             state.row_count = count
@@ -253,6 +344,22 @@ class ProjectionCoordinator:
             state.rebuilt_at = now if rebuilt or state.rebuilt_at is None else state.rebuilt_at
             state.updated_at = now
             session.add(state)
+
+    @staticmethod
+    def _aggregate_pairs(session: Session, model) -> tuple[int, bytes]:
+        # Match the compact UTF-8 JSON of sorted (stable ID, hash) pairs
+        # used by verify_session. SQLite already owns both strings.
+        first, *rest = model.__table__.primary_key.columns
+        row_id = first
+        for key in rest:
+            row_id = row_id + ":" + key
+        pairs = (select(row_id.label("row_id"), model.source_hash)
+                 .order_by(row_id.collate("BINARY"), model.source_hash).subquery())
+        count, encoded = session.execute(
+            select(func.count(), func.json_group_array(func.json_array(pairs.c.row_id, pairs.c.source_hash)))
+            .select_from(pairs)
+        ).one()
+        return count, encoded.encode("utf-8")
 
     def verify_session(self, session: Session) -> dict[str, Any]:
         if not self.is_ready(session):
@@ -282,10 +389,8 @@ class ProjectionCoordinator:
     @staticmethod
     def tables_available(session: Session) -> bool:
         try:
-            inspector = inspect(session.connection())
-            return all(inspector.has_table(model.__tablename__) for model in _TABLES.values()) and inspector.has_table(
-                ProjectionState.__tablename__
-            )
+            tables = set(inspect(session.connection()).get_table_names())
+            return ProjectionState.__tablename__ in tables and all(model.__tablename__ in tables for model in _TABLES.values())
         except Exception:
             return False
 
@@ -551,28 +656,105 @@ class ProjectionCoordinator:
         film: Film | None,
         *,
         resolved=None,
-    ) -> None:
+        local_profile: tuple[str, dict[str, Any]] | None = None,
+    ) -> bool | None:
+        if local_profile is not None:
+            return self._profile_cinema_dna(session, film_id, *local_profile)
         # Historical Films can have no Library/Detail projection at all.
         session.exec(delete(CinemaDnaFilmReadModel).where(CinemaDnaFilmReadModel.film_id == film_id))
         if film is None or film.lifecycle_status != "active":
-            return
-        viewings = session.exec(
-            select(Viewing)
+            return True
+        counts = session.exec(
+            select(Viewing.profile_id, func.count())
             .where(Viewing.film_id == film_id)
             .where(Viewing.review_status == "confirmed")
             .where(Viewing.deleted_at.is_(None))
+            .group_by(Viewing.profile_id)
+            .order_by(Viewing.profile_id)
         ).all()
-        counts: dict[str, int] = {}
-        for viewing in viewings:
-            counts[viewing.profile_id] = counts.get(viewing.profile_id, 0) + 1
         if not counts:
-            return
+            return True
         resolved = resolved if resolved is not None else provenance_resolver.resolve_film(session, film_id)
         facets = build_factual_facets(session, film, resolved)
+        facts = self._dna_facts(facets, resolved.public_sources())
+        in_library = session.exec(
+            select(LibraryItem.id).where(LibraryItem.film_id == film_id)
+            .where(LibraryItem.availability_status.notin_(("retired", "ignored")))
+        ).first() is not None
+        for profile_id, viewing_count in counts:
+            state = session.get(FilmProfileState, (profile_id, film_id))
+            self._add_cinema_dna(session, profile_id, film_id, {
+                "film_id": film_id,
+                "title": film.canonical_title,
+                "year": film.release_year,
+                "rating": state.rating if state else None,
+                "viewing_count": viewing_count,
+                "in_library": in_library,
+                **facts,
+            })
+        return True
+
+    def _profile_cinema_dna(
+        self, session: Session, film_id: str, profile_id: str, summary: dict[str, Any],
+    ) -> bool | None:
+        """Return None on stale inputs so the caller resolves all facts from source."""
+        profile = summary["profile_state"]
+        row = session.get(CinemaDnaFilmReadModel, (profile_id, film_id))
+        if row is not None and (not self._current_row("cinema_dna", row) or not row.payload.get("in_library")):
+            return None
+        if not profile["watched"]:
+            if row is not None:
+                session.delete(row)
+            return row is not None
+        count = session.exec(select(func.count()).select_from(Viewing).where(
+            Viewing.profile_id == profile_id, Viewing.film_id == film_id,
+            Viewing.review_status == "confirmed", Viewing.deleted_at.is_(None),
+        )).one()
+        if row is not None:
+            if row.payload["viewing_count"] == count and row.payload["rating"] == profile["rating"]:
+                return False
+            row.payload = {**row.payload, "viewing_count": count, "rating": profile["rating"]}
+            row.source_hash = self._expected_hash(row)
+            row.projected_at = _now()
+            return True
+
+        # For a first viewing of a visible Film, Explore already materialized
+        # build_factual_facets from the same resolved metadata as the Library.
+        expected = session.get(ProjectionState, "explore_facets").row_count
+        if session.exec(select(func.count()).select_from(ExploreFacetReadModel)).one() != expected:
+            return None
+        facets = session.exec(select(ExploreFacetReadModel).where(ExploreFacetReadModel.film_id == film_id)).all()
+        if any(not self._current_row("explore_facets", facet) for facet in facets):
+            return None
+        sources = summary.get("resolved_sources") or {}
+        if not all("conflicted" in sources.get(key, {}) for key in ("genres", "credits", "countries")):
+            return None
+        self._add_cinema_dna(session, profile_id, film_id, {
+            "film_id": film_id,
+            "title": summary["title"],
+            "year": summary["year"],
+            "rating": profile["rating"],
+            "viewing_count": count,
+            "in_library": True,
+            **self._dna_facts([facet.model_dump() for facet in facets], sources),
+        })
+        return True
+
+    def _add_cinema_dna(self, session: Session, profile_id: str, film_id: str, payload: dict[str, Any]) -> None:
+        payload = self._safe_payload(payload)
+        session.add(CinemaDnaFilmReadModel(
+            profile_id=profile_id, film_id=film_id, payload=payload,
+            source_hash=_hash(payload),
+            projection_version=PROJECTION_VERSIONS["cinema_dna"],
+            projected_at=_now(),
+        ))
+
+    @staticmethod
+    def _dna_facts(facets: list[dict[str, Any]], sources: dict[str, Any]) -> dict[str, Any]:
         conflicts = {
-            "genre": resolved.genres.conflicted,
-            "person": resolved.credits.conflicted,
-            "country": resolved.countries.conflicted,
+            "genre": sources["genres"]["conflicted"],
+            "person": sources["credits"]["conflicted"],
+            "country": sources["countries"]["conflicted"],
             "decade": False,
         }
         coverage = {
@@ -593,28 +775,7 @@ class ProjectionCoordinator:
             for facet in facets if not facet["conflicted"]
         ]
         memberships.sort(key=lambda f: (f["dimension"], f["key"]))
-        in_library = session.exec(
-            select(LibraryItem.id).where(LibraryItem.film_id == film_id)
-            .where(LibraryItem.availability_status.notin_(("retired", "ignored")))
-        ).first() is not None
-        for profile_id, viewing_count in sorted(counts.items()):
-            state = session.get(FilmProfileState, (profile_id, film_id))
-            payload = self._safe_payload({
-                "film_id": film_id,
-                "title": film.canonical_title,
-                "year": film.release_year,
-                "rating": state.rating if state else None,
-                "viewing_count": viewing_count,
-                "in_library": in_library,
-                "coverage": coverage,
-                "facts": memberships,
-            })
-            session.add(CinemaDnaFilmReadModel(
-                profile_id=profile_id, film_id=film_id, payload=payload,
-                source_hash=_hash(payload),
-                projection_version=PROJECTION_VERSIONS["cinema_dna"],
-                projected_at=_now(),
-            ))
+        return {"coverage": coverage, "facts": memberships}
 
     def _add_explore_facet(
         self,
@@ -946,37 +1107,53 @@ class ProjectionCoordinator:
 
 
 class ProjectionReader:
+    @staticmethod
+    def _library_counts(session, version, scrape_status) -> tuple[int, int]:
+        # These two numbers are shared by every offset, query and filter.
+        # Keep no card payloads or user queries between requests.
+        info = session.connection().info
+        cached = info.get("library_counts")
+        if version is not None and cached and cached[0] == version:
+            return cached[1]
+        model = LibraryFilmReadModel
+        total, reviews = session.exec(select(
+            func.count(), func.count().filter(scrape_status == "needs_review"),
+        ).select_from(model).where(model.visible.is_(True))).one()
+        if version is not None:
+            info["library_counts"] = version, (total, reviews)
+        return total, reviews
+
     def film_page(self, engine, *, query=None, filter="all", sort="title", direction="asc",
                   metadata_status="all", favorite=False, duration_min=None, duration_max=None,
                   year_min=None, year_max=None, rating_min=None, rating_max=None,
                   limit=40, offset=0, rank_exact=False) -> dict[str, Any]:
         with Session(engine) as session:
+            version = sqlite_read_version(session.connection(), begin_snapshot=True)
             self._require(session, "library")
             model = LibraryFilmReadModel
             conditions = [model.visible.is_(True)]
-            library_total = session.exec(select(func.count()).select_from(model).where(*conditions)).one()
-            reviews = session.exec(select(func.count()).select_from(model).where(*conditions,
-                model.payload["primary_item"]["metadata"]["scrape_status"].as_string() == "needs_review")).one()
+            # A single SQLite JSON path avoids re-encoding each intermediate object.
+            scrape_status = func.json_extract(model.payload, "$.primary_item.metadata.scrape_status")
+            library_total, reviews = self._library_counts(session, version, scrape_status)
             if query and query.strip():
                 self._require(session, "search")
                 # Keep the matching set in SQL, including literal wildcard input.
                 conditions.append(model.film_id.in_(select(FilmSearchReadModel.film_id).where(
                     FilmSearchReadModel.search_text.contains(normalize_metadata_text(query), autoescape=True))))
-            profile = model.payload["profile_state"]
             if filter in {"watched", "unwatched"}:
-                conditions.append(profile["watched"].as_boolean() == (filter == "watched"))
+                conditions.append(func.json_extract(model.payload, "$.profile_state.watched") == (filter == "watched"))
             if filter == "favorite" or favorite:
-                conditions.append(profile["favorite"].as_boolean().is_(True))
+                conditions.append(func.json_extract(model.payload, "$.profile_state.favorite").is_(True))
             # Use the same effective duration for both filtering and sorting.
             # Zero/negative imported lengths are unknown, not short films.
-            seconds = model.payload["primary_item"]["video"]["duration_seconds"].as_float()
-            minutes = model.payload["runtime_minutes"].as_integer()
+            seconds = func.json_extract(model.payload, "$.primary_item.video.duration_seconds")
+            minutes = func.json_extract(model.payload, "$.runtime_minutes")
             duration = func.coalesce(case((seconds > 0, seconds)), case((minutes > 0, minutes * 60)))
-            # The payload already includes manually protected metadata overlays.
-            year = model.payload["year"].as_integer()
+            # _upsert_library stores the effective year including manual overrides.
+            year = model.release_year
             # Film personal overall rating only: never aggregate Viewings or
             # substitute an external score when the Film has no personal rating.
-            rating = profile["rating"].as_integer()
+            rating = func.json_extract(model.payload, "$.profile_state.rating")
             for value, lower, upper, factor in ((duration, duration_min, duration_max, 60),
                     (year, year_min, year_max, 1), (rating, rating_min, rating_max, 1)):
                 if lower is not None:
@@ -984,11 +1161,9 @@ class ProjectionReader:
                 if upper is not None:
                     conditions.append(value <= upper * factor)
             if metadata_status != "all":
-                conditions.append(model.payload["primary_item"]["metadata"]["scrape_status"].as_string() == metadata_status)
-            total = session.exec(select(func.count()).select_from(model).where(*conditions)).one()
-            offset = min(offset, max(0, (total - 1) // limit * limit))
+                conditions.append(scrape_status == metadata_status)
             if sort == "added":
-                value = model.payload["primary_item"]["added_at"].as_string()
+                value = func.json_extract(model.payload, "$.primary_item.added_at")
             elif sort == "duration":
                 value = duration
             else:
@@ -999,24 +1174,53 @@ class ProjectionReader:
                 exact_ids = select(FilmSearchReadModel.film_id).where(
                     FilmSearchReadModel.exact_titles.contains("\n" + normalize_metadata_text(query) + "\n", autoescape=True))
                 priority = [case((model.film_id.in_(exact_ids), 0), else_=1)]
-            rows = session.exec(select(model).where(*conditions).order_by(*priority, value.is_(None), order,
-                model.sort_title, model.release_year, model.film_id).limit(limit).offset(offset)).all()
-            return {"items": [json.loads(_canonical_json(row.payload)) for row in rows],
+            # Non-null titles can use the composite index directly. All other
+            # sorts keep unknowns last and use title to break ties.
+            ordering = [order] if sort == "title" else [value.is_(None), order, model.sort_title]
+            ordering = [*priority, *ordering, model.release_year, model.film_id]
+            if len(conditions) == 1:
+                total = library_total
+                offset = min(offset, max(0, (total - 1) // limit * limit))
+                page = session.exec(select(model.film_id, model.payload).where(*conditions).order_by(*ordering)
+                                    .limit(limit).offset(offset))
+                rows = [payload for _, payload in page]
+            else:
+                rows, total, offset = self._filtered_page(session, conditions, ordering, limit, offset)
+            return {"items": rows,
                 "total": total, "library_total": library_total, "metadata_reviews": reviews,
                 "limit": limit, "offset": offset}
+
+    @staticmethod
+    def _filtered_page(session, conditions, ordering, limit, offset):
+        # Evaluate the filters once and keep only IDs in SQLite's window.
+        # Fetch the actual card JSON for at most one page, in the same snapshot.
+        model = LibraryFilmReadModel
+        matches = select(model.film_id, func.count().over()).where(*conditions).order_by(*ordering)
+        page = session.exec(matches.limit(limit).offset(offset)).all()
+        if not page and not offset:
+            return [], 0, 0
+        total = page[0][1] if page else session.exec(
+            select(func.count()).select_from(model).where(*conditions)).one()
+        # Preserve the last full page boundary even for non-aligned offsets.
+        last = max(0, (total - 1) // limit * limit)
+        if offset > last:
+            rows = session.exec(select(model.payload).where(*conditions).order_by(*ordering)
+                                .limit(limit).offset(last)).all() if total else []
+            return rows, total, last
+        ids = [fid for fid, _ in page]
+        cards = dict(session.exec(select(model.film_id, model.payload)
+                                  .where(model.film_id.in_(ids)).limit(limit)).all())
+        return [cards[fid] for fid in ids], total, offset
 
     def list_films(self, engine, query: str | None = None) -> list[dict[str, Any]]:
         with Session(engine) as session:
             self._require(session, "library")
-            statement = select(LibraryFilmReadModel).where(LibraryFilmReadModel.visible.is_(True))
+            statement = select(LibraryFilmReadModel.payload).where(LibraryFilmReadModel.visible.is_(True))
             if query and query.strip():
                 self._require(session, "search")
                 term = normalize_metadata_text(query)
-                matching_ids = session.exec(
-                    select(FilmSearchReadModel.film_id).where(
-                        FilmSearchReadModel.search_text.contains(term, autoescape=True)
-                    )
-                ).all()
+                matching_ids = select(FilmSearchReadModel.film_id).where(
+                    FilmSearchReadModel.search_text.contains(term, autoescape=True))
                 statement = statement.where(LibraryFilmReadModel.film_id.in_(matching_ids))
             rows = session.exec(
                 statement.order_by(
@@ -1025,13 +1229,13 @@ class ProjectionReader:
                     LibraryFilmReadModel.film_id,
                 )
             ).all()
-            return [json.loads(_canonical_json(row.payload)) for row in rows]
+            return list(rows)
 
     def get_film(self, engine, film_id: str) -> dict[str, Any] | None:
         with Session(engine) as session:
             self._require(session, "detail")
-            row = session.get(FilmDetailReadModel, film_id)
-            return json.loads(_canonical_json(row.payload)) if row is not None else None
+            return session.exec(select(FilmDetailReadModel.payload).where(
+                FilmDetailReadModel.film_id == film_id)).one_or_none()
 
     @staticmethod
     def _require(session: Session, name: str) -> None:
@@ -1078,6 +1282,7 @@ def _pending_changes(session: Session) -> dict[str, set]:
     if pending is None:
         pending = {
             "film_ids": set(),
+            "personal_profile_ids": set(),
             "search_film_ids": set(),
             "library_item_ids": set(),
             "credit_ids": set(),
@@ -1096,9 +1301,15 @@ def _pending_changes(session: Session) -> dict[str, set]:
 
 def _clear_projection_pending(session: Session, transaction) -> None:
     session.info.pop("genre_vocabulary_ensured", None)
-    if getattr(transaction, "nested", False) or getattr(transaction, "parent", None) is not None:
+    if getattr(transaction, "nested", False):
+        session.info.pop("personal_write", None)
+        session.info.pop("personal_profile_state", None)
+        return
+    if getattr(transaction, "parent", None) is not None:
         return
     session.info.pop("achievement_viewing", None)
+    session.info.pop("personal_write", None)
+    session.info.pop("personal_profile_state", None)
     session.info.pop("projection_pending", None)
     session.info.pop("projection_affected_films", None)
 
@@ -1131,6 +1342,19 @@ def _attr_values(session: Session, value: Any, attr_name: str, *, include_delete
     return values
 
 
+def _is_personal_write(value: Any, bucket: str) -> bool:
+    if isinstance(value, (EventRecord, ViewingWriteReceipt)):
+        return True
+    if bucket == "deleted" or not isinstance(value, (Viewing, FilmProfileState)):
+        return False
+    if bucket == "new":
+        return isinstance(value, Viewing) or value.primary_item_id is None
+    # Edition selection and ownership changes also affect the media and old owners.
+    attrs = inspect(value).attrs
+    return not (attrs.film_id.history.has_changes() or attrs.profile_id.history.has_changes()
+                or isinstance(value, FilmProfileState) and attrs.primary_item_id.history.has_changes())
+
+
 def _record_unit_of_work(session: Session) -> None:
     pending = _pending_changes(session)
     for bucket_name, bucket in (
@@ -1140,6 +1364,12 @@ def _record_unit_of_work(session: Session) -> None:
     ):
         include_previous = bucket_name == "dirty"
         for value in bucket:
+            if session.info.get("personal_write"):
+                if not _is_personal_write(value, bucket_name):
+                    session.info.pop("personal_write")
+                elif isinstance(value, (Viewing, FilmProfileState)):
+                    session.info.pop("personal_profile_state", None)
+                    pending["personal_profile_ids"].add(value.profile_id)
             if isinstance(value, _PROJECTION_MODELS):
                 continue
             if include_previous and not session.is_modified(value, include_collections=False):
@@ -1326,17 +1556,23 @@ def _refresh_before_commit(session: Session) -> None:
         full_film_ids, search_only_film_ids = _resolve_pending_changes(session, pending)
         if not full_film_ids and not search_only_film_ids:
             return
-        for film_id in sorted(full_film_ids):
-            projection_coordinator.refresh_film(session, film_id, update_states=False)
-        fallback_full = False
-        for film_id in sorted(search_only_film_ids):
-            if projection_coordinator.refresh_film_search(session, film_id):
-                fallback_full = True
-        session.flush()
-        if full_film_ids or fallback_full:
-            projection_coordinator.refresh_states(session)
+        if (session.info.get("personal_write") and not legacy_film_ids and not search_only_film_ids
+                and len(full_film_ids) == 1 and len(pending["personal_profile_ids"]) == 1):
+            projection_coordinator.refresh_film(
+                session, next(iter(full_film_ids)), personal_profile_id=next(iter(pending["personal_profile_ids"])),
+            )
         else:
-            projection_coordinator.refresh_states(session, names=("search",))
+            for film_id in sorted(full_film_ids):
+                projection_coordinator.refresh_film(session, film_id, update_states=False)
+            fallback_full = False
+            for film_id in sorted(search_only_film_ids):
+                if projection_coordinator.refresh_film_search(session, film_id):
+                    fallback_full = True
+            session.flush()
+            if full_film_ids or fallback_full:
+                projection_coordinator.refresh_states(session)
+            else:
+                projection_coordinator.refresh_states(session, names=("search",))
         session.flush()
         trigger = session.info.pop("achievement_viewing", None)
         if trigger:

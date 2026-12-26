@@ -12,7 +12,6 @@ from pydantic import ValidationError
 
 from app.contracts.bound_search_plan import SearchPlan, SearchPerson
 from app.contracts.structured_metadata import normalize_metadata_text
-from app.services.structured_metadata_vocab import STRUCTURED_METADATA_VOCABULARY as vocabulary
 
 _EXCLUDE = r"(?:excluding|exclude|except|without|not|不要|排除|不包括|不包含|不是|非)"
 _PEOPLE = r"directed by|co-starring|starring|featuring|with|(?<!sorted )(?<!sort )by"
@@ -69,7 +68,7 @@ def _intersect_year(values, lower=None, upper=None):
 
 def _parse_extended(question: str):
     # Import lazily to retain the independently tested v1 parser/URL behavior.
-    from app.services.discovery_search import (_COUNTRY_WORDS, _FILLERS, _UNWATCHED,
+    from app.services.discovery_search import (_COUNTRIES, _GENRES, _FILLERS, _UNWATCHED,
         _WATCHED, _CHINESE_PERSON_PREFIX, _aliases, _replace, _term_pattern, unsupported_reason)
     text = unicodedata.normalize("NFKC", question)
     values: dict = {"version": "search-plan.v2"}
@@ -228,13 +227,11 @@ def _parse_extended(question: str):
             return None, text, "ambiguous_request"
         text = text[:match.start()] + " " + text[match.end():]
 
-    countries = {**vocabulary.country_aliases, **_COUNTRY_WORDS}
-    genres = {alias: item.canonical_name for alias, item in vocabulary.genre_aliases.items()}
     negatives = {"countries": [], "genres": []}
     negative_clauses = list(re.finditer(rf"{_EXCLUDE}\s*([^,;.!?，。；！？]+)", text, re.I))
     for match in reversed(negative_clauses):
-        tail, found_countries = _aliases(match.group(1), countries)
-        tail, found_genres = _aliases(tail, genres)
+        tail, found_countries = _aliases(match.group(1), _COUNTRIES)
+        tail, found_genres = _aliases(tail, _GENRES)
         if bool(found_countries) == bool(found_genres):
             return None, text, "negation"
         found = found_countries or found_genres
@@ -250,7 +247,7 @@ def _parse_extended(question: str):
         text = text[:match.start()] + " " + text[match.end():]
     # Only explicit local facet alternatives and exclusions are recognized.
     # Unknown negative values remain unconsumed, never interpreted as absence.
-    for aliases, field in ((countries, "countries"), (genres, "genres")):
+    for aliases, field in ((_COUNTRIES, "countries"), (_GENRES, "genres")):
         before = text
         text, found = _aliases(text, aliases)
         if len(found) > 1:

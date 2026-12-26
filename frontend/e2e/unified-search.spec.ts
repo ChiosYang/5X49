@@ -7,7 +7,16 @@ const backend=process.env.E2E_BACKEND!;
 const cards=(page:Page)=>page.locator('[id^="film-link-"]');
 const plan={genre:null,person:null,person_role:'any',country:'JP',decade:null,view:'all',sort:'title',direction:'asc'};
 async function capture(page:Page,name:string){
-  await page.evaluate(async()=>{await document.fonts.ready;await Promise.all([...document.images].map(i=>i.decode().catch(()=>{})));});
+  await page.evaluate(async()=>{
+    await document.fonts.ready;
+    // The screenshot only covers the viewport. Offscreen lazy posters may
+    // never start loading on narrow displays, leaving decode() pending.
+    const visible = [...document.images].filter(image => {
+      const box = image.getBoundingClientRect();
+      return box.bottom > 0 && box.top < innerHeight;
+    });
+    await Promise.all(visible.map(image => image.decode().catch(() => {})));
+  });
   await page.screenshot({path:path.join('e2e-artifacts',name),animations:'disabled'});
 }
 async function read(request:APIRequestContext,url:string){const r=await request.get(`${backend}${url}`);expect(r.ok()).toBeTruthy();return r.json();}

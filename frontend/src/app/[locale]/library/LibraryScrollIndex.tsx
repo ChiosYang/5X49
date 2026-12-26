@@ -31,7 +31,7 @@ export default function LibraryScrollIndex({ grid, total, sort, at }: {
     let frame = 0, timer = 0;
     function update() {
       const { start, distance } = bounds(node);
-      scale.hidden = distance <= 0;
+      if (scale.hidden !== (distance <= 0)) scale.hidden = distance <= 0;
       if (distance <= 0) return;
       const progress = Math.max(0, Math.min(1, (window.scrollY - start) / distance));
       setPosition(Math.round(progress * (total - 1)));
@@ -39,9 +39,8 @@ export default function LibraryScrollIndex({ grid, total, sort, at }: {
       scale.style.setProperty("--phase", `${(window.scrollY / 18) % 7}px`);
     }
     function scroll() {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(update);
-      scale.dataset.scrolling = "true";
+      if (!frame) frame = requestAnimationFrame(() => { frame = 0; update(); });
+      if (!scale.hasAttribute("data-scrolling")) scale.dataset.scrolling = "true";
       window.clearTimeout(timer);
       timer = window.setTimeout(() => { delete scale.dataset.scrolling; }, 900);
     }

@@ -4,7 +4,7 @@ import json
 from collections import defaultdict, deque
 from typing import Any
 
-from sqlalchemy import Row, case, func, or_
+from sqlalchemy import Row, Text, case, func, or_, type_coerce
 from sqlmodel import Session, select
 
 from app.canonical_models import (
@@ -18,6 +18,7 @@ from app.canonical_models import (
 from app.database import engine
 from app.contracts.structured_metadata import normalize_metadata_text
 from app.services.projections import PROJECTION_VERSIONS, ProjectionUnavailable
+from app.services.read_cache import sqlite_read_version
 from app.services.structured_metadata_vocab import STRUCTURED_METADATA_VOCABULARY as VOCABULARY
 
 
@@ -26,6 +27,8 @@ EXPLORE_PROJECTION_VERSION = "factual-explore.v1"
 EXPLORE_DIMENSIONS = ("genre", "person", "country", "decade")
 SAFE_SOURCE_KINDS = {"canonical", "curated", "filename", "nfo", "rule", "tmdb", "user"}
 SAFE_ROLES = {"actor", "director"}
+_CATALOG_CACHE = "explore.catalog"
+_CatalogFilms = dict[str, tuple[str, bool]]
 SAFE_ARTWORK_KEYS = {
     "poster_local",
     "backdrop_local",
@@ -43,16 +46,16 @@ class ExploreQueryService:
                 limit: int = 24, offset: int = 0) -> dict[str, Any]:
         """Named, addressable local collections. Viewing state never defines identity."""
         with Session(engine) as session:
-            self._require(session)
-            films = self._catalog_films(session)
-            entries = self._collection_memberships(session, films)
+            films, entries = self._catalog_snapshot(session)
             needle = normalize_metadata_text(query.strip())
+            countries = {code for alias, code in VOCABULARY.country_aliases.items()
+                         if needle in alias} if needle else set()
             alias_people = set(session.exec(select(PersonAlias.person_id).join(ExternalIdentity,
                 PersonAlias.identity_id == ExternalIdentity.id).where(PersonAlias.superseded_at.is_(None),
                 ExternalIdentity.identity_status == "active",
                 PersonAlias.normalized_name.contains(needle, autoescape=True))).all()) if needle else set()
             candidates = [entry for entry in entries if len(entry["ids"]) >= 2
-                          and (not needle or self._collection_matches(entry, needle)
+                          and (not needle or self._collection_matches(entry, needle, countries)
                                or entry["kind"] == "director" and entry["key"] in alias_people)]
             candidates.sort(key=lambda entry: (-len(entry["ids"]), entry["label"].casefold(), entry["key"]))
             # Exact duplicates within a category are quieted in the directory. Direct
@@ -111,13 +114,38 @@ class ExploreQueryService:
                                   person_roles={key: "director"} if kind == "director" else None)
         return {"collection": summary, "results": results}
 
-    @staticmethod
-    def _catalog_films(session: Session) -> dict[str, Row]:
-        fields = select(ExploreFilmReadModel.film_id, ExploreFilmReadModel.sort_title, ExploreFilmReadModel.watched)
-        return {row.film_id: row for row in session.exec(fields)}
+    @classmethod
+    def _catalog_snapshot(cls, session: Session):
+        # Autocomplete asks for the same memberships with each new prefix.
+        # Keep only one small directory per pooled SQLite connection, never
+        # queries, aliases or card payloads.
+        connection = session.connection()
+        stamp = sqlite_read_version(connection, begin_snapshot=True)
+        cls._require(session)
+        if stamp is not None:
+            cached = connection.info.get(_CATALOG_CACHE)
+            if cached and cached[0] == stamp:
+                return cached[1]
+        films = cls._catalog_films(session)
+        entries = cls._collection_memberships(session, films)
+        snapshot = films, entries
+        # Imported titles and labels may be arbitrarily long. Cap retained
+        # text as well as row counts, without truncating the returned data.
+        if (stamp is not None and len(films) <= 1000 and sum(len(e["ids"]) for e in entries) <= 4000
+                and sum(len(fid) + len(title) for fid, (title, _) in films.items())
+                + sum(len(e["key"]) + len(e["label"]) for e in entries) <= 128 * 1024):
+            connection.info[_CATALOG_CACHE] = stamp, snapshot
+        else:
+            connection.info.pop(_CATALOG_CACHE, None)
+        return snapshot
 
     @staticmethod
-    def _collection_memberships(session: Session, films: dict[str, Row],
+    def _catalog_films(session: Session) -> _CatalogFilms:
+        fields = select(ExploreFilmReadModel.film_id, ExploreFilmReadModel.sort_title, ExploreFilmReadModel.watched)
+        return {key: (title, watched) for key, title, watched in session.exec(fields)}
+
+    @staticmethod
+    def _collection_memberships(session: Session, films: _CatalogFilms,
                                 *, kind: str | None = None, key: str | None = None):
         facet = ExploreFacetReadModel
         roles = func.json_each(facet.payload, "$.roles").table_valued("value")
@@ -135,43 +163,49 @@ class ExploreQueryService:
         rows = session.exec(statement.order_by(ExploreFacetReadModel.normalized_label,
                                               ExploreFacetReadModel.facet_key)).all()
         grouped = {}
-        for row in rows:
-            if row.film_id not in films:
+        # Share one string per film across all of its memberships.
+        film_ids = {film_id: film_id for film_id in films}
+        for film_id, dimension, facet_key, label in rows:
+            if film_id not in film_ids:
                 continue
-            entry_kind = kind or ("director" if row.dimension == "person" else row.dimension)
-            entry = grouped.setdefault((entry_kind, row.facet_key), {
-                "kind": entry_kind, "key": row.facet_key, "label": row.display_label, "ids": set(),
-            })
-            entry["ids"].add(row.film_id)
+            entry_kind = kind or ("director" if dimension == "person" else dimension)
+            identity = entry_kind, facet_key
+            if identity not in grouped:
+                grouped[identity] = {"kind": entry_kind, "key": facet_key, "label": label, "ids": set()}
+            grouped[identity]["ids"].add(film_ids[film_id])
         return list(grouped.values())
 
     @staticmethod
-    def _collection_matches(entry: dict[str, Any], query: str) -> bool:
+    def _collection_matches(entry: dict[str, Any], query: str, countries: set[str]) -> bool:
         if query in normalize_metadata_text(entry["label"]) or query in entry["key"].casefold():
             return True
         if entry["kind"] == "country":
-            return any(query in alias and code == entry["key"] for alias, code in VOCABULARY.country_aliases.items())
+            return entry["key"] in countries
         if entry["kind"] == "decade":
             return query.removesuffix("年代").removesuffix("s").strip() == entry["key"]
         return False
 
     @staticmethod
     def _collection_summaries(session: Session, entries: list[dict[str, Any]],
-                              films: dict[str, Row], *, distinct_previews: bool = False) -> list[dict[str, Any]]:
+                              films: _CatalogFilms, *, distinct_previews: bool = False) -> list[dict[str, Any]]:
         previews, used = {}, set()
         for entry in entries:
             candidates = entry["ids"] - used if distinct_previews else entry["ids"]
-            ids = sorted(candidates, key=lambda film_id: (films[film_id].sort_title, film_id))[:4]
+            ids = sorted(candidates, key=lambda film_id: (films[film_id][0], film_id))[:4]
             previews[f"{entry['kind']}:{entry['key']}"] = ids
             if distinct_previews:
                 used.update(ids)
         ids = {film_id for page in previews.values() for film_id in page}
-        library = {row.film_id: row for row in session.exec(select(LibraryFilmReadModel)
-                   .where(LibraryFilmReadModel.film_id.in_(ids))).all()} if ids else {}
+        # Some shelves share cards. Decode a fresh object per preview directly
+        # from the stored JSON instead of serializing an ORM payload again.
+        film = LibraryFilmReadModel
+        library = {key: payload for key, payload in session.exec(
+            select(film.film_id, type_coerce(film.payload, Text)).where(film.film_id.in_(ids))
+        )} if ids else {}
         return [{"id": f"{entry['kind']}:{entry['key']}", "kind": entry["kind"],
                  "key": entry["key"], "label": entry["label"], "count": len(entry["ids"]),
-                 "unwatched_count": sum(not films[film_id].watched for film_id in entry["ids"]),
-                 "previews": [json.loads(json.dumps(library[film_id].payload, ensure_ascii=False))
+                 "unwatched_count": sum(not films[film_id][1] for film_id in entry["ids"]),
+                 "previews": [json.loads(library[film_id])
                               for film_id in previews[f"{entry['kind']}:{entry['key']}"] if film_id in library]}
                 for entry in entries if previews[f"{entry['kind']}:{entry['key']}"]]
 
@@ -179,11 +213,12 @@ class ExploreQueryService:
         """A bounded, deterministic set of nonempty local entry points; no inference."""
         with Session(engine) as session:
             self._require(session)
-            films = list(session.exec(select(ExploreFilmReadModel)).all())
+            films = list(session.exec(select(ExploreFilmReadModel.film_id, ExploreFilmReadModel.watched)).all())
             visible = {row.film_id for row in films}
             viewed = {row.film_id for row in films if row.watched}
             view_ids = visible if view == "all" else viewed if view == "watched" else visible - viewed
-            rows = session.exec(select(ExploreFacetReadModel)
+            facet = ExploreFacetReadModel
+            rows = session.exec(select(facet.film_id, facet.dimension, facet.facet_key, facet.display_label)
                 .where(ExploreFacetReadModel.eligible.is_(True))
                 .order_by(ExploreFacetReadModel.normalized_label, ExploreFacetReadModel.facet_key)).all()
             grouped: dict[tuple[str, str], dict[str, Any]] = {}
@@ -224,7 +259,7 @@ class ExploreQueryService:
                         break
             preview_ids = set().union(*(entry["ids"] for entry in candidates))
             library_rows = {row.film_id: row for row in session.exec(
-                select(LibraryFilmReadModel)
+                select(LibraryFilmReadModel.film_id, LibraryFilmReadModel.payload)
             ).all()} if preview_ids else {}
             items = []
             for entry in candidates:
@@ -317,7 +352,7 @@ class ExploreQueryService:
                 query=normalized_query or None,
                 limit=limit,
                 offset=offset,
-            )
+            ) if total else []
             next_offset = offset + len(items) if offset + len(items) < total else None
             return {
                 "visibility_policy": EXPLORE_VISIBILITY_POLICY,
@@ -346,7 +381,7 @@ class ExploreQueryService:
         }
         with Session(engine) as session:
             self._require(session)
-            film_rows = list(session.exec(select(ExploreFilmReadModel)).all())
+            film_rows = list(session.exec(select(ExploreFilmReadModel.film_id, ExploreFilmReadModel.watched)).all())
             view_ids = {
                 row.film_id
                 for row in film_rows
@@ -354,10 +389,12 @@ class ExploreQueryService:
                 or (view == "watched" and row.watched)
                 or (view == "unwatched" and not row.watched)
             }
+            facet = ExploreFacetReadModel
             facet_rows = {
                 dimension: list(
                     session.exec(
-                        select(ExploreFacetReadModel)
+                        select(facet.film_id, facet.facet_key, facet.display_label,
+                               facet.normalized_label, facet.payload)
                         .where(ExploreFacetReadModel.dimension == dimension)
                         .where(ExploreFacetReadModel.eligible.is_(True))
                         .order_by(
@@ -371,7 +408,7 @@ class ExploreQueryService:
             }
             library_rows = {
                 row.film_id: row
-                for row in session.exec(select(LibraryFilmReadModel)).all()
+                for row in session.exec(select(LibraryFilmReadModel.film_id, LibraryFilmReadModel.payload)).all()
             }
             current_ids = self._strict_ids(view_ids, facet_rows, normalized, person_match)
             dimensions = []
@@ -491,16 +528,17 @@ class ExploreQueryService:
                 if not keys:
                     continue
                 if dimension == "person" and (person_roles or person_match == "all"):
-                    facets = session.exec(select(ExploreFacetReadModel)
+                    facet = ExploreFacetReadModel
+                    facets = session.exec(select(facet.facet_key, facet.film_id, facet.payload)
                         .where(ExploreFacetReadModel.dimension == "person")
                         .where(ExploreFacetReadModel.facet_key.in_(keys))
                         .where(ExploreFacetReadModel.eligible.is_(True))).all()
                     roles = person_roles or {}
                     memberships = {key: set() for key in keys}
-                    for row in facets:
-                        if (roles.get(row.facet_key, "any") == "any"
-                                or roles[row.facet_key] in (row.payload or {}).get("roles", [])):
-                            memberships[row.facet_key].add(row.film_id)
+                    for key, film_id, payload in facets:
+                        if (roles.get(key, "any") == "any"
+                                or roles[key] in (payload or {}).get("roles", [])):
+                            memberships[key].add(film_id)
                     matching = (set.intersection(*memberships.values()) if person_match == "all"
                                 else set.union(*memberships.values()))
                 else:
@@ -514,43 +552,16 @@ class ExploreQueryService:
                     )
                 candidate_ids = matching if candidate_ids is None else candidate_ids & matching
 
-            statement = select(ExploreFilmReadModel)
-            if candidate_ids is not None:
-                if not candidate_ids:
-                    rows: list[ExploreFilmReadModel] = []
-                else:
-                    statement = statement.where(ExploreFilmReadModel.film_id.in_(candidate_ids))
-                    rows = self._ordered_films(session, statement, view, sort, direction)
-            else:
-                rows = self._ordered_films(session, statement, view, sort, direction)
-
-            total = len(rows)
-            page_rows = rows[offset : offset + limit]
-            page_ids = [row.film_id for row in page_rows]
-            library_rows = {
-                row.film_id: row
-                for row in (
-                    session.exec(
-                        select(LibraryFilmReadModel).where(
-                            LibraryFilmReadModel.film_id.in_(page_ids)
-                        )
-                    ).all()
-                    if page_ids
-                    else []
-                )
-            }
+            ids = self._ordered_film_ids(session, candidate_ids, view, sort, direction)
+            total = len(ids)
+            page_ids = ids[offset : offset + limit]
+            film = LibraryFilmReadModel
+            library = {key: payload for key, payload in session.exec(
+                select(film.film_id, film.payload).where(film.film_id.in_(page_ids))
+            )} if page_ids else {}
             matches = self._matched_facts(session, page_ids, normalized)
-            items = []
-            for row in page_rows:
-                library_row = library_rows.get(row.film_id)
-                if library_row is None:
-                    continue
-                items.append(
-                    {
-                        "film": json.loads(json.dumps(library_row.payload, ensure_ascii=False)),
-                        "matched_facts": matches.get(row.film_id, []),
-                    }
-                )
+            items = [{"film": library[key], "matched_facts": matches.get(key, [])}
+                     for key in page_ids if key in library]
             next_offset = offset + len(items) if offset + len(items) < total else None
             return {
                 "visibility_policy": EXPLORE_VISIBILITY_POLICY,
@@ -646,17 +657,17 @@ class ExploreQueryService:
         metadata = defaultdict(lambda: {"roles": set(), "source_kinds": set()})
         if keys:
             rows = session.exec(
-                select(ExploreFacetReadModel)
+                select(ExploreFacetReadModel.facet_key, ExploreFacetReadModel.payload)
                 .where(ExploreFacetReadModel.dimension == dimension)
                 .where(ExploreFacetReadModel.facet_key.in_(keys))
                 .where(ExploreFacetReadModel.eligible.is_(True))
             ).all()
-            for row in rows:
-                payload = row.payload or {}
+            for key, payload in rows:
+                payload = payload or {}
                 source_kind = payload.get("source_kind")
                 if source_kind in SAFE_SOURCE_KINDS:
-                    metadata[row.facet_key]["source_kinds"].add(source_kind)
-                metadata[row.facet_key]["roles"].update(
+                    metadata[key]["source_kinds"].add(source_kind)
+                metadata[key]["roles"].update(
                     role for role in payload.get("roles", []) if role in SAFE_ROLES
                 )
         return {
@@ -677,18 +688,19 @@ class ExploreQueryService:
         for dimension in EXPLORE_DIMENSIONS:
             for key in filters[dimension]:
                 rows = session.exec(
-                    select(ExploreFacetReadModel)
+                    select(ExploreFacetReadModel.display_label, ExploreFacetReadModel.eligible,
+                           ExploreFacetReadModel.payload)
                     .where(ExploreFacetReadModel.dimension == dimension)
                     .where(ExploreFacetReadModel.facet_key == key)
                     .order_by(ExploreFacetReadModel.eligible.desc(), ExploreFacetReadModel.film_id)
                 ).all()
                 label = rows[0].display_label if rows else key
-                eligible = [row for row in rows if row.eligible]
+                eligible = [payload for _, valid, payload in rows if valid]
                 roles = sorted(
                     {
                         role
-                        for row in eligible
-                        for role in (row.payload or {}).get("roles", [])
+                        for payload in eligible
+                        for role in (payload or {}).get("roles", [])
                         if role in SAFE_ROLES
                     }
                 )
@@ -719,21 +731,22 @@ class ExploreQueryService:
             if not keys:
                 continue
             rows = session.exec(
-                select(ExploreFacetReadModel)
+                select(ExploreFacetReadModel.film_id, ExploreFacetReadModel.facet_key,
+                       ExploreFacetReadModel.display_label, ExploreFacetReadModel.payload)
                 .where(ExploreFacetReadModel.film_id.in_(film_ids))
                 .where(ExploreFacetReadModel.dimension == dimension)
                 .where(ExploreFacetReadModel.facet_key.in_(keys))
                 .where(ExploreFacetReadModel.eligible.is_(True))
                 .order_by(ExploreFacetReadModel.film_id, ExploreFacetReadModel.facet_key)
             ).all()
-            for row in rows:
-                payload = row.payload or {}
+            for film_id, facet_key, label, payload in rows:
+                payload = payload or {}
                 source_kind = payload.get("source_kind")
-                result[row.film_id].append(
+                result[film_id].append(
                     {
-                        "dimension": row.dimension,
-                        "key": row.facet_key,
-                        "label": row.display_label,
+                        "dimension": dimension,
+                        "key": facet_key,
+                        "label": label,
                         "roles": sorted(
                             role for role in payload.get("roles", []) if role in SAFE_ROLES
                         ),
@@ -747,7 +760,7 @@ class ExploreQueryService:
     @staticmethod
     def _strict_ids(
         view_ids: set[str],
-        facet_rows: dict[str, list[ExploreFacetReadModel]],
+        facet_rows: dict[str, list[Row]],
         filters: dict[str, list[str]],
         person_match: str = "any",
     ) -> set[str]:
@@ -770,7 +783,7 @@ class ExploreQueryService:
     def _preview_film(
         cls,
         film_ids: set[str],
-        library_rows: dict[str, LibraryFilmReadModel],
+        library_rows: dict[str, Row],
     ) -> dict[str, Any] | None:
         rows = [library_rows[film_id] for film_id in film_ids if film_id in library_rows]
         if not rows:
@@ -791,7 +804,7 @@ class ExploreQueryService:
         }
 
     @staticmethod
-    def _preview_sort_key(row: LibraryFilmReadModel) -> tuple[Any, ...]:
+    def _preview_sort_key(row: Row) -> tuple[Any, ...]:
         payload = row.payload or {}
         artwork = ((payload.get("primary_item") or {}).get("artwork") or {})
         if artwork.get("poster_thumb_local") or artwork.get("backdrop_thumb_local"):
@@ -809,13 +822,18 @@ class ExploreQueryService:
         )
 
     @staticmethod
-    def _ordered_films(
+    def _ordered_film_ids(
         session: Session,
-        statement,
+        candidate_ids: set[str] | None,
         view: str,
         sort: str,
         direction: str,
-    ) -> list[ExploreFilmReadModel]:
+    ) -> list[str]:
+        statement = select(ExploreFilmReadModel.film_id)
+        if candidate_ids is not None:
+            if not candidate_ids:
+                return []
+            statement = statement.where(ExploreFilmReadModel.film_id.in_(candidate_ids))
         if view == "watched":
             statement = statement.where(ExploreFilmReadModel.watched.is_(True))
         elif view == "unwatched":
@@ -845,24 +863,11 @@ class ExploreQueryService:
 
     @staticmethod
     def _coverage(session: Session, dimension: str, total_films: int) -> dict[str, int]:
-        covered = len(
-            set(
-                session.exec(
-                    select(ExploreFacetReadModel.film_id)
-                    .where(ExploreFacetReadModel.dimension == dimension)
-                    .where(ExploreFacetReadModel.eligible.is_(True))
-                ).all()
-            )
-        )
-        conflicted = len(
-            set(
-                session.exec(
-                    select(ExploreFacetReadModel.film_id)
-                    .where(ExploreFacetReadModel.dimension == dimension)
-                    .where(ExploreFacetReadModel.conflicted.is_(True))
-                ).all()
-            )
-        )
+        facet = ExploreFacetReadModel
+        covered, conflicted = session.exec(select(
+            func.count(func.distinct(case((facet.eligible.is_(True), facet.film_id)))),
+            func.count(func.distinct(case((facet.conflicted.is_(True), facet.film_id)))),
+        ).where(facet.dimension == dimension)).one()
         return {
             "total_films": total_films,
             "covered_films": covered,
@@ -872,13 +877,13 @@ class ExploreQueryService:
 
     @staticmethod
     def _require(session: Session) -> None:
-        for name in ("library", "explore_films", "explore_facets"):
-            state = session.get(ProjectionState, name)
-            if (
-                state is None
-                or state.status != "ready"
-                or state.projection_version != PROJECTION_VERSIONS[name]
-            ):
+        names = ("library", "explore_films", "explore_facets")
+        ready = {name: version for name, version in session.exec(
+            select(ProjectionState.name, ProjectionState.projection_version)
+            .where(ProjectionState.name.in_(names), ProjectionState.status == "ready")
+        )}
+        for name in names:
+            if ready.get(name) != PROJECTION_VERSIONS[name]:
                 raise ProjectionUnavailable(f"{name} projection is unavailable")
 
     @staticmethod

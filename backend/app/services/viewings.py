@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from datetime import date, datetime
 from uuid import uuid4
 
 from sqlalchemy import case, func
 from sqlmodel import Session, select
 
-from app.canonical_models import Film, LibraryItem, Viewing, ViewingWriteReceipt
+from app.canonical_models import Film, FilmMetadataOverride, FilmProfileState, LibraryItem, Viewing, ViewingWriteReceipt
 from app.contracts.structured_metadata import canonical_json_hash
 from app.contracts.viewings import ViewingWrite
 from app.database import engine
@@ -84,32 +85,30 @@ class ViewingManager:
         view: str = "timeline",
     ) -> dict:
         with Session(engine) as session:
+            # Keep the page, its count and its film states on one SQLite snapshot.
+            session.connection().exec_driver_sql("BEGIN")
             profile_id = canonical_runtime_writer.local_profile_id(session)
-            statement = self._active_statement(profile_id, film_id).order_by(
+            active = self._active_statement(profile_id, film_id)
+            order = (
                 case((Viewing.watched_at.is_(None), 1), else_=0),
                 Viewing.watched_at.desc(),
                 Viewing.updated_at.desc(),
                 Viewing.id.desc(),
             )
             if view == "recent":
-                latest_by_film: dict[str, Viewing] = {}
-                for viewing in session.exec(statement).all():
-                    latest_by_film.setdefault(viewing.film_id, viewing)
-                recent_rows = list(latest_by_film.values())
-                total = len(recent_rows)
-                rows = recent_rows[offset:offset + limit]
+                # Rank IDs only. Page the latest viewing per film before loading
+                # notes, including when a film has many historical viewings.
+                ranked = active.with_only_columns(
+                    Viewing.id, func.row_number().over(partition_by=Viewing.film_id, order_by=order).label("pos")
+                ).subquery()
+                statement = select(Viewing).join(ranked, ranked.c.id == Viewing.id).where(ranked.c.pos == 1)
+                count = func.count(Viewing.film_id.distinct())
             else:
-                count_statement = (
-                    select(func.count()).select_from(Viewing)
-                    .where(Viewing.profile_id == profile_id)
-                    .where(Viewing.review_status == "confirmed")
-                    .where(Viewing.deleted_at.is_(None))
-                )
-                if film_id:
-                    count_statement = count_statement.where(Viewing.film_id == film_id)
-                total = session.exec(count_statement).one()
-                rows = session.exec(statement.offset(offset).limit(limit)).all()
-            items = [self._timeline_entry(session, profile_id, row) for row in rows]
+                statement = active
+                count = func.count(Viewing.id)
+            total = session.execute(active.with_only_columns(count)).scalar_one()
+            rows = session.exec(statement.order_by(*order).offset(offset).limit(limit)).all()
+            items = self._timeline_entries(session, profile_id, rows)
             next_offset = offset + len(items) if offset + len(items) < total else None
             return {
                 "items": items,
@@ -140,7 +139,7 @@ class ViewingManager:
         values = ViewingWrite(rating=rating, notes=notes, idempotency_key=idempotency_key or "internal-validation")
         normalized, precision = normalize_watched_at(watched_at)
         request_hash = canonical_json_hash(["create", film_id, normalized, values.rating, values.notes])
-        with Session(engine) as session:
+        with Session(engine, info={"personal_write": True}) as session:
             session.connection().exec_driver_sql("BEGIN IMMEDIATE")
             if session.get(Film, film_id) is None:
                 return None
@@ -196,7 +195,7 @@ class ViewingManager:
         if "watched_at" in changes:
             changes["watched_at"], changes["watched_at_precision"] = normalize_watched_at(changes["watched_at"])
         request_hash = canonical_json_hash(["update", viewing_id, revision, changes])
-        with Session(engine) as session:
+        with Session(engine, info={"personal_write": True}) as session:
             session.connection().exec_driver_sql("BEGIN IMMEDIATE")
             profile_id = canonical_runtime_writer.local_profile_id(session)
             replay = self._replay(session, profile_id, idempotency_key, request_hash)
@@ -222,7 +221,7 @@ class ViewingManager:
             return self._view(viewing)
 
     def delete(self, viewing_id: str, *, revision: str | None = None) -> dict:
-        with Session(engine) as session:
+        with Session(engine, info={"personal_write": True}) as session:
             session.connection().exec_driver_sql("BEGIN IMMEDIATE")
             profile_id = canonical_runtime_writer.local_profile_id(session)
             viewing = session.get(Viewing, viewing_id)
@@ -304,29 +303,38 @@ class ViewingManager:
         )
         return statement.where(Viewing.film_id == film_id) if film_id else statement
 
-    def _timeline_entry(self, session: Session, profile_id: str, viewing: Viewing) -> dict:
-        from app.services.film_metadata import effective_film
-
-        film = effective_film(session, session.get(Film, viewing.film_id))
-        in_library = session.exec(
-            select(LibraryItem.id)
-            .where(LibraryItem.film_id == viewing.film_id)
-            .where(LibraryItem.availability_status.notin_(("retired", "ignored")))
-        ).first() is not None
-        return {
-            "viewing": self._view(viewing),
-            "film": {
-                "id": viewing.film_id,
-                "title": film.canonical_title if film else "",
-                "year": film.release_year if film else None,
-                "in_library": in_library,
-            },
-            "profile_state": canonical_runtime_writer.derived_profile_state(
-                session,
-                profile_id,
-                viewing.film_id,
-            ),
-        }
+    def _timeline_entries(self, session: Session, profile_id: str, rows: Sequence[Viewing]) -> list[dict]:
+        if not rows:
+            return []
+        # The page may contain only an old viewing. Derive its film's current
+        # state from all confirmed viewings, including any manual mark off page.
+        ids = {row.film_id for row in rows}
+        active = self._active_statement(profile_id).where(Viewing.film_id == Film.id).correlate(Film)
+        latest = active.with_only_columns(Viewing.id).order_by(
+            Viewing.watched_at.desc(), Viewing.updated_at.desc(), Viewing.id.desc()
+        ).limit(1).scalar_subquery()
+        manual = active.where(Viewing.source == "manual", Viewing.source_record_id == Film.id).exists()
+        present = select(LibraryItem.id).where(
+            LibraryItem.film_id == Film.id, LibraryItem.availability_status.notin_(("retired", "ignored"))
+        ).exists()
+        statement = (
+            select(Film.id, Film.canonical_title, Film.release_year, FilmMetadataOverride.values,
+                   present, FilmProfileState, Viewing, manual)
+            .select_from(Film)
+            .outerjoin(FilmMetadataOverride, FilmMetadataOverride.film_id == Film.id)
+            .outerjoin(FilmProfileState, (FilmProfileState.film_id == Film.id) & (FilmProfileState.profile_id == profile_id))
+            .outerjoin(Viewing, Viewing.id == latest)
+            .where(Film.id.in_(ids))
+        )
+        films = {}
+        for fid, title, year, overrides, in_library, state, confirmed, marked in session.exec(statement):
+            overrides = overrides or {}
+            films[fid] = {
+                "film": {"id": fid, "title": overrides.get("title", title),
+                         "year": overrides.get("year", year), "in_library": in_library},
+                "profile_state": canonical_runtime_writer.profile_state_view(fid, state, confirmed, marked),
+            }
+        return [{"viewing": self._view(row), **films[row.film_id]} for row in rows]
 
     @staticmethod
     def _view(viewing: Viewing) -> dict:

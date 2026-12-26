@@ -6,6 +6,7 @@ from unittest.mock import MagicMock, patch
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from sqlalchemy import event
 from sqlmodel import Session
 
 import test_explore_query as fixture
@@ -55,6 +56,26 @@ class DiscoverySearchTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(self.interpret(text, allow_ai=True)["status"], "keyword")
         self.interpreter.interpret_search.assert_not_called()
+
+    def test_unwrapped_local_rule_checks_each_literal_identity_once(self):
+        statements = []
+
+        def record(_connection, _cursor, statement, *_args):
+            statements.append(statement)
+
+        event.listen(self.engine, "before_cursor_execute", record)
+        try:
+            result = self.interpret("Japanese films")
+        finally:
+            event.remove(self.engine, "before_cursor_execute", record)
+        self.assertEqual(result["plan"]["country"], "JP")
+        self.assertEqual(sum("film_search_read_model" in sql for sql in statements), 1)
+        self.assertEqual(sum("person_alias" in sql for sql in statements), 1)
+
+    def test_two_letter_country_codes_remain_case_sensitive(self):
+        self.assertNotIn("country", local_plan("show us films in the library")[0])
+        self.assertEqual(local_plan("show us films from IN")[0]["country"], "IN")
+        self.assertEqual(local_plan("show us films from US")[0]["country"], "US")
 
     def test_complete_local_requests_need_no_key_confirmation_or_inference(self):
         cases = (

@@ -453,8 +453,12 @@ class RootVideoOrganizer:
         try:
             entries = directory.iterdir()
             for path in entries:
+                # A library root mostly contains film folders. Reject non-video
+                # names before any per-entry stat or link check on the share.
+                if path.suffix.lower() not in self.video_extensions:
+                    continue
                 try:
-                    is_video_file = not is_link(path) and path.is_file() and path.suffix.lower() in self.video_extensions
+                    is_video_file = not is_link(path) and path.is_file()
                 except OSError:
                     continue
                 if is_video_file:
