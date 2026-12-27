@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+from functools import lru_cache
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from urllib.parse import quote
 
@@ -19,13 +20,21 @@ def is_link(path: Path) -> bool:
     return path.is_symlink() or path.is_junction()
 
 
+@lru_cache(maxsize=64)
+def _root_paths(absolute: str) -> tuple[Path, tuple[Path, ...]]:
+    # Cache only the lexical split. Link checks on the root and every
+    # ancestor still run for each use, even after replacing a directory.
+    root = Path(absolute)
+    return root, tuple(root.parents)
+
+
 def safe_path(path: str | Path, root: str | Path) -> Path:
     """Check lexical containment and every component, including missing paths.
 
     Do not resolve links before checking: even an in-root link is not traversed.
     Permission errors propagate instead of masquerading as absence.
     """
-    root = Path(os.path.abspath(root))
+    root, parents = _root_paths(os.path.abspath(root))
     path = Path(path)
     if not path.is_absolute() or ".." in path.parts:
         raise MediaBoundaryError("Media path is outside configured roots")
@@ -40,9 +49,26 @@ def safe_path(path: str | Path, root: str | Path) -> Path:
         if is_link(current):
             raise MediaBoundaryError("Media links are not traversed")
     # Also catch a root whose ancestor was replaced with a link after saving.
-    if any(is_link(parent) for parent in root.parents):
+    if any(is_link(parent) for parent in parents):
         raise MediaBoundaryError("Media root has changed")
     return path
+
+
+def validate_folder_files(folder: str | Path | None, files: tuple[str | None, ...], root: str | Path) -> None:
+    """Check one observation's common directory once, then each file itself.
+
+    Only exact lexical siblings share the check, including on case-sensitive
+    Windows volumes. Other spellings and nested paths get the full check.
+    """
+    parent = safe_path(folder, root) if folder else None
+    for value in files:
+        if not value:
+            continue
+        path = Path(value)
+        if parent is None or path.parent.parts != parent.parts or path.name in ("", ".."):
+            safe_path(path, root)
+        elif is_link(path):
+            raise MediaBoundaryError("Media links are not traversed")
 
 
 def configured_root(path: str | Path, roots: list[str] | None = None, *, session=None) -> Path:

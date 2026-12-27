@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/Button";
 import { API } from "@/lib/api";
 import { invalidateViewingCaches, useUpdateFilmProfileState } from "@/hooks/useFilm";
 import { todayLocalDate, watchedActionFor } from "@/lib/diary";
-import type { AudioTrack, FilmProfileState, LibraryFilmSummary } from "@/types/movie";
+import type { AudioTrack, FilmProfileState, LibraryCard } from "@/types/movie";
 import ExternalScoreStrip from "../components/ExternalScoreStrip";
 
 // An additional touchscreen must not disable hover for a primary mouse/trackpad.
@@ -28,12 +28,12 @@ const getTouchSnapshot = () => getTouchQuery().matches;
 const getTouchServerSnapshot = () => false;
 
 interface LibraryMovieCardProps {
-  movie: LibraryFilmSummary;
+  movie: LibraryCard;
   profile?: FilmProfileState;
   priority?: boolean;
   readOnly?: boolean;
   deferInspector?: boolean;
-  onProfileSaved?: (state: FilmProfileState, film: LibraryFilmSummary) => void;
+  onProfileSaved?: (state: FilmProfileState, film: LibraryCard) => void;
 }
 
 type MediaSpecBadge = {
@@ -165,7 +165,7 @@ function formatVideoCodec(codec?: string | null) {
   return codecMap[codec.toLowerCase()] || codec.toUpperCase();
 }
 
-function formatResolutionBadge(movie: LibraryFilmSummary) {
+function formatResolutionBadge(movie: LibraryCard) {
   const width = movie.primary_item.video?.width;
   const height = movie.primary_item.video?.height;
   if (!width || !height) {
@@ -204,7 +204,7 @@ function countryToCode(country?: string | null) {
   return COUNTRY_CODE_ALIASES[normalized] || null;
 }
 
-function getMediaSpecBadges(movie: LibraryFilmSummary): MediaSpecBadge[] {
+function getMediaSpecBadges(movie: LibraryCard): MediaSpecBadge[] {
   const video = movie.primary_item.video;
   const resolution = formatResolutionBadge(movie);
   const dynamicRange = formatDynamicRange(video?.dynamic_range);
@@ -231,7 +231,7 @@ function getMediaSpecBadges(movie: LibraryFilmSummary): MediaSpecBadge[] {
   return badges.filter((badge): badge is MediaSpecBadge => Boolean(badge)).slice(0, 5);
 }
 
-function getMetadataBadge(movie: LibraryFilmSummary) {
+function getMetadataBadge(movie: LibraryCard) {
   const metadata = movie.primary_item.metadata;
   if (metadata.source !== "filename" && metadata.scrape_status !== "failed") {
     return null;
@@ -246,67 +246,45 @@ function getMetadataBadge(movie: LibraryFilmSummary) {
   return "metadataUnmatched";
 }
 
-function LibraryMovieCard({ movie, profile = movie.profile_state, priority = false, readOnly = false,
-  deferInspector = false, onProfileSaved }: LibraryMovieCardProps) {
+function filmLink(id: string) {
+  // Film details are dynamic with no loading boundary. Viewport prefetches
+  // per card only fetch the route shell and compete with visible batches.
+  return {
+    href: `/library/${id}`,
+    prefetch: false,
+    scroll: false,
+    onClick: () => rememberFilmReturn(id),
+  };
+}
+
+// Scroll batches can mount many cards at once. Allocate mutation hooks,
+// status and hidden metadata only for panels that actually get rendered.
+function CardInspector({ movie, profileState, touchControl, actionsOpen, onSaved }: {
+  movie: LibraryCard;
+  profileState: FilmProfileState;
+  touchControl: boolean;
+  actionsOpen: boolean;
+  onSaved: (state: FilmProfileState) => void;
+}) {
   const t = useTranslations("Library");
   const { cache } = useSWRConfig();
   const router = useRouter();
   const { trigger, isMutating } = useUpdateFilmProfileState(movie.id);
-  const artwork = movie.primary_item.artwork;
-  const [localState, setLocalState] = useState<{ baseline: string | null | undefined; state: FilmProfileState } | null>(null);
-  const profileState = localState && localState.baseline === profile.updated_at ? localState.state : profile;
-  const setProfileState = (state: FilmProfileState) => setLocalState({ baseline: profile.updated_at, state });
-  const [actionsOpen, setActionsOpen] = useState(false);
-  const [actionsDismissed, setActionsDismissed] = useState(false);
-  // Keep server-rendered cards complete. Client batches only need the hidden
-  // panel's contents on first interaction, then retain them across focus changes.
-  const [inspectorReady, setInspectorReady] = useState(!deferInspector);
   const [feedback, setFeedback] = useState<"failed" | "refreshFailed" | null>(null);
   const [retryAction, setRetryAction] = useState<"favorite" | "watched" | null>(null);
   const submitting = useRef(false);
-  const cardRoot = useRef<HTMLDivElement>(null);
-  const filmTrigger = useRef<HTMLElement>(null);
-  const touchInput = useSyncExternalStore(subscribeTouchInput, getTouchSnapshot, getTouchServerSnapshot);
-  const touchControl = touchInput && !readOnly;
-  const panelId = useId();
-  // Film details are dynamic with no loading boundary. Viewport prefetches
-  // per card only fetch the route shell and compete with visible batches.
-  const detailLink = {
-    href: `/library/${movie.id}`,
-    prefetch: false,
-    scroll: false,
-    onClick: () => rememberFilmReturn(movie.id),
-  };
-  useEffect(() => {
-    if (!touchControl || !actionsOpen) return;
-    const dismissOutside = (event: MouseEvent) => {
-      if (!cardRoot.current?.contains(event.target as Node)) {
-        setActionsOpen(false); setActionsDismissed(true);
-      }
-    };
-    // Collapse after activation, so tapping another card cannot move its target mid-tap.
-    document.addEventListener("click", dismissOutside);
-    return () => document.removeEventListener("click", dismissOutside);
-  }, [actionsOpen, touchControl]);
+  // A closed touch panel has display: none. Keep pending saves and retry
+  // feedback across taps without subscribing its hidden link to navigation.
+  if (touchControl && !actionsOpen) return null;
+
+  const title = movie.title;
   const watched = Boolean(profileState.watched);
   const favorite = Boolean(profileState.favorite);
-  // Generated thumbnails already include the source path, timestamp and size
-  // in their cache key. Metadata-only edits should not re-encode every size.
-  const thumbnailKeyed = /^\/artwork-cache\/backdrop-[a-f0-9]{24}\.jpg$/.test(artwork.backdrop_thumb_local ?? "");
-  const artworkVersion = !thumbnailKeyed && movie.primary_item.metadata.updated_at
-    ? `?v=${encodeURIComponent(movie.primary_item.metadata.updated_at)}`
-    : "";
-  const backdropPath = artwork.backdrop_thumb_local || artwork.backdrop_local;
-  const backdropSrc = backdropPath
-    ? `${API.mediaUrl(backdropPath)}${artworkVersion}`
-    : artwork.backdrop_provider ? API.providerArtworkUrl(artwork.backdrop_provider) : null;
-  const title = movie.title;
   const description = movie.overview || movie.micro_genre || "";
   const country = movie.countries?.[0];
   const countryCode = countryToCode(country);
   const extraCountryCount = Math.max((movie.countries?.length || 0) - 1, 0);
-  const mediaSpecBadges = inspectorReady ? getMediaSpecBadges(movie) : [];
-  const metadataBadge = getMetadataBadge(movie);
+  const mediaSpecBadges = getMediaSpecBadges(movie);
   const tags = [
     movie.micro_genre,
     ...(movie.genres || []),
@@ -337,8 +315,7 @@ function LibraryMovieCard({ movie, profile = movie.profile_state, priority = fal
       submitting.current = false;
       return;
     }
-    setProfileState(saved);
-    onProfileSaved?.(saved, movie);
+    onSaved(saved);
     try { await invalidateViewingCaches(movie.id, cache.keys()); } catch { setFeedback("refreshFailed"); }
     submitting.current = false;
   };
@@ -348,6 +325,177 @@ function LibraryMovieCard({ movie, profile = movie.profile_state, priority = fal
     try { await invalidateViewingCaches(movie.id, cache.keys()); setFeedback(null); } catch { setFeedback("refreshFailed"); }
   };
 
+  return (
+    <div className="z-raised relative space-y-4">
+      {touchControl && <Link {...filmLink(movie.id)}
+        className="focus-ring inline-flex min-h-11 items-center gap-2 text-sm font-medium text-ink underline underline-offset-4">
+        {t("viewFilmDetails")}<ArrowUpRight className="h-4 w-4" aria-hidden="true" />
+      </Link>}
+      <div className="flex flex-wrap items-center gap-3">
+        <button
+          type="button"
+          onClick={() => void updateState("watched")}
+          aria-disabled={isMutating}
+          className={`focus-ring duration-standard inline-flex min-h-11 items-center gap-2 rounded-pill px-4 text-sm font-black tracking-wide uppercase transition-colors ${
+            watched
+              ? "bg-inverse text-inverse-ink group-hover:bg-neutral-200"
+              : "border border-ink/55 text-ink hover:border-ink hover:bg-inverse hover:text-inverse-ink"
+          } disabled:cursor-not-allowed disabled:opacity-60`}
+          aria-label={watched && !profileState.manual_watched ? t("viewDiary") : watched ? t("markUnwatched") : t("markWatched")}
+          title={watched && !profileState.manual_watched ? t("viewDiary") : watched ? t("markUnwatched") : t("markWatched")}
+        >
+          {isMutating ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
+          {watched && !profileState.manual_watched ? t("viewDiary") : watched ? t("watched") : t("markWatched")}
+        </button>
+        <button
+          type="button"
+          onClick={() => void updateState("favorite")}
+          aria-disabled={isMutating}
+          className={`focus-ring duration-standard flex h-11 w-11 items-center justify-center rounded-pill border transition-colors ${
+            favorite
+              ? "border-inverse bg-inverse text-inverse-ink"
+              : "border-ink/55 text-ink hover:border-ink"
+          } disabled:cursor-not-allowed disabled:opacity-60`}
+          aria-label={favorite ? t("unfavorite") : t("favorite")}
+          title={favorite ? t("unfavorite") : t("favorite")}
+        >
+          <Star className={`h-4 w-4 ${favorite ? "fill-current" : ""}`} />
+        </button>
+      </div>
+
+      {feedback && <div role="status" className="space-y-2 text-sm text-warning">
+        <p>{t(feedback === "failed" ? "cardSaveFailed" : "cardRefreshFailed")}</p>
+        <Button size="sm" aria-disabled={isMutating} onClick={() => void retry()}>{t("retryAction")}</Button>
+      </div>}
+      <p className="overflow-hidden text-[15px] leading-snug text-ink-muted [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:4]">
+        {description || `${title} (${movie.year})`}
+      </p>
+
+      <ExternalScoreStrip scores={movie.external_scores} compact showLinks={false} />
+
+      {(mediaSpecBadges.length > 0 || country) && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {mediaSpecBadges.map((badge) => (
+            <span
+              key={badge.label}
+              className={
+                badge.kind
+                  ? "inline-flex h-5 items-center text-ink"
+                  : badge.variant === "solid"
+                  ? "inline-flex h-5 items-center rounded-control border border-ink/60 bg-ink/90 px-1.5 text-[10px] leading-none font-black text-line-strong uppercase shadow-[inset_0_1px_0_rgba(255,255,255,0.8),0_1px_6px_rgba(255,255,255,0.08)]"
+                  : "inline-flex h-5 items-center rounded-control border border-ink/35 bg-ink/[0.06] px-1.5 text-[10px] leading-none font-black text-ink uppercase shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]"
+              }
+            >
+              {badge.kind === "dolby-vision" ? (
+                <Image
+                  src="/dolby-vision.svg"
+                  alt="Dolby Vision"
+                  width={56}
+                  height={14}
+                  className="h-3.5 w-auto opacity-90"
+                />
+              ) : badge.kind === "dts" ? (
+                <Image
+                  src="/dts.svg"
+                  alt="DTS"
+                  width={34}
+                  height={15}
+                  className="h-3.5 w-auto opacity-90"
+                />
+              ) : (
+                badge.label
+              )}
+            </span>
+          ))}
+          {country && (
+            <span
+              className="inline-flex h-5 items-center gap-1 rounded-control border border-ink/35 bg-ink/[0.06] px-1.5 text-[10px] leading-none font-black text-ink uppercase shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]"
+              title={movie.countries?.join(", ")}
+              aria-label={movie.countries?.join(", ")}
+            >
+              <Globe2 className="h-3 w-3 shrink-0 text-ink-subtle" aria-hidden="true" />
+              <span className="max-w-20 truncate">{countryCode || country}</span>
+              {extraCountryCount > 0 && (
+                <span className="text-[10px] font-bold text-ink-muted">+{extraCountryCount}</span>
+              )}
+            </span>
+          )}
+        </div>
+      )}
+
+      {tags.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {tags.map((tag) => (
+            <span
+              key={tag}
+              className="max-w-full truncate rounded-pill border border-ink/10 bg-ink/5 px-2.5 py-1 text-[10px] font-black tracking-widest text-ink-muted uppercase"
+            >
+              {tag}
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function LibraryMovieCard({ movie, profile = movie.profile_state, priority = false, readOnly = false,
+  deferInspector = false, onProfileSaved }: LibraryMovieCardProps) {
+  const t = useTranslations("Library");
+  const artwork = movie.primary_item.artwork;
+  const [localState, setLocalState] = useState<{ baseline: string | null | undefined; state: FilmProfileState } | null>(null);
+  const profileState = localState && localState.baseline === profile.updated_at ? localState.state : profile;
+  const onSaved = (state: FilmProfileState) => {
+    setLocalState({ baseline: profile.updated_at, state });
+    onProfileSaved?.(state, movie);
+  };
+  const [actionsOpen, setActionsOpen] = useState(false);
+  const [actionsDismissed, setActionsDismissed] = useState(false);
+  // Keep server-rendered cards complete. Client batches only need the hidden
+  // panel's contents on first interaction, then retain them across focus changes.
+  const [inspectorReady, setInspectorReady] = useState(!deferInspector);
+  const cardRoot = useRef<HTMLDivElement>(null);
+  const filmTrigger = useRef<HTMLElement>(null);
+  const touchInput = useSyncExternalStore(subscribeTouchInput, getTouchSnapshot, getTouchServerSnapshot);
+  const touchControl = touchInput && !readOnly;
+  const panelId = useId();
+  const detailLink = filmLink(movie.id);
+  const needsInspector = !readOnly && !touchControl && !inspectorReady;
+  useEffect(() => {
+    if (!needsInspector) return;
+    // Back navigation and scroll batches can put a newly mounted card
+    // under a stationary mouse, with CSS hover but no pointerenter event.
+    const frame = requestAnimationFrame(() => {
+      if (cardRoot.current?.querySelector(".library-card-media:is(:hover, :focus-within)")) {
+        setInspectorReady(true);
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [needsInspector]);
+  useEffect(() => {
+    if (!touchControl || !actionsOpen) return;
+    const dismissOutside = (event: MouseEvent) => {
+      if (!cardRoot.current?.contains(event.target as Node)) {
+        setActionsOpen(false); setActionsDismissed(true);
+      }
+    };
+    // Collapse after activation, so tapping another card cannot move its target mid-tap.
+    document.addEventListener("click", dismissOutside);
+    return () => document.removeEventListener("click", dismissOutside);
+  }, [actionsOpen, touchControl]);
+  const watched = Boolean(profileState.watched);
+  // Generated thumbnails already include the source path, timestamp and size
+  // in their cache key. Metadata-only edits should not re-encode every size.
+  const thumbnailKeyed = /^\/artwork-cache\/backdrop-[a-f0-9]{24}\.jpg$/.test(artwork.backdrop_thumb_local ?? "");
+  const artworkVersion = !thumbnailKeyed && movie.primary_item.metadata.updated_at
+    ? `?v=${encodeURIComponent(movie.primary_item.metadata.updated_at)}`
+    : "";
+  const backdropPath = artwork.backdrop_thumb_local || artwork.backdrop_local;
+  const backdropSrc = backdropPath
+    ? `${API.mediaUrl(backdropPath)}${artworkVersion}`
+    : artwork.backdrop_provider ? API.providerArtworkUrl(artwork.backdrop_provider) : null;
+  const title = movie.title;
+  const metadataBadge = getMetadataBadge(movie);
   const artworkContent = (
     <div className="relative h-full w-full overflow-hidden rounded-media">
       {backdropSrc ? (
@@ -398,8 +546,9 @@ function LibraryMovieCard({ movie, profile = movie.profile_state, priority = fal
         {/* Landscape Still */}
         <div className={`${readOnly ? "" : "library-card-media group"} relative aspect-video w-full bg-surface-raised`}
           data-actions-open={actionsOpen} data-actions-dismissed={actionsDismissed} data-touch-control={touchControl}
+          onPointerOver={needsInspector ? () => setInspectorReady(true) : undefined}
           onPointerEnter={() => {
-            if (!touchControl && !inspectorReady) setInspectorReady(true);
+            if (needsInspector) setInspectorReady(true);
             setActionsDismissed(false);
           }}
           onPointerLeave={(event) => {
@@ -408,7 +557,7 @@ function LibraryMovieCard({ movie, profile = movie.profile_state, priority = fal
             event.currentTarget.querySelector<HTMLButtonElement>("button:focus:not(:focus-visible)")?.blur();
           }}
           onFocusCapture={(event) => {
-            if (!touchControl && !inspectorReady) setInspectorReady(true);
+            if (needsInspector) setInspectorReady(true);
             if (!event.currentTarget.contains(event.relatedTarget)) setActionsDismissed(false);
           }}
           onBlur={(event) => {
@@ -425,116 +574,8 @@ function LibraryMovieCard({ movie, profile = movie.profile_state, priority = fal
           </Link>}
 
           {!readOnly && <div id={panelId} className="library-card-inspector liquid-glass-popover z-inspector invisible absolute top-full right-0 left-0 overflow-hidden rounded-b-media border border-line/80 p-5 text-ink opacity-0 transition-[opacity,transform] duration-standard">
-            {inspectorReady && <div className="z-raised relative space-y-4">
-              {touchControl && <Link {...detailLink}
-                className="focus-ring inline-flex min-h-11 items-center gap-2 text-sm font-medium text-ink underline underline-offset-4">
-                {t("viewFilmDetails")}<ArrowUpRight className="h-4 w-4" aria-hidden="true" />
-              </Link>}
-              <div className="flex flex-wrap items-center gap-3">
-                <button
-                  type="button"
-                  onClick={() => void updateState("watched")}
-                  aria-disabled={isMutating}
-                  className={`focus-ring duration-standard inline-flex min-h-11 items-center gap-2 rounded-pill px-4 text-sm font-black tracking-wide uppercase transition-colors ${
-                    watched
-                      ? "bg-inverse text-inverse-ink group-hover:bg-neutral-200"
-                      : "border border-ink/55 text-ink hover:border-ink hover:bg-inverse hover:text-inverse-ink"
-                  } disabled:cursor-not-allowed disabled:opacity-60`}
-                  aria-label={watched && !profileState.manual_watched ? t("viewDiary") : watched ? t("markUnwatched") : t("markWatched")}
-                  title={watched && !profileState.manual_watched ? t("viewDiary") : watched ? t("markUnwatched") : t("markWatched")}
-                >
-                  {isMutating ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
-                  {watched && !profileState.manual_watched ? t("viewDiary") : watched ? t("watched") : t("markWatched")}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void updateState("favorite")}
-                  aria-disabled={isMutating}
-                  className={`focus-ring duration-standard flex h-11 w-11 items-center justify-center rounded-pill border transition-colors ${
-                    favorite
-                      ? "border-inverse bg-inverse text-inverse-ink"
-                      : "border-ink/55 text-ink hover:border-ink"
-                  } disabled:cursor-not-allowed disabled:opacity-60`}
-                  aria-label={favorite ? t("unfavorite") : t("favorite")}
-                  title={favorite ? t("unfavorite") : t("favorite")}
-                >
-                  <Star className={`h-4 w-4 ${favorite ? "fill-current" : ""}`} />
-                </button>
-              </div>
-
-              {feedback && <div role="status" className="space-y-2 text-sm text-warning">
-                <p>{t(feedback === "failed" ? "cardSaveFailed" : "cardRefreshFailed")}</p>
-                <Button size="sm" aria-disabled={isMutating} onClick={() => void retry()}>{t("retryAction")}</Button>
-              </div>}
-              <p className="overflow-hidden text-[15px] leading-snug text-ink-muted [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:4]">
-                {description || `${title} (${movie.year})`}
-              </p>
-
-              <ExternalScoreStrip scores={movie.external_scores} compact showLinks={false} />
-
-              {(mediaSpecBadges.length > 0 || country) && (
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {mediaSpecBadges.map((badge) => (
-                    <span
-                      key={badge.label}
-                      className={
-                        badge.kind
-                          ? "inline-flex h-5 items-center text-ink"
-                          : badge.variant === "solid"
-                          ? "inline-flex h-5 items-center rounded-control border border-ink/60 bg-ink/90 px-1.5 text-[10px] leading-none font-black text-line-strong uppercase shadow-[inset_0_1px_0_rgba(255,255,255,0.8),0_1px_6px_rgba(255,255,255,0.08)]"
-                          : "inline-flex h-5 items-center rounded-control border border-ink/35 bg-ink/[0.06] px-1.5 text-[10px] leading-none font-black text-ink uppercase shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]"
-                      }
-                    >
-                      {badge.kind === "dolby-vision" ? (
-                        <Image
-                          src="/dolby-vision.svg"
-                          alt="Dolby Vision"
-                          width={56}
-                          height={14}
-                          className="h-3.5 w-auto opacity-90"
-                        />
-                      ) : badge.kind === "dts" ? (
-                        <Image
-                          src="/dts.svg"
-                          alt="DTS"
-                          width={34}
-                          height={15}
-                          className="h-3.5 w-auto opacity-90"
-                        />
-                      ) : (
-                        badge.label
-                      )}
-                    </span>
-                  ))}
-                  {country && (
-                    <span
-                      className="inline-flex h-5 items-center gap-1 rounded-control border border-ink/35 bg-ink/[0.06] px-1.5 text-[10px] leading-none font-black text-ink uppercase shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]"
-                      title={movie.countries?.join(", ")}
-                      aria-label={movie.countries?.join(", ")}
-                    >
-                      <Globe2 className="h-3 w-3 shrink-0 text-ink-subtle" aria-hidden="true" />
-                      <span className="max-w-20 truncate">{countryCode || country}</span>
-                      {extraCountryCount > 0 && (
-                        <span className="text-[10px] font-bold text-ink-muted">+{extraCountryCount}</span>
-                      )}
-                    </span>
-                  )}
-                </div>
-              )}
-
-              {tags.length > 0 && (
-                <div className="flex flex-wrap gap-2">
-                  {tags.map((tag) => (
-                    <span
-                      key={tag}
-                      className="max-w-full truncate rounded-pill border border-ink/10 bg-ink/5 px-2.5 py-1 text-[10px] font-black tracking-widest text-ink-muted uppercase"
-                    >
-                      {tag}
-                    </span>
-                  ))}
-                </div>
-              )}
-            </div>}
+            {inspectorReady && <CardInspector movie={movie} profileState={profileState}
+              touchControl={touchControl} actionsOpen={actionsOpen} onSaved={onSaved} />}
           </div>}
         </div>
 

@@ -16,7 +16,7 @@ from app.database import engine
 from app.models import Job, WorkflowRun, WorkflowStep
 from app.services.analysis import analysis_service
 from app.services.analysis_runtime import analysis_runtime_persistence as persistence
-from app.services.event_bus import library_event_bus
+from app.workflows.runtime import publish_queued
 from app.services.graph_query import GraphQueryService
 from app.services.historian import analysis_prompt_snapshot
 from app.workflows.analysis import execute_analysis_workflow
@@ -158,7 +158,7 @@ def confirm(selection):
         run_id = run.id
         session.commit()
         result = workflow_store.public_view_from_session(session, run_id)
-    library_event_bus.publish("workflow_queued", {"workflow": result})
+    publish_queued(result)
     return result
 
 

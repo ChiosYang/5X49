@@ -74,6 +74,7 @@ _TABLES = {
     "graph_nodes": GraphNodeReadModel,
     "graph_edges": GraphEdgeReadModel,
 }
+_SCAN_TIME_MODELS = (LibraryFilmReadModel, FilmDetailReadModel, ExploreFacetReadModel, CinemaDnaFilmReadModel)
 _PRIVATE_KEYS = {
     "absolute_path",
     "file_path",
@@ -257,6 +258,74 @@ class ProjectionCoordinator:
 
     def _current_row(self, name: str, row: Any) -> bool:
         return row.projection_version == PROJECTION_VERSIONS[name] and row.source_hash == self._expected_hash(row)
+
+    @staticmethod
+    def scan_digest(session: Session, films, entities, rows) -> None:
+        # Capture the actual output of the normal commit hook while the scan
+        # still owns the writer lock. The hook has no pending work at commit.
+        if session.info.get("projection_pending") or session.info.get("projection_affected_films"):
+            _refresh_before_commit(session)
+        for model in _TABLES.values():
+            if model is GraphNodeReadModel:
+                # A shared person or genre is projected again by other batches.
+                for chunk in _chunks(sorted(entities)):
+                    rows(model, model.entity_id.in_(chunk), shared=True)
+                continue
+            elif model is GraphEdgeReadModel:
+                owner = model.subject_entity_id
+            else:
+                owner = model.film_id
+            rows(model, owner.in_(films), timestamped=model in _SCAN_TIME_MODELS)
+
+    def refresh_scan_times(self, session: Session, times: dict[str, str]) -> bool:
+        """Advance clocks on a verified unchanged batch of single-edition films."""
+        states = {row.name: row for row in session.exec(select(ProjectionState))}
+        if not self._states_ready(states):
+            return False
+        replacements = []
+        for name, model in _TABLES.items():
+            if model not in _SCAN_TIME_MODELS:
+                continue
+            query = select(model).where(model.film_id.in_(times))
+            if model is ExploreFacetReadModel:
+                query = query.where(model.dimension == "genre")
+            rows = session.exec(query).all()
+            if model in (LibraryFilmReadModel, FilmDetailReadModel) and len(rows) != len(times):
+                return False
+            for row in rows:
+                if not self._current_row(name, row):
+                    return False
+                stamp = times[row.film_id]
+                payload = row.payload
+                if model in (LibraryFilmReadModel, FilmDetailReadModel):
+                    item = payload["primary_item"]
+                    item = {**item, "last_seen_at": stamp,
+                            "metadata": {**item["metadata"], "updated_at": stamp}}
+                    payload = {**payload, "primary_item": item}
+                    if model is FilmDetailReadModel:
+                        payload["editions"] = [item]
+                    sources = payload["resolved_sources"]
+                    genre = sources["genres"]
+                    if genre["source_kind"] == "nfo":
+                        payload["resolved_sources"] = {**sources, "genres": {**genre, "observed_at": stamp}}
+                elif model is ExploreFacetReadModel:
+                    payload = {**payload, "observed_at": stamp}
+                else:
+                    facts = [{**fact, "source": {**fact["source"], "observed_at": stamp}}
+                             if fact["dimension"] == "genre" else fact for fact in payload["facts"]]
+                    payload = {**payload, "facts": facts}
+                if payload != row.payload:
+                    replacements.append((row, payload))
+        now = _now()
+        for row, payload in replacements:
+            row.payload = payload
+            row.source_hash = self._expected_hash(row)
+            row.projected_at = now
+        session.flush()
+        # A scan also repairs stale aggregate counts and digests for views
+        # whose payloads did not change, just like the full projection hook.
+        self.refresh_states(session)
+        return True
 
     def rebuild_all(self, session: Session) -> dict[str, Any]:
         session.info["skip_projection_hook"] = True

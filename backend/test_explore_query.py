@@ -93,6 +93,45 @@ class ExploreQueryTests(unittest.TestCase):
         self.assertEqual(people["items"][0]["owned_count"], 2)
         self.assertEqual(people["items"][0]["watched_count"], 1)
 
+    def test_facets_reuse_only_coverage_until_a_local_or_external_write(self):
+        def people(query):
+            return explore_query_service.list_facets("person", query=query, limit=3, offset=0)
+
+        first = people("shared")
+        self.assertEqual(first["total"], 1)
+        self.assertEqual(first["coverage"]["covered_films"], 3)
+        first["coverage"]["covered_films"] = 99
+        statements = []
+
+        def record(_connection, _cursor, statement, *_args):
+            statements.append(statement)
+
+        sqlalchemy_event.listen(self.engine, "before_cursor_execute", record)
+        try:
+            miss = people("missing person")
+        finally:
+            sqlalchemy_event.remove(self.engine, "before_cursor_execute", record)
+        self.assertEqual(miss["total"], 0)
+        self.assertEqual(miss["coverage"]["covered_films"], 3)
+        self.assertFalse(any("conflicted" in sql for sql in statements))
+        self.assertEqual(explore_query_service.list_facets("country", query="JP", limit=3, offset=0)
+                         ["coverage"]["covered_films"], 2)
+
+        facet = ExploreFacetReadModel
+        with self.engine.begin() as connection:
+            connection.execute(facet.__table__.delete().where(
+                facet.dimension == "person", facet.film_id == self.films["Alpha"]))
+        self.assertEqual(people("shared")["coverage"]["covered_films"], 2)
+        writer = create_engine(f"sqlite:///{self.database_path}")
+        try:
+            with writer.begin() as connection:
+                connection.execute(facet.__table__.delete().where(facet.dimension == "person"))
+        finally:
+            writer.dispose()
+        final = people("shared")
+        self.assertEqual(final["coverage"]["covered_films"], 0)
+        self.assertEqual(final["total"], 0)
+
     def test_strict_filters_use_or_within_dimensions_and_and_across_dimensions(self):
         with Session(self.engine) as session:
             action = session.exec(select(Concept).where(Concept.canonical_name == "Action")).one()

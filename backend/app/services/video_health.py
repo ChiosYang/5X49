@@ -5,11 +5,11 @@ import hashlib
 import json
 import logging
 import os
-import os
 import stat
 import threading
 import time
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -23,6 +23,7 @@ from app.health_models import VideoHealth
 from app.models import Film, Job, LibraryItem, MediaAsset, Setting
 from app.services.event_bus import library_event_bus
 from app.services.media_roots import configured_root, MediaBoundaryError, safe_path
+from app.services.read_cache import sqlite_read_version
 from app.services.settings import get_media_dirs
 from app.services.maintenance_backup import file_lock, BackupError
 from app.services.video_health_decoder import ToolProcess, container_arguments, decode_arguments, probe_payload
@@ -109,6 +110,15 @@ class LoadObserver:
             return {"observable": False, "cpu": None, "disk": None}
 
 
+@dataclass(frozen=True)
+class _ScheduleInputs:
+    config: dict
+    runtime: dict
+    disabled: bool = False
+    jobs: bool = False
+    queue_empty: bool = False
+
+
 class VideoHealthService:
     def __init__(self, *, observer=None, clock=time.time):
         self.observer = observer or LoadObserver()
@@ -170,11 +180,15 @@ class VideoHealthService:
         return statement.where(or_(*(MediaAsset.locator.startswith(prefix, autoescape=True)
                                      for prefix in prefixes))) if prefixes else statement.where(False)
 
-    def has_manual_work(self, session):
-        candidates = select(VideoHealth.id).where(
+    @staticmethod
+    def _manual_candidates():
+        return select(VideoHealth.id).where(
             VideoHealth.priority == 20, VideoHealth.cancel_requested == False,
             or_(VideoHealth.status.in_(["unchecked", "queued", "checking"]),
                 and_(VideoHealth.status == "incomplete", VideoHealth.error_code.in_(RETRYABLE))))
+
+    def has_manual_work(self, session):
+        candidates = self._manual_candidates()
         # Most idle ticks have no manual work at all. Only resolve media roots
         # and latest receipts when there is a possible match.
         if session.exec(candidates.limit(1)).first() is None:
@@ -238,23 +252,51 @@ class VideoHealthService:
             with self.guard:
                 self.foreground_count -= 1
 
-    def scheduling_reason(self, *, active=False) -> str | None:
-        config = self.config()
+    def _schedule_inputs(self, *, active=False) -> _ScheduleInputs:
+        """Reuse only database facts. Always recheck load, deadlines and foreground work."""
+        with Session(database.engine) as session:
+            connection = session.connection()
+            stamp = None if active else sqlite_read_version(connection)
+            cached = connection.info.get("video_schedule")
+            if stamp is not None and cached and cached[0] == stamp:
+                return cached[1]
+
+            config = self.config(session)
+            state = self.runtime(session)
+            disabled = False
+            if not config["enabled"] and not config["paused"] and not state["manual"]:
+                candidates = self._manual_candidates()
+                disabled = session.exec(candidates.limit(1)).first() is None
+                if not disabled:
+                    # Root availability may change without a database write.
+                    stamp = None
+                    disabled = session.exec(self.scoped_receipts(session, candidates).limit(1)).first() is None
+
+            inputs = _ScheduleInputs(config, state, disabled)
+            if not disabled and not config["paused"]:
+                jobs = session.exec(select(Job.id).where(
+                    Job.status.in_(["queued", "running", "cancelling"])).limit(1)).first()
+                # A queued receipt can become due with no database write.
+                empty = not active and session.exec(select(VideoHealth.id).where(
+                    VideoHealth.status == "queued").limit(1)).first() is None
+                inputs = _ScheduleInputs(config, state, jobs=bool(jobs), queue_empty=empty)
+            if stamp is not None:
+                connection.info["video_schedule"] = (stamp, inputs)
+            return inputs
+
+    def scheduling_reason(self, *, active=False, inputs: _ScheduleInputs | None = None) -> str | None:
+        inputs = inputs or self._schedule_inputs(active=active)
+        config, state = inputs.config, inputs.runtime
         now = datetime.fromtimestamp(self.clock(), timezone.utc)
         if config["paused"]:
             self.idle_since = None
             return "paused"
-        if not config["enabled"]:
-            with Session(database.engine) as session:
-                if not self.runtime(session)["manual"] and not self.has_manual_work(session):
-                    return "disabled"
+        if inputs.disabled:
+            return "disabled"
         if not in_window(config, now):
             self.idle_since = None
             return "outside_window"
-        with Session(database.engine) as session:
-            jobs = session.exec(select(Job.id).where(Job.status.in_(["queued", "running", "cancelling"])).limit(1)).first()
-            state = self.runtime(session)
-        if self.foreground_count or jobs:
+        if self.foreground_count or inputs.jobs:
             self.idle_since = None
             return "application_busy"
         if not active and state["day"] == now.date().isoformat() and state["used_seconds"] >= config["daily_budget_minutes"] * 60:
@@ -280,14 +322,15 @@ class VideoHealthService:
 
     def tick(self):
         with self.guard:
-            reason = self.scheduling_reason()
+            inputs = self._schedule_inputs()
+            reason = self.scheduling_reason(inputs=inputs)
             self.reason = reason or "idle"
             if reason:
                 return
-            with Session(database.engine) as session:
-                due = self.runtime(session)["next_sample_at"] <= self.clock()
-            if due:
+            if inputs.runtime["next_sample_at"] <= self.clock():
                 self.discover(batch=4)
+            elif inputs.queue_empty:
+                return
             with Session(database.engine) as session:
                 statement = self.scoped_receipts(session, select(VideoHealth)).where(VideoHealth.status == "queued")
                 if not self.config(session)["enabled"] and not self.runtime(session)["manual"]:

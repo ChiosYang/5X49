@@ -51,6 +51,7 @@ class JobRuntime:
     def __init__(self):
         self._thread: threading.Thread | None = None
         self._stop_event = threading.Event()
+        self._wake = threading.Event()
         self._lock = threading.Lock()
 
     def start(self):
@@ -65,15 +66,25 @@ class JobRuntime:
 
     def stop(self):
         self._stop_event.set()
+        self._wake.set()
         thread = self._thread
         if thread and thread.is_alive():
             thread.join(timeout=5)
+
+    def wake(self):
+        """Check the durable queue promptly after a local enqueue commits."""
+        self._wake.set()
 
     def _run(self):
         from app.services.library_achievements import library_achievements
 
         next_check = 0
-        while not self._stop_event.is_set():
+        while True:
+            # Clear before reading. A commit or stop between the empty read
+            # and wait must still wake the worker. Keep polling other writers.
+            self._wake.clear()
+            if self._stop_event.is_set():
+                return
             job = job_store.claim_next()
             if not job:
                 # The projection revision is the durable work marker. Batch scans and
@@ -85,7 +96,7 @@ class JobRuntime:
                     except Exception:
                         logging.getLogger(__name__).warning("Library achievement reconciliation deferred")
                         next_check = time.monotonic() + 15
-                self._stop_event.wait(1)
+                self._wake.wait(1)
                 continue
             workflow = workflow_store.start_job(job["id"])
             if workflow:

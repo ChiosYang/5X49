@@ -1,9 +1,9 @@
 from pathlib import Path
 
 import requests
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 
-from app.api.common import DEFAULT_MEDIA_DIR, workflow_response
+from app.api.common import DEFAULT_MEDIA_DIR, stamp_library_revision, workflow_response
 from app.services.external_scores import external_score_service
 from app.services.library import library_manager
 from app.services.metadata.models import (
@@ -188,7 +188,7 @@ def get_library_scrape_status():
     return metadata_scraper.get_status()
 
 
-@router.get("/library/organization/candidates")
+@router.get("/library/organization/candidates", dependencies=[Depends(stamp_library_revision)])
 def get_library_organization_candidates():
     """List direct-root and legacy-inbox videos without exposing absolute paths."""
     try:

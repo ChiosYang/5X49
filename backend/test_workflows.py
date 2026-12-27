@@ -115,6 +115,25 @@ class WorkflowRuntimeTests(unittest.TestCase):
             self.assertEqual(len(session.exec(select(WorkflowRun)).all()), 1)
             self.assertEqual(len(session.exec(select(Job)).all()), 1)
 
+    def test_duplicate_during_finalization_reuses_the_run_without_merging_private_inputs(self):
+        kind = "library.mark_path_missing"
+        payload = {"path_ref": "manifest_missing"}
+        first, _ = workflow_store.create(kind, payload, dedupe_key="finishing")
+        job = job_store.claim_next()
+        workflow_store.start_job(job["id"])
+        job_store.update(job["id"], status="succeeded", finished=True)
+        again, created = workflow_store.create(kind, payload, dedupe_key="finishing")
+        self.assertFalse(created)
+        self.assertEqual(first["id"], again["id"])
+        with Session(self.engine) as session:
+            self.assertEqual(len(session.exec(select(Job)).all()), 1)
+            with self.assertRaisesRegex(RuntimeError, "missing its execution job"):
+                workflow_store.enqueue_in_session(session, kind, payload, dedupe_key="finishing")
+        workflow_store.succeed_job(job["id"], {})
+        next_run, created = workflow_store.create(kind, payload, dedupe_key="finishing")
+        self.assertTrue(created)
+        self.assertNotEqual(first["id"], next_run["id"])
+
     def test_job_execution_advances_steps_and_finishes_workflow(self):
         workflow, _created = workflow_store.create(
             "library.mark_path_missing",

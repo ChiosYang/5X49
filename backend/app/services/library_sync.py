@@ -8,11 +8,14 @@ from app.services.event_bus import library_event_bus
 from app.services.event_store import event_store
 from app.services.library import library_manager
 from app.services.scanner import NFOScanner
+from app.services.scan_refresh import scan_refresh
 from app.services.settings import get_media_dirs
 from sqlmodel import Session, select
 from app import database
 from app.canonical_models import LibraryFilmReadModel, MediaAsset, Setting, canonical_utc_now_iso
-from app.services.media_roots import configured_root, directory_status, root_id, explicitly_absent, safe_path
+from app.services.media_roots import (
+    configured_root, directory_status, root_id, explicitly_absent, safe_path, validate_folder_files,
+)
 
 
 SCAN_BATCH_SIZE = 20
@@ -76,11 +79,11 @@ class LibrarySyncService:
                            skipped_links=scanner.skipped_links)
                 total["scanned"] += row["scanned"]
                 self._progress(ctx, "persist", "Persisting Canonical observations")
-                for offset in range(0, len(observed), SCAN_BATCH_SIZE):
+                for batch in scan_refresh.batches(database.engine, observed, SCAN_BATCH_SIZE):
                     self._check_scan(ctx, root, enforce_config)
-                    batch = observed[offset:offset + SCAN_BATCH_SIZE]
                     added = library_manager.add_observations(
                         [item.film for item in batch],
+                        reuse_unchanged=True,
                         structured_observations=[item.structured_metadata for item in batch],
                         check_observation=(lambda session, payload: self._validate_observation(
                             payload, root, ctx, session=session)) if enforce_config else None,
@@ -122,9 +125,7 @@ class LibrarySyncService:
 
     def _validate_observation(self, payload, root, ctx, *, session=None):
         self._check_scan(ctx, root, True, session=session)
-        for key in ("media_path", "folder_path", "nfo_path"):
-            if payload.get(key):
-                safe_path(payload[key], root)
+        validate_folder_files(payload.get("folder_path"), (payload.get("media_path"), payload.get("nfo_path")), root)
 
     def _check_scan(self, ctx, root, enforce_config, *, session=None):
         if ctx is not None and hasattr(ctx, "raise_if_cancelled"):
@@ -132,9 +133,12 @@ class LibrarySyncService:
                 ctx.raise_if_cancelled()
             else:
                 ctx.raise_if_cancelled(session=session)
-        if enforce_config and Path(root) != configured_root(root, session=session):
-            raise ValueError("Media configuration changed during scan")
-        safe_path(root, root)
+        if enforce_config:
+            # configured_root already checks every component with safe_path.
+            if Path(root) != configured_root(root, session=session):
+                raise ValueError("Media configuration changed during scan")
+        else:
+            safe_path(root, root)
 
     def _check_roots(self, ctx, roots, enforce_config, *, session=None):
         for root in roots:
@@ -240,13 +244,17 @@ class LibrarySyncService:
         if not explicitly_absent(path, root):
             return 0
         # Directory events require descendant-aware, explicit absence checks too.
-        return library_manager.mark_missing_not_seen_since(
+        updated = library_manager.mark_missing_not_seen_since(
             datetime.now(timezone.utc).isoformat(), roots=[str(root)], path_prefix=str(path))
+        if updated:
+            library_event_bus.notify("library_changed", reason="path_missing")
+        return updated
 
     def _set_status(self, **updates):
         with self._lock:
             self._status.update(updates)
             snapshot = dict(self._status)
+        library_event_bus.notify("library_sync_changed")
         try:
             with Session(database.engine) as session:
                 row = session.get(Setting, "media_scan_status") or Setting(key="media_scan_status")

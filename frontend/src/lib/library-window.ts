@@ -1,7 +1,7 @@
 import type { LibrarySortKey } from "./library-care.ts";
-import type { LibraryFilmSummary } from "../types/movie.ts";
+import type { LibraryCard } from "../types/movie.ts";
 
-export function indexLabel(film: LibraryFilmSummary, sort: LibrarySortKey) {
+export function indexLabel(film: LibraryCard, sort: LibrarySortKey) {
   if (sort === "added") return film.primary_item.added_at?.slice(0, 7) || "—";
   if (sort === "duration") {
     const seconds = film.primary_item.video?.duration_seconds ?? 0;

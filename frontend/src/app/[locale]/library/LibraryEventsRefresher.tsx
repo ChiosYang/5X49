@@ -1,5 +1,6 @@
 "use client";
 
+import { useClientMount } from "@/hooks/useClientMount";
 import { shouldRefreshLibraryEvent } from "@/lib/library-interactions";
 import { subscribeLibraryEvents } from "@/lib/library-events";
 import { useLocale } from "next-intl";
@@ -9,6 +10,8 @@ import { useEffect, useRef } from "react";
 export default function LibraryEventsRefresher() {
   const router = useRouter();
   const locale = useLocale();
+  const clientMount = useClientMount();
+  const firstHydration = useRef(!clientMount);
   const refreshTimer = useRef<number | null>(null);
 
   useEffect(() => {
@@ -32,11 +35,18 @@ export default function LibraryEventsRefresher() {
       } catch { /* Ignore malformed invalidations. */ }
     };
 
-    // Reconcile changes between the server-rendered read and subscription,
-    // including updates missed while the stream was reconnecting.
-    const unsubscribe = subscribeLibraryEvents([["library_changed", handleLibraryChange]], scheduleRefresh);
+    const unsubscribe = subscribeLibraryEvents([["library_changed", handleLibraryChange]], ({ revision }) => {
+      // The router can restore old HTML on Back. With watching off, a file
+      // added outside the application would not advance the SSE revision.
+      const snapshot = firstHydration.current && /\/library\/?$/.test(location.pathname)
+        ? document.querySelector("main[data-library-revision]")?.getAttribute("data-library-revision")
+        : undefined;
+      firstHydration.current = false;
+      if (!revision || revision !== snapshot) scheduleRefresh();
+    });
 
     return () => {
+      firstHydration.current = false;
       if (refreshTimer.current) {
         window.clearTimeout(refreshTimer.current);
       }

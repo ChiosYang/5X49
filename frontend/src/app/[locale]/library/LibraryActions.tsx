@@ -7,12 +7,15 @@ import { useState } from "react";
 import { IconButton } from "@/components/ui/Button";
 import { InlineFeedback } from "@/components/ui/Feedback";
 import { useLibrarySyncStatus, useScanLibrary } from "@/hooks/useSettings";
+import { useStatusEvents } from "@/hooks/useStatusEvents";
+import { API } from "@/lib/api";
 import { useWorkflowCache } from "@/hooks/useWorkflows";
 import { useSettingsScanGuard } from "@/hooks/useSettingsScanGuard";
 import { useRouter } from "@/i18n/routing";
 import type { WorkflowAccepted } from "@/types/movie";
 
 type Feedback = { message: string; tone: "success" | "error" };
+const syncEvents = ["library_sync_changed"];
 
 function errorMessage(error: unknown, fallback: string) {
   return error instanceof Error ? error.message : fallback;
@@ -22,7 +25,8 @@ export default function LibraryActions({ showScan = true }: { showScan?: boolean
   const t = useTranslations("LibraryCare");
   const router = useRouter();
   const [feedback, setFeedback] = useState<Feedback | null>(null);
-  const sync = useLibrarySyncStatus();
+  const live = useStatusEvents(API.librarySyncStatus(), syncEvents, 5000);
+  const sync = useLibrarySyncStatus(data => live && data && data.sync.state !== "running" ? 90000 : 5000);
   const scan = useScanLibrary();
   const scanBlocked = useSettingsScanGuard();
   const { upsertWorkflow, refreshWorkflows } = useWorkflowCache();

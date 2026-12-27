@@ -10,7 +10,7 @@ import { API } from "@/lib/api";
 import { collectionHref } from "@/lib/collections";
 import { discoveryHref, discoveryKeywords, hasPrivateDiscoveryInput, normalizeDiscoverySearch } from "@/lib/discovery-search";
 import { rememberFilmReturn } from "@/lib/navigation-context";
-import type { CollectionCatalog, ExploreFacetPage, LibraryFilmPage } from "@/types/movie";
+import type { CollectionCatalog, ExploreFacetPage, LibraryCardPage } from "@/types/movie";
 import { useDiscoverySearchSession } from "./DiscoverySearchSession";
 
 const subscribe = () => () => {};
@@ -38,13 +38,15 @@ export default function UnifiedSearchInput({ query = "" }: { query?: string }) {
       try {
         const keywords = discoveryKeywords(q);
         const params = new URLSearchParams({ q: keywords, limit: "3", rank_exact: "true" });
+        const cards = new URLSearchParams(params);
+        cards.set("card_only", "true");
         const responses = await Promise.all([
-          fetch(API.libraryFilmPage(params), { signal: abort.signal }),
+          fetch(API.libraryFilmPage(cards), { signal: abort.signal }),
           fetch(API.exploreFacets("person", { q: keywords, limit: 3 }), { signal: abort.signal }),
           fetch(`${API.baseUrl}/explore/catalog?${params}`, { signal: abort.signal }),
         ]);
         if (responses.some(response => !response.ok)) throw new Error("suggestions");
-        const [films, people, collections] = await Promise.all(responses.map(response => response.json())) as [LibraryFilmPage, ExploreFacetPage, CollectionCatalog];
+        const [films, people, collections] = await Promise.all(responses.map(response => response.json())) as [LibraryCardPage, ExploreFacetPage, CollectionCatalog];
         if (abort.signal.aborted) return;
         setSuggestions([
           ...films.items.map(film => ({ href: `/library/${film.id}`, label: film.title, kind: "film" as const, filmId: film.id })),

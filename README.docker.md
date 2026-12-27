@@ -109,3 +109,10 @@ Compose 前端在运行时使用 `BACKEND_URL=http://backend:8000`，API、事�
 `WATCH_INTERVAL_SECONDS` 默认 5、`MEDIA_FILE_STABLE_SECONDS` 默认 15。
 允许范围分别为 0–86400、1–86400、0–86400；空值、非法值和越界值使用默认值。
 这些变量需要在后端运行环境设置；普通 Compose 模板不自动传递它们。
+
+自动监听默认关闭（`WATCH_LIBRARY=false`）。开启后，`WATCH_MODE=events` 会在启动时
+遍历一次，建立系统监听后再补查一次。随后按 `WATCH_INTERVAL_SECONDS` 检查根目录是否
+被重新挂载，目录增删或移动时更新监听。没有变化时，每隔至少 300 秒（若检查间隔更长，
+则沿用该间隔）遍历媒体目录并重新注册监听，补查可能遗漏的变更。若 NAS 共享目录
+无法可靠传递文件事件，变更可能要等到补查时才能发现。此时可使用 `WATCH_MODE=polling`，
+按原有检查间隔轮询整个目录。

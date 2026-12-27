@@ -1,13 +1,13 @@
-from contextlib import nullcontext
 from datetime import datetime, timezone
 from typing import Optional
 from uuid import uuid4
 
-from sqlalchemy import and_, or_, update
+from sqlalchemy import and_, bindparam, or_, update
 from sqlmodel import Session, select, delete
 
 from app.database import engine
 from app.models import Job
+from app.services.read_cache import sqlite_read_version
 
 
 def utc_now_iso() -> str:
@@ -15,6 +15,7 @@ def utc_now_iso() -> str:
 
 
 ACTIVE_STATUSES = {"queued", "running", "cancelling"}
+_CANCEL_REQUESTED = select(Job.cancel_requested).where(Job.id == bindparam("job_id"))
 
 
 class JobStore:
@@ -74,8 +75,13 @@ class JobStore:
             return [job.model_dump() for job in session.exec(statement).all()]
 
     def claim_next(self) -> Optional[dict]:
-        now = utc_now_iso()
         with Session(engine) as session:
+            # The worker still checks every second. Only an empty queue can
+            # be reused, until this connection or any other writer changes it.
+            connection = session.connection()
+            stamp = sqlite_read_version(connection)
+            if stamp is not None and connection.info.get("empty_job_queue") == stamp:
+                return None
             statement = (
                 select(Job)
                 .where(Job.status == "queued")
@@ -84,8 +90,11 @@ class JobStore:
             )
             job = session.exec(statement).first()
             if not job:
+                if stamp is not None:
+                    connection.info["empty_job_queue"] = stamp
                 return None
 
+            now = utc_now_iso()
             claimed = session.execute(update(Job).where(Job.id == job.id, Job.status == "queued",
                 Job.cancel_requested.is_(False)).values(status="running", attempts=Job.attempts+1,
                 started_at=now, updated_at=now, error=None))
@@ -153,9 +162,12 @@ class JobStore:
             return job.model_dump()
 
     def is_cancel_requested(self, job_id: str, *, session: Session | None = None) -> bool:
-        with (Session(engine) if session is None else nullcontext(session)) as reader:
-            job = reader.get(Job, job_id)
-            return bool(job and job.cancel_requested)
+        # One check per directory and per film. Read the current flag without
+        # deserializing the entire job (including progress and private inputs).
+        if session is not None:
+            return bool(session.scalar(_CANCEL_REQUESTED, {"job_id": job_id}))
+        with engine.connect() as connection:
+            return bool(connection.scalar(_CANCEL_REQUESTED, {"job_id": job_id}))
 
     def retry(self, job_id: str) -> Optional[dict]:
         now = utc_now_iso()

@@ -1,5 +1,5 @@
 import type {
-  LibraryFilmSummary,
+  LibraryCard,
   MissingLibraryItemSummary,
   OrganizationCandidate,
 } from "@/types/movie";
@@ -71,7 +71,7 @@ export function buildLibraryCareState({
   missingUnavailable = false,
   metadataReviewCount,
 }: {
-  films: LibraryFilmSummary[];
+  films: LibraryCard[];
   organizationCandidates: OrganizationCandidate[];
   missingItems: MissingLibraryItemSummary[];
   activeView: LibraryView;

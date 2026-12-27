@@ -3,12 +3,11 @@
 import { useCallback } from "react";
 import useSWR, { useSWRConfig } from "swr";
 import useSWRMutation from "swr/mutation";
-import { retainRecentWorkflows } from "@/lib/workflow-status";
+import { isLibraryScanWorkflow, mergeWorkflow } from "@/lib/workflow-status";
 import { responseError } from "@/lib/fetcher";
 import { API } from "@/lib/api";
 import type { WorkflowRunView } from "@/types/movie";
 import { settingsScanBlocked } from "@/lib/settings-scan-guard";
-import { isLibraryScanWorkflow } from "@/lib/workflow-status";
 import { useTranslations } from "next-intl";
 
 const WORKFLOWS_KEY = `${API.workflows()}?limit=8&include_active=true`;
@@ -26,10 +25,7 @@ export function useWorkflowCache() {
   const upsertWorkflow = useCallback((workflow: WorkflowRunView) => {
     void mutate(
       WORKFLOWS_KEY,
-      (current?: WorkflowRunView[]) => {
-        const workflows = current || [];
-        return retainRecentWorkflows([workflow, ...workflows.filter((item) => item.id !== workflow.id)]);
-      },
+      (current?: WorkflowRunView[]) => mergeWorkflow(current || [], workflow),
       false,
     );
   }, [mutate]);

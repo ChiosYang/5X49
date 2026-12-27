@@ -60,6 +60,7 @@ from app.services.canonical_runtime import (
 from app.services.file_identity import FileIdentityObservation, full_content_hash
 from app.services.private_payloads import private_payload_store
 from app.services.provenance_resolver import provenance_resolver
+from app.services.scan_refresh import scan_refresh
 from app.services.structured_metadata_sync import structured_metadata_synchronizer
 
 
@@ -74,6 +75,7 @@ class LibraryManager:
         observations: list[dict[str, Any]],
         *,
         check_observation=None,
+        reuse_unchanged: bool = False,
         structured_observations: list[
             StructuredMetadataObservation | StructuredMetadataObservationDraft | None
         ] | None = None,
@@ -82,11 +84,28 @@ class LibraryManager:
         if len(metadata) != len(observations):
             raise ValueError("structured observations must align with scan observations")
         created = 0
+        key = scan_refresh.key(observations, metadata) if reuse_unchanged else None
         with Session(engine) as session:
             session.connection().exec_driver_sql("BEGIN IMMEDIATE")
-            for payload, structured in zip(observations, metadata, strict=True):
+            prior = scan_refresh.lookup(engine, key) if key else None
+            files = []
+            resolutions = []
+            if prior and scan_refresh.snapshot(session, observations, metadata, prior.resolutions, prior.files) == prior:
+                for payload in observations:
+                    if check_observation:
+                        check_observation(session, payload)
+                    files.append(canonical_runtime_writer.observe_item(payload))
+                if tuple(files) == prior.files and scan_refresh.touch(session, observations, prior):
+                    for resolution in prior.resolutions:
+                        self._append_item_event(session, "LibraryItemObserved", resolution,
+                                                {"availability_status": "available"}, flush=False)
+                    self._commit_scan(session, key, observations, metadata, prior.resolutions, files, touched=prior)
+                    return 0
+            for index, (payload, structured) in enumerate(zip(observations, metadata, strict=True)):
                 if check_observation:
                     check_observation(session, payload)
+                if index == len(files):
+                    files.append(canonical_runtime_writer.observe_item(payload))
                 source_key = canonical_runtime_writer.source_item_key(payload)
                 existed = session.exec(
                     select(LibraryItem.id)
@@ -104,13 +123,14 @@ class LibraryManager:
                     resolution = canonical_runtime_writer.sync_observation(
                         session,
                         payload,
-                        file_observation=canonical_runtime_writer.observe_item(payload),
+                        file_observation=files[index],
                         structured_metadata=structured,
                         preserve_scrape_state=True,
                     )
                 except AmbiguousRelink as ambiguity:
                     self._queue_relink_job(session, payload, ambiguity)
                     continue
+                resolutions.append(resolution)
                 if existed is None:
                     created += 1
                 self._append_item_event(
@@ -119,8 +139,18 @@ class LibraryManager:
                     resolution,
                     {"availability_status": self._item(session, resolution.library_item_id).availability_status},
                 )
-            session.commit()
+            self._commit_scan(session, key, observations, metadata, resolutions, files)
         return created
+
+    @staticmethod
+    def _commit_scan(session, key, observations, metadata, resolutions, files, *, touched=None):
+        receipt = None
+        if key:
+            session.flush()
+            receipt = scan_refresh.snapshot(session, observations, metadata, resolutions, files, touched=touched)
+        session.commit()
+        if receipt:
+            scan_refresh.remember(engine, key, receipt)
 
     def upsert_observation(
         self,
@@ -1215,6 +1245,7 @@ class LibraryManager:
         *,
         command_id: str | None = None,
         correlation_id: str | None = None,
+        flush: bool = True,
     ) -> EventRecord:
         return self._append_event(
             session,
@@ -1224,6 +1255,7 @@ class LibraryManager:
             {"film_id": resolution.film_id, **payload},
             command_id=command_id,
             correlation_id=correlation_id,
+            flush=flush,
         )
 
     @staticmethod
@@ -1236,6 +1268,7 @@ class LibraryManager:
         *,
         command_id: str | None = None,
         correlation_id: str | None = None,
+        flush: bool = True,
     ) -> EventRecord:
         event = EventRecord(
             type=event_type,
@@ -1246,7 +1279,8 @@ class LibraryManager:
             correlation_id=correlation_id,
         )
         session.add(event)
-        session.flush()
+        if flush:
+            session.flush()
         return event
 
     @staticmethod

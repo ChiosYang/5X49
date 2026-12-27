@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { useTranslations } from "next-intl";
-import type { LibraryFilmSummary } from "@/types/movie";
+import type { LibraryCard } from "@/types/movie";
 import type { LibrarySortKey } from "@/lib/library-care";
 import { indexLabel } from "@/lib/library-window";
 import styles from "./LibraryScrollIndex.module.css";
@@ -16,7 +16,7 @@ export default function LibraryScrollIndex({ grid, total, sort, at }: {
   grid: RefObject<HTMLDivElement | null>;
   total: number;
   sort: LibrarySortKey;
-  at: (index: number) => LibraryFilmSummary | undefined;
+  at: (index: number) => LibraryCard | undefined;
 }) {
   const t = useTranslations("Library");
   const rail = useRef<HTMLDivElement>(null);

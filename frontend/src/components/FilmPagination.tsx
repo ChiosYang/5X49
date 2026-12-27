@@ -3,7 +3,7 @@ import { ButtonLink } from "@/components/ui/Button";
 import { filmPageHref } from "@/lib/film-pagination";
 import type { LibraryFilmPage } from "@/types/movie";
 
-export default async function FilmPagination({ data, href }: {data: LibraryFilmPage; href: string}) {
+export default async function FilmPagination({ data, href }: {data: Pick<LibraryFilmPage, "offset" | "limit" | "total">; href: string}) {
   const t = await getTranslations("Pagination");
   const page = Math.floor(data.offset / data.limit) + 1;
   const pages = Math.max(1, Math.ceil(data.total / data.limit));
