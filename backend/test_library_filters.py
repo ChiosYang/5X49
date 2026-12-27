@@ -1,4 +1,6 @@
+import sqlite3
 import unittest
+from contextlib import closing
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
@@ -6,6 +8,7 @@ from sqlmodel import Session
 
 from app.main import app
 from app.models import FilmMetadataOverride, FilmExternalScore
+from app.services.projections import ProjectionReader, ProjectionUnavailable
 from app.services.viewings import viewing_manager
 from app.services.library import library_manager
 from app.services.user_state import film_profile_state_manager
@@ -39,6 +42,33 @@ class LibraryFilterTests(unittest.TestCase):
 
     def titles(self, **query):
         return [item["title"] for item in library_manager.film_page(**query)["items"]]
+
+    def test_page_readiness_is_checked_once_per_snapshot_and_only_as_needed(self):
+        self.engine.dispose()  # Start with one fresh pooled connection.
+        with patch.object(ProjectionReader, "_require", wraps=ProjectionReader._require) as require:
+            self.assertEqual(len(self.titles()), 6)
+            self.assertEqual(len(self.titles(query="  ")), 6)
+            self.assertEqual(self.titles(query="alpha"), ["Range Alpha"])
+            self.assertEqual(self.titles(query="Range Beta", rank_exact=True), ["Range Beta"])
+            self.assertEqual([call.args[1] for call in require.call_args_list], ["library", "search"])
+
+    def test_page_readiness_follows_same_connection_and_external_commits(self):
+        self.assertEqual(len(self.titles(query="Range")), 6)
+        with self.engine.begin() as writer:
+            writer.exec_driver_sql("UPDATE projection_state SET status='rebuilding' WHERE name='search'")
+        self.assertEqual(len(self.titles()), 6)
+        with self.assertRaises(ProjectionUnavailable):
+            self.titles(query="Range")
+        with closing(sqlite3.connect(self.fixture.database_path)) as other:
+            other.execute("UPDATE projection_state SET status='ready' WHERE name='search'")
+            other.commit()
+            self.assertEqual(len(self.titles(query="Range")), 6)
+            other.execute("UPDATE projection_state SET projection_version='outdated' WHERE name='library'")
+            other.commit()
+            with self.assertRaises(ProjectionUnavailable):
+                self.titles()
+            with self.assertRaises(ProjectionUnavailable):
+                self.titles(query="Range")
 
     def test_pagination_counts_follow_writes_and_payloads_are_independent(self):
         first = library_manager.film_page(limit=1)

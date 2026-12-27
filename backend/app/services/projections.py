@@ -1180,21 +1180,34 @@ class ProjectionCoordinator:
 
 
 class ProjectionReader:
-    @staticmethod
-    def _library_counts(session, version, scrape_status) -> tuple[int, int]:
-        # These two numbers are shared by every offset, query and filter.
-        # Keep no card payloads or user queries between requests.
+    # Reuse the fixed SQL expressions, never the values supplied by a request.
+    _scrape_status = func.json_extract(LibraryFilmReadModel.payload, "$.primary_item.metadata.scrape_status")
+    _seconds = func.json_extract(LibraryFilmReadModel.payload, "$.primary_item.video.duration_seconds")
+    _minutes = func.json_extract(LibraryFilmReadModel.payload, "$.runtime_minutes")
+    _duration = func.coalesce(case((_seconds > 0, _seconds)), case((_minutes > 0, _minutes * 60)))
+    _rating = func.json_extract(LibraryFilmReadModel.payload, "$.profile_state.rating")
+
+    @classmethod
+    def _page_totals(cls, session, version, *, search: bool) -> tuple[int, int]:
+        # The counts and projection readiness belong to the same SQLite
+        # snapshot. Do not cache card payloads, user queries or failures.
         info = session.connection().info
         cached = info.get("library_counts")
         if version is not None and cached and cached[0] == version:
-            return cached[1]
-        model = LibraryFilmReadModel
-        total, reviews = session.exec(select(
-            func.count(), func.count().filter(scrape_status == "needs_review"),
-        ).select_from(model).where(model.visible.is_(True))).one()
+            _, counts, search_ready = cached
+        else:
+            cls._require(session, "library")
+            model = LibraryFilmReadModel
+            counts = tuple(session.exec(select(
+                func.count(), func.count().filter(cls._scrape_status == "needs_review"),
+            ).select_from(model).where(model.visible.is_(True))).one())
+            search_ready = False
+        if search and not search_ready:
+            cls._require(session, "search")
+            search_ready = True
         if version is not None:
-            info["library_counts"] = version, (total, reviews)
-        return total, reviews
+            info["library_counts"] = version, counts, search_ready
+        return counts
 
     def film_page(self, engine, *, query=None, filter="all", sort="title", direction="asc",
                   metadata_status="all", favorite=False, duration_min=None, duration_max=None,
@@ -1202,31 +1215,27 @@ class ProjectionReader:
                   limit=40, offset=0, rank_exact=False) -> dict[str, Any]:
         with Session(engine) as session:
             version = sqlite_read_version(session.connection(), begin_snapshot=True)
-            self._require(session, "library")
             model = LibraryFilmReadModel
             conditions = [model.visible.is_(True)]
-            # A single SQLite JSON path avoids re-encoding each intermediate object.
-            scrape_status = func.json_extract(model.payload, "$.primary_item.metadata.scrape_status")
-            library_total, reviews = self._library_counts(session, version, scrape_status)
-            if query and query.strip():
-                self._require(session, "search")
+            search = bool(query and query.strip())
+            library_total, reviews = self._page_totals(session, version, search=search)
+            if search:
+                term = normalize_metadata_text(query)
                 # Keep the matching set in SQL, including literal wildcard input.
                 conditions.append(model.film_id.in_(select(FilmSearchReadModel.film_id).where(
-                    FilmSearchReadModel.search_text.contains(normalize_metadata_text(query), autoescape=True))))
+                    FilmSearchReadModel.search_text.contains(term, autoescape=True))))
             if filter in {"watched", "unwatched"}:
                 conditions.append(func.json_extract(model.payload, "$.profile_state.watched") == (filter == "watched"))
             if filter == "favorite" or favorite:
                 conditions.append(func.json_extract(model.payload, "$.profile_state.favorite").is_(True))
             # Use the same effective duration for both filtering and sorting.
             # Zero/negative imported lengths are unknown, not short films.
-            seconds = func.json_extract(model.payload, "$.primary_item.video.duration_seconds")
-            minutes = func.json_extract(model.payload, "$.runtime_minutes")
-            duration = func.coalesce(case((seconds > 0, seconds)), case((minutes > 0, minutes * 60)))
+            duration = self._duration
             # _upsert_library stores the effective year including manual overrides.
             year = model.release_year
             # Film personal overall rating only: never aggregate Viewings or
             # substitute an external score when the Film has no personal rating.
-            rating = func.json_extract(model.payload, "$.profile_state.rating")
+            rating = self._rating
             for value, lower, upper, factor in ((duration, duration_min, duration_max, 60),
                     (year, year_min, year_max, 1), (rating, rating_min, rating_max, 1)):
                 if lower is not None:
@@ -1234,7 +1243,7 @@ class ProjectionReader:
                 if upper is not None:
                     conditions.append(value <= upper * factor)
             if metadata_status != "all":
-                conditions.append(scrape_status == metadata_status)
+                conditions.append(self._scrape_status == metadata_status)
             if sort == "added":
                 value = func.json_extract(model.payload, "$.primary_item.added_at")
             elif sort == "duration":
@@ -1243,9 +1252,9 @@ class ProjectionReader:
                 value = model.sort_title
             order = value.desc() if direction == "desc" else value.asc()
             priority = []
-            if rank_exact and query and query.strip():
+            if rank_exact and search:
                 exact_ids = select(FilmSearchReadModel.film_id).where(
-                    FilmSearchReadModel.exact_titles.contains("\n" + normalize_metadata_text(query) + "\n", autoescape=True))
+                    FilmSearchReadModel.exact_titles.contains("\n" + term + "\n", autoescape=True))
                 priority = [case((model.film_id.in_(exact_ids), 0), else_=1)]
             # Non-null titles can use the composite index directly. All other
             # sorts keep unknowns last and use title to break ties.
