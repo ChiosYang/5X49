@@ -524,6 +524,13 @@ two counts cover the whole visible library; `total` covers the requested filters
 An offset beyond the final page is clamped to the last valid page, or zero for
 an empty result. Projection failure remains `503 projection_unavailable`.
 
+Optional `card_only=true` selects a smaller item shape for the Library grid and
+keyword results. Ordering, filters and totals stay identical. Each item includes
+its title, ID, year, runtime, overview, countries, genres, directors, micro-genre,
+external scores, profile controls without notes and the primary edition's
+addition date, badge metadata, backdrop alternatives and video specifications.
+Omitting the flag preserves the complete summary.
+
 ### `PUT /films/{film_id}/primary-edition`
 
 Body: `{"library_item_id":"lib_<32 lowercase hex>"}`. Returns the updated Film
@@ -1214,6 +1221,20 @@ Lists bounded `EventRecord` objects newest first. Optional filters are
 ### `GET /library/events`
 
 Server-Sent Events stream for live invalidation and Workflow status notifications.
+
+Responses to `GET /library/films/page`, `GET /library/missing` and
+`GET /library/organization/candidates` include an opaque `X-Library-Revision`.
+On a fresh subscription for an initial server render, compare all three values
+with the `connected` event's `library_revision`. Refresh if any value differs
+or is absent. Always reconcile after a disconnect or a history restore. File
+changes outside the app may not advance this token. The `library_changed` event carries the latest
+`library_revision` for later page loads on the same connection.
+A slow subscriber that lost a library or status
+notification receives another `connected` event once its queue drains.
+These process-local markers do not provide durable replay.
+`library_sync_changed` and `video_health_changed` signal a
+status refresh. `library_changed` can also report `media_roots_changed` or
+`path_missing`.
 
 ### `GET /operations/{snapshot_id}/preview`
 

@@ -58,6 +58,7 @@ class WorkflowStore:
                 session,
                 workflow_type,
                 payload,
+                coalesce_finishing=True,
                 dedupe_key=dedupe_key,
                 priority=priority,
                 subject_type=subject_type,
@@ -76,6 +77,7 @@ class WorkflowStore:
         priority: int = 0,
         subject_type: str | None = None,
         subject_id: str | None = None,
+        coalesce_finishing: bool = False,
     ) -> tuple[WorkflowRun, Job, bool]:
         definition = workflow_definition(workflow_type)
         if dedupe_key:
@@ -92,6 +94,17 @@ class WorkflowStore:
                     .where(Job.status.in_(("queued", "running", "cancelling")))
                     .order_by(Job.created_at.desc())
                 ).first()
+                if job is None and coalesce_finishing:
+                    # The worker persists the terminal job before finalizing
+                    # its run. A concurrent POST can still reuse that run.
+                    # In-session payload mergers require an active job.
+                    job = session.exec(
+                        select(Job).where(Job.workflow_run_id == existing.id)
+                        .order_by(Job.created_at.desc()).limit(1)
+                    ).first()
+                    if job is not None and (job.finished_at is None or
+                            job.status not in ("succeeded", "failed", "cancelled")):
+                        job = None
                 if job is None:
                     raise RuntimeError("active workflow is missing its execution job")
                 return existing, job, False

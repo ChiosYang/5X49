@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 import app.database as database_module
 from app.main import app, lifespan
+from app.services.event_bus import library_event_bus
 from app.services.projections import ProjectionUnavailable
 from app.services.viewings import ViewingDateError, ViewingNotFound, ViewingReadOnly
 
@@ -197,6 +198,38 @@ class ApiRouteContractTests(unittest.TestCase):
         response = self.client.get("/health")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), {"status": "healthy"})
+
+    def test_library_page_reads_are_stamped_before_fetching_data(self):
+        token = library_event_bus.revision()
+        with (
+            patch("app.api.library.library_manager.film_page", return_value={"items": []}),
+            patch("app.api.library.library_manager.list_missing_items", return_value=[]),
+            patch("app.api.metadata.get_media_dir", return_value=""),
+        ):
+            for path in ["/library/films/page", "/library/missing", "/library/organization/candidates"]:
+                response = self.client.get(path)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.headers["X-Library-Revision"], token)
+
+        def concurrent_change():
+            library_event_bus.publish_library_changed("profile_state_updated")
+            return []
+
+        with patch("app.api.library.library_manager.list_missing_items", side_effect=concurrent_change):
+            response = self.client.get("/library/missing")
+            self.assertEqual(response.headers["X-Library-Revision"], token)
+            self.assertNotEqual(response.headers["X-Library-Revision"], library_event_bus.revision())
+
+    def test_video_control_invalidates_only_after_success(self):
+        url = "/maintenance/video-health/files/vh_" + "1" * 32
+        with (
+            patch("app.api.video_health.video_health.control", side_effect=[LookupError(), None]),
+            patch.object(library_event_bus, "notify") as publish,
+        ):
+            self.assertEqual(self.client.post(url, json={"action": "retry"}).status_code, 404)
+            publish.assert_not_called()
+            self.assertEqual(self.client.post(url, json={"action": "acknowledge"}).status_code, 200)
+            publish.assert_called_once_with("video_health_changed")
 
     def test_query_validation_rejects_invalid_workflow_limit(self):
         response = self.client.get("/workflows?limit=0")

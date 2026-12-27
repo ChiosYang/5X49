@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from sqlalchemy import and_, or_
 from sqlmodel import Session, select
 
 from app.contracts.structured_metadata import (
@@ -301,14 +302,13 @@ class CanonicalRuntimeWriter:
     def identity_target(self, session: Session, film_id: str, observation: dict[str, Any]) -> str:
         """Validate compatible active identities without mutating rows or files."""
         incoming = self._identities(observation)
-        owners = session.exec(
-            select(ExternalIdentity).where(ExternalIdentity.identity_status == "active")
-            .where(ExternalIdentity.provider.in_(list(incoming)))
-        ).all() if incoming else []
-        targets = {
-            identity.entity_id for identity in owners
-            if incoming.get(identity.provider) == identity.external_id
-        }
+        # Match the provider and ID together so a scan never loads every Film
+        # from the same provider just to check one edition.
+        targets = set(session.exec(
+            select(ExternalIdentity.entity_id).where(ExternalIdentity.identity_status == "active")
+            .where(or_(*(and_(ExternalIdentity.provider == provider, ExternalIdentity.external_id == value)
+                        for provider, value in incoming.items())))
+        )) if incoming else set()
         if len(targets) > 1:
             raise RelinkIdentityConflict("TMDB and IMDb resolve to different Films; identity review required")
         target_id = next(iter(targets), film_id)
@@ -850,15 +850,9 @@ class CanonicalRuntimeWriter:
                 )
             )
 
-    def _sync_assets(
-        self,
-        session: Session,
-        resolution: RuntimeLibraryResolution,
-        observation: dict[str, Any],
-        now: str,
-        file_observation: FileIdentityObservation | None,
-    ) -> None:
-        definitions = (
+    @staticmethod
+    def asset_locators(observation: dict[str, Any]):
+        return (
             ("library", "video", observation.get("media_path") or observation.get("video_file")),
             ("library", "nfo", observation.get("nfo_path") or observation.get("nfo_file")),
             ("library", "poster", observation.get("poster_local")),
@@ -868,27 +862,30 @@ class CanonicalRuntimeWriter:
             ("film", "poster", observation.get("poster_path")),
             ("film", "backdrop", observation.get("backdrop_path")),
         )
-        for owner, kind, locator_value in definitions:
+
+    def _sync_assets(
+        self,
+        session: Session,
+        resolution: RuntimeLibraryResolution,
+        observation: dict[str, Any],
+        now: str,
+        file_observation: FileIdentityObservation | None,
+    ) -> None:
+        # Each owner/kind appears at most once in definitions. Keep the rows
+        # in the session so retirement and reactivation use the same snapshot.
+        assets = session.exec(select(MediaAsset).where(or_(
+            MediaAsset.library_item_id == resolution.library_item_id,
+            MediaAsset.film_id == resolution.film_id,
+        ))).all()
+        for owner, kind, locator_value in self.asset_locators(observation):
             if not locator_value:
                 continue
             locator = str(locator_value)
             locator_hash = self._hash(locator.replace("\\", "/"))
-            statement = select(MediaAsset).where(MediaAsset.asset_kind == kind).where(
-                MediaAsset.normalized_locator_hash == locator_hash
-            )
-            statement = statement.where(
-                MediaAsset.library_item_id == resolution.library_item_id
-                if owner == "library"
-                else MediaAsset.film_id == resolution.film_id
-            )
-            asset = session.exec(statement).first()
-            owner_assets = session.exec(
-                select(MediaAsset).where(MediaAsset.asset_kind == kind).where(
-                    MediaAsset.library_item_id == resolution.library_item_id
-                    if owner == "library"
-                    else MediaAsset.film_id == resolution.film_id
-                )
-            ).all()
+            owner_assets = [row for row in assets if row.asset_kind == kind and (
+                row.library_item_id == resolution.library_item_id
+                if owner == "library" else row.film_id == resolution.film_id)]
+            asset = next((row for row in owner_assets if row.normalized_locator_hash == locator_hash), None)
             for previous in owner_assets:
                 if previous.normalized_locator_hash != locator_hash and previous.availability_status != "retired":
                     previous.availability_status = "retired"
@@ -954,9 +951,8 @@ class CanonicalRuntimeWriter:
 
         if "video_parts" in observation:
             locators = {str(value) for value in observation["video_parts"]}
-            existing_parts = session.exec(select(MediaAsset)
-                .where(MediaAsset.library_item_id == resolution.library_item_id)
-                .where(MediaAsset.asset_kind == "video_part")).all()
+            existing_parts = [row for row in assets if row.library_item_id == resolution.library_item_id
+                              and row.asset_kind == "video_part"]
             for part in existing_parts:
                 part.availability_status = "present" if part.locator in locators else "retired"
                 session.add(part)

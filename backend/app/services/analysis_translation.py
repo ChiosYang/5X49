@@ -17,7 +17,7 @@ from app.contracts.structured_metadata import canonical_json_hash
 from app.database import engine
 from app.models import WorkflowRun
 from app.services.analysis_review import ReviewError, analysis_review_service
-from app.services.event_bus import library_event_bus
+from app.workflows.runtime import publish_queued
 from app.services.historian import LOW_REASONING_MODELS, OPENROUTER_URL
 from app.services.settings import get_base_url, get_current_model
 from app.translation_models import AnalysisTextTranslation
@@ -179,7 +179,7 @@ def translation_view(film_id, locale, offset, *, enqueue=False, retry=False):
                 }, dedupe_key=key, priority=-1)
                 session.commit()
                 if created:
-                    library_event_bus.publish("workflow_queued", {"workflow": workflow_store.public_view_from_session(session, workflow.id)})
+                    publish_queued(workflow_store.public_view_from_session(session, workflow.id))
                 state = "pending"
             else:
                 state = "missing"

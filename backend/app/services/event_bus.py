@@ -1,10 +1,16 @@
 import asyncio
 import json
+import logging
 from datetime import datetime, timezone
 from threading import Lock
 from typing import Optional
+from uuid import uuid4
 
 from fastapi import Request
+
+
+class _Subscription(asyncio.Queue[str]):
+    needs_reconciliation = False
 
 
 class LibraryEventBus:
@@ -12,42 +18,66 @@ class LibraryEventBus:
 
     def __init__(self):
         self._lock = Lock()
-        self._subscribers: dict[asyncio.Queue[str], asyncio.AbstractEventLoop] = {}
+        self._subscribers: dict[_Subscription, asyncio.AbstractEventLoop] = {}
+        self._revision = uuid4().hex
+
+    def revision(self) -> str:
+        """An opaque invalidation token, distinct across restarts and workers."""
+        with self._lock:
+            return self._revision
 
     def publish(self, event: str, data: Optional[dict] = None):
         payload = {
             "timestamp": datetime.now(timezone.utc).isoformat(),
             **(data or {}),
         }
+        if event == "library_changed":
+            payload["library_revision"] = uuid4().hex
         message = self._format_event(event, payload)
 
         with self._lock:
-            subscribers = list(self._subscribers.items())
-
-        for subscriber, loop in subscribers:
-            try:
-                loop.call_soon_threadsafe(self._enqueue, subscriber, message)
-            except RuntimeError:
-                # A disconnected subscriber's event loop may already be closed.
-                pass
+            if event == "library_changed":
+                self._revision = payload["library_revision"]
+            # Preserve revision order across publishers. Delivery itself runs
+            # on each subscriber's event loop, outside the publisher thread.
+            for subscriber, loop in self._subscribers.items():
+                try:
+                    loop.call_soon_threadsafe(self._enqueue, subscriber, message)
+                except RuntimeError:
+                    # A disconnected subscriber's event loop may already be closed.
+                    pass
 
     @staticmethod
-    def _enqueue(subscriber: asyncio.Queue[str], message: str):
+    def _enqueue(subscriber: _Subscription, message: str):
         # Queue operations stay on the subscriber's loop, including drop-oldest.
         if subscriber.full():
-            subscriber.get_nowait()
+            dropped = subscriber.get_nowait()
+            if dropped.startswith(("event: library_changed\n", "event: library_sync_changed\n",
+                                   "event: video_health_changed\n", "event: video_health_attention\n")):
+                subscriber.needs_reconciliation = True
         subscriber.put_nowait(message)
 
     def publish_library_changed(self, reason: str, **payload):
         self.publish("library_changed", {"reason": reason, **payload})
 
+    def notify(self, event: str, **payload) -> None:
+        # A notification failure must not turn a committed command into an
+        # error. Clients retain a low-frequency fallback when connected.
+        try:
+            self.publish(event, payload)
+        except Exception:
+            logging.getLogger(__name__).warning("Event notification unavailable: %s", event)
+
     async def subscribe(self, request: Request):
-        subscriber: asyncio.Queue[str] = asyncio.Queue(maxsize=20)
+        subscriber = _Subscription(maxsize=20)
         with self._lock:
             self._subscribers[subscriber] = asyncio.get_running_loop()
+            # Capture the token and register atomically: a concurrent change
+            # must appear either in this handshake or as a queued event.
+            revision = self._revision
 
         try:
-            yield self._format_event("connected", {})
+            yield self._format_event("connected", {"library_revision": revision})
             while True:
                 if await request.is_disconnected():
                     break
@@ -61,6 +91,11 @@ class LibraryEventBus:
                     continue
 
                 yield message
+                if subscriber.needs_reconciliation and subscriber.empty():
+                    # A burst of progress events can displace invalidations.
+                    # Ask only the affected client to reconcile once caught up.
+                    subscriber.needs_reconciliation = False
+                    yield self._format_event("connected", {"library_revision": self.revision()})
         finally:
             with self._lock:
                 self._subscribers.pop(subscriber, None)

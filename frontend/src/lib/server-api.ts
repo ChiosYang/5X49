@@ -11,7 +11,7 @@ import type {
   ExploreFacetPage,
   LibraryFilmDetail,
   LibraryFilmSummary,
-  LibraryFilmPage,
+  LibraryCardPage,
   MissingLibraryItemsResponse,
   OrganizationCandidate,
   RootVideo,
@@ -50,10 +50,12 @@ export async function getLibraryFilms(query = ""): Promise<LibraryFilmSummary[]>
   return response.json();
 }
 
-export async function getLibraryFilmPage(params: URLSearchParams): Promise<LibraryFilmPage> {
-  const response = await fetch(`${backendUrl()}/library/films/page?${params}`, { cache: "no-store" });
+export async function getLibraryCardPage(params: URLSearchParams) {
+  const query = new URLSearchParams(params);
+  query.set("card_only", "true");
+  const response = await fetch(`${backendUrl()}/library/films/page?${query}`, { cache: "no-store" });
   if (!response.ok) throw new Error(`Failed to fetch library page: ${response.status}`);
-  return response.json();
+  return { page: await response.json() as LibraryCardPage, revision: response.headers.get("X-Library-Revision") };
 }
 
 export async function getExploreOverview(): Promise<ExploreOverview> {
@@ -112,16 +114,16 @@ export async function getRootVideos(): Promise<RootVideo[]> {
   return response.json();
 }
 
-export async function getLibraryOrganizationCandidates(): Promise<OrganizationCandidate[]> {
+export async function getLibraryOrganizationCandidates() {
   const response = await fetch(`${backendUrl()}/library/organization/candidates`, {
     cache: "no-store",
   });
   if (!response.ok) throw new Error(`Failed to fetch organization candidates: ${response.status}`);
-  return response.json();
+  return { candidates: await response.json() as OrganizationCandidate[], revision: response.headers.get("X-Library-Revision") };
 }
 
-export async function getMissingLibraryItems(): Promise<MissingLibraryItemsResponse> {
+export async function getMissingLibraryItems() {
   const response = await fetch(`${backendUrl()}/library/missing`, { cache: "no-store" });
   if (!response.ok) throw new Error(`Failed to fetch missing Library items: ${response.status}`);
-  return response.json();
+  return { missing: await response.json() as MissingLibraryItemsResponse, revision: response.headers.get("X-Library-Revision") };
 }

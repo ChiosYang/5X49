@@ -72,6 +72,22 @@ class DiscoverySearchTests(unittest.TestCase):
         self.assertEqual(sum("film_search_read_model" in sql for sql in statements), 1)
         self.assertEqual(sum("person_alias" in sql for sql in statements), 1)
 
+    def test_literal_title_binding_reads_visible_ids_without_card_payloads(self):
+        statements = []
+
+        def record(_connection, _cursor, statement, *_args):
+            statements.append(statement)
+
+        event.listen(self.engine, "before_cursor_execute", record)
+        try:
+            result = self.interpret("Alpha", allow_ai=True)
+        finally:
+            event.remove(self.engine, "before_cursor_execute", record)
+        self.assertEqual(result["keyword_query"], "Alpha")
+        self.interpreter.interpret_search.assert_not_called()
+        self.assertEqual(sum("film_search_read_model" in sql for sql in statements), 1)
+        self.assertFalse(any(".payload" in sql for sql in statements))
+
     def test_two_letter_country_codes_remain_case_sensitive(self):
         self.assertNotIn("country", local_plan("show us films in the library")[0])
         self.assertEqual(local_plan("show us films from IN")[0]["country"], "IN")

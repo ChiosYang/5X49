@@ -3,13 +3,13 @@ import { useRouter } from "next/navigation";
 import { API } from "@/lib/api";
 import { filmWindow } from "@/lib/library-window";
 import { readFilmReturn, readLibraryScroll, saveLibraryScroll } from "@/lib/navigation-context";
-import type { LibraryFilmPage } from "@/types/movie";
+import type { LibraryCardPage } from "@/types/movie";
 
-type Batch = { source: LibraryFilmPage; page: LibraryFilmPage | null };
+type Batch = { source: LibraryCardPage; page: LibraryCardPage | null };
 
 // A refreshed server page (including an SSE invalidation) also invalidates
 // client batches. Keep the current cards mounted while their replacements load.
-function useBatches(initial: LibraryFilmPage, params: string, start: number, end: number) {
+function useBatches(initial: LibraryCardPage, params: string, start: number, end: number) {
   const router = useRouter();
   const [pages, setPages] = useState(() => new Map<number, Batch>());
   const cache = useRef(pages);
@@ -58,7 +58,7 @@ function useBatches(initial: LibraryFilmPage, params: string, start: number, end
       pending.set(offset, controller);
       const query = new URLSearchParams(params);
       query.set("offset", String(offset));
-      let page: LibraryFilmPage | null = null;
+      let page: LibraryCardPage | null = null;
       try {
         const response = await fetch(API.libraryFilmPage(query), { signal, cache: "no-store", priority: "high" });
         if (!response.ok) throw new Error("Film batch unavailable");
@@ -96,7 +96,7 @@ function gridMetrics(node: HTMLDivElement, width: number) {
   return { width, columns, pitch: cell * 9 / 16 + 46 + gap, gap };
 }
 
-export function useFilmWindow(grid: RefObject<HTMLDivElement | null>, initial: LibraryFilmPage, params: string) {
+export function useFilmWindow(grid: RefObject<HTMLDivElement | null>, initial: LibraryCardPage, params: string) {
   const { total, limit, offset } = initial;
   const [range, setRange] = useState({ start: offset, end: offset + initial.items.length, before: 0, after: 0, minHeight: 0, ready: false });
   const entered = useRef(false);

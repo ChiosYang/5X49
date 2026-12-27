@@ -3,12 +3,12 @@ import hashlib
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field as PydanticField
 from sqlmodel import Session
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.api.common import DEFAULT_MEDIA_DIR, workflow_response
+from app.api.common import DEFAULT_MEDIA_DIR, stamp_library_revision, workflow_response
 from app.database import engine
 from app.contracts.viewings import ViewingCreate, ViewingWrite
 from app.services.analysis_runtime import analysis_runtime_persistence
@@ -58,13 +58,37 @@ def get_library_films(q: str | None = Query(default=None, max_length=200)):
     return library_manager.list_films(query=q)
 
 
-@router.get("/library/missing")
+@router.get("/library/missing", dependencies=[Depends(stamp_library_revision)])
 def get_missing_library_items():
     items = library_manager.list_missing_items()
     return {"count": len(items), "items": items}
 
 
-@router.get("/library/films/page", response_model=Any)
+def _film_card(film: dict) -> dict:
+    """Project a page for the grid, without changing its cached source or filters."""
+    item = film["primary_item"]
+    profile = film["profile_state"]
+    video = item.get("video")
+    return {
+        **{k: film[k] for k in ("id", "title", "year", "runtime_minutes", "overview", "countries", "genres",
+                               "directors", "micro_genre", "external_scores") if k in film},
+        "profile_state": {
+            k: profile[k] for k in ("film_id", "watched", "manual_watched", "watched_at",
+                                    "rating", "favorite", "updated_at") if k in profile
+        },
+        "primary_item": {
+            "added_at": item.get("added_at"),
+            "metadata": {k: item["metadata"].get(k) for k in ("source", "scrape_status", "updated_at")},
+            "artwork": {k: item["artwork"].get(k) for k in ("backdrop_local", "backdrop_thumb_local", "backdrop_provider")},
+            "video": None if video is None else {
+                k: video[k] for k in ("width", "height", "duration_seconds", "codec", "dynamic_range",
+                                      "audio_tracks", "bitrate", "bit_depth") if k in video
+            },
+        },
+    }
+
+
+@router.get("/library/films/page", response_model=Any, dependencies=[Depends(stamp_library_revision)])
 def get_library_film_page(
     q: str | None = Query(default=None, max_length=200),
     filter: Literal["all", "watched", "unwatched", "favorite"] = "all",
@@ -81,15 +105,19 @@ def get_library_film_page(
     rating_max: int | None = Query(default=None, ge=1, le=5),
     limit: int = Query(default=40, ge=1, le=100),
     offset: int = Query(default=0, ge=0, le=1_000_000),
+    card_only: bool = False,
 ):
     for name, lower, upper in (("duration", duration_min, duration_max), ("year", year_min, year_max),
                                ("rating", rating_min, rating_max)):
         if lower is not None and upper is not None and lower > upper:
             raise HTTPException(status_code=422, detail=f"{name}_min must not exceed {name}_max")
-    return library_manager.film_page(query=q, filter=filter, sort=sort, direction=direction,
+    page = library_manager.film_page(query=q, filter=filter, sort=sort, direction=direction,
         metadata_status=metadata_status, favorite=favorite, duration_min=duration_min,
         duration_max=duration_max, year_min=year_min, year_max=year_max,
         rating_min=rating_min, rating_max=rating_max, limit=limit, offset=offset, rank_exact=rank_exact)
+    if card_only:
+        return {**page, "items": [_film_card(film) for film in page["items"]]}
+    return page
 
 
 @router.get("/library/films/{film_id}", response_model=Any)

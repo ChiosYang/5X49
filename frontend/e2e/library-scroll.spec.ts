@@ -22,6 +22,22 @@ const href = '/en/library?q=Archive&sort=duration&dir=asc&year_min=1990';
 
 test.describe('desktop scroll batches', () => {
   test.use({ hasTouch: false, viewport: { width: 1440, height: 900 } });
+  test('Back restores actions under a stationary pointer', async ({ page }) => {
+    await page.goto(href);
+    const first = page.locator('.library-card-media').first();
+    await expect(first).toBeInViewport();
+    const box = (await first.boundingBox())!;
+    await page.getByRole('button', { name: 'Menu', exact: true }).click();
+    await page.getByRole('link', { name: 'Explore', exact: true }).click();
+    await page.waitForURL('**/en/explore');
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.goBack();
+    await expect(first.locator('.library-card-inspector')).toBeVisible();
+    await expect(first.getByRole('button', { name: 'Favorite', exact: true })).toBeVisible();
+    await page.mouse.move(0, 0);
+    await expect(first.locator('.library-card-inspector')).toBeHidden();
+  });
+
   test('a slow overlapping batch is requested once and its actions work on first focus and hover', async ({ page }) => {
     // Isolate scrolling from the independent event-stream reconciliation.
     await page.route('**/api/library/events', route => route.fulfill({ status: 204 }));

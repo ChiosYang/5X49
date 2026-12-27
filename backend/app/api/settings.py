@@ -5,6 +5,7 @@ import requests
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
+from app.services.event_bus import library_event_bus
 from app.services.metadata.scraper import metadata_scraper
 from app.services.settings import (
     get_artwork_language,
@@ -111,6 +112,7 @@ def update_media_directories(payload: MediaDirectoriesUpdate):
 
 
 def _restart_watcher():
+    library_event_bus.notify("library_changed", reason="media_roots_changed")
     library_watcher.stop()
     if get_watch_library():
         library_watcher.start()

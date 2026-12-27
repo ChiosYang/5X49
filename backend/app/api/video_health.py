@@ -6,6 +6,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlmodel import Session, select
 from app import database
 from app.health_models import VideoHealth
+from app.services.event_bus import library_event_bus
 from app.services.video_health import video_health
 from app.services import video_health_views as views
 
@@ -57,7 +58,9 @@ def configure(body: HealthConfig):
 @router.post("/queue", status_code=202)
 def queue():
     with errors():
-        return video_health.queue_all()
+        result = video_health.queue_all()
+        library_event_bus.notify("video_health_changed")
+        return result
 
 
 @router.post("/cancel")
@@ -73,6 +76,7 @@ def cancel():
         state.update(sweep=False, manual=False)
         video_health._save_setting(session, "video_health_runtime", state)
         session.commit()
+        library_event_bus.notify("video_health_changed")
         return {"cancelled": len(rows)}
 
 
@@ -94,4 +98,5 @@ def detail(identifier: str = Path(pattern=r"^vh_[0-9a-f]{32}$")):
 def control(body: Control, identifier: str = Path(pattern=r"^vh_[0-9a-f]{32}$")):
     with errors():
         video_health.control(identifier, body.action)
+        library_event_bus.notify("video_health_changed")
         return {"status": "accepted"}

@@ -43,11 +43,11 @@ class ArtworkCache:
         try:
             ARTWORK_CACHE_DIR.mkdir(parents=True, exist_ok=True)
             with Image.open(source) as image:
-                image = ImageOps.exif_transpose(image)
+                # We own this decoded image. Avoid retaining a second
+                # full-resolution buffer for the common upright artwork.
+                ImageOps.exif_transpose(image, in_place=True)
                 image.thumbnail(self.variants[variant], Image.Resampling.LANCZOS)
-                if image.mode not in ("RGB", "L"):
-                    image = image.convert("RGB")
-                elif image.mode == "L":
+                if image.mode != "RGB":
                     image = image.convert("RGB")
 
                 with tempfile.NamedTemporaryFile(

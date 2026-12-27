@@ -326,6 +326,23 @@ class ExploreQueryService:
                 "dimensions": dimensions,
             }
 
+    @classmethod
+    def _facet_coverage(cls, session: Session, dimension: str) -> dict[str, int]:
+        # Search suggestions and results have the same library-wide coverage.
+        # Only retain four counts per known dimension, never queries or results.
+        connection = session.connection()
+        stamp = sqlite_read_version(connection, begin_snapshot=True)
+        cls._require(session)
+        key = f"explore.coverage.{dimension}" if dimension in EXPLORE_DIMENSIONS else None
+        if stamp is not None and key:
+            cached = connection.info.get(key)
+            if cached and cached[0] == stamp:
+                return cached[1].copy()
+        coverage = cls._coverage(session, dimension, cls._total_films(session))
+        if stamp is not None and key:
+            connection.info[key] = stamp, coverage.copy()
+        return coverage
+
     def list_facets(
         self,
         dimension: str,
@@ -335,8 +352,7 @@ class ExploreQueryService:
         offset: int,
     ) -> dict[str, Any]:
         with Session(engine) as session:
-            self._require(session)
-            total_films = self._total_films(session)
+            coverage = self._facet_coverage(session, dimension)
             normalized_query = normalize_metadata_text(query or "")
             base = (
                 select(ExploreFacetReadModel.facet_key)
@@ -359,7 +375,7 @@ class ExploreQueryService:
                 "projection_version": EXPLORE_PROJECTION_VERSION,
                 "projection_versions": self._projection_versions(),
                 "dimension": dimension,
-                "coverage": self._coverage(session, dimension, total_films),
+                "coverage": coverage,
                 "items": items,
                 "total": total,
                 "limit": limit,

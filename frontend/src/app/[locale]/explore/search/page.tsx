@@ -2,7 +2,7 @@ import { getTranslations } from "next-intl/server";
 import { normalizeFilmPage, FILM_PAGE_SIZE } from "@/lib/film-pagination";
 import { parseExploreQuery } from "@/lib/explore";
 import { discoveryFailure, discoveryKeywords, discoveryReason, normalizeDiscoverySearch, parseDiscoveryPlan, parseSemanticSnapshot, type DiscoveryResolution, type DiscoveryState } from "@/lib/discovery-search";
-import { getCollectionCatalog, getDiscoveryResolution, getLibraryFilmPage, getLocalPeople } from "@/lib/server-api";
+import { getCollectionCatalog, getDiscoveryResolution, getLibraryCardPage, getLocalPeople } from "@/lib/server-api";
 import DiscoverySearch from "./DiscoverySearch";
 import { parsePeopleIds } from "@/lib/search-plan";
 
@@ -55,8 +55,8 @@ export default async function ExploreSearchPage({ params, searchParams }: {
   if (query && (explicitKeyword || resolution?.status === "keyword")) {
     try {
       const keywords = resolution?.keyword_query ?? discoveryKeywords(query);
-      const [films, people, collections] = await Promise.all([
-        getLibraryFilmPage(new URLSearchParams({ q: keywords, rank_exact: "true", limit: String(FILM_PAGE_SIZE), offset: String((page - 1) * FILM_PAGE_SIZE) })),
+      const [{ page: films }, people, collections] = await Promise.all([
+        getLibraryCardPage(new URLSearchParams({ q: keywords, rank_exact: "true", limit: String(FILM_PAGE_SIZE), offset: String((page - 1) * FILM_PAGE_SIZE) })),
         getLocalPeople(keywords, peopleOffset), getCollectionCatalog({ query: keywords, offset: collectionOffset, limit: 12 }),
       ]);
       snapshot = { films, people, collections, keywords }; resolution = null;

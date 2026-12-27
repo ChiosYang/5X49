@@ -1,4 +1,6 @@
+import sqlite3
 import unittest
+from contextlib import closing
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
@@ -6,6 +8,7 @@ from sqlmodel import Session
 
 from app.main import app
 from app.models import FilmMetadataOverride, FilmExternalScore
+from app.services.projections import ProjectionReader, ProjectionUnavailable
 from app.services.viewings import viewing_manager
 from app.services.library import library_manager
 from app.services.user_state import film_profile_state_manager
@@ -39,6 +42,33 @@ class LibraryFilterTests(unittest.TestCase):
 
     def titles(self, **query):
         return [item["title"] for item in library_manager.film_page(**query)["items"]]
+
+    def test_page_readiness_is_checked_once_per_snapshot_and_only_as_needed(self):
+        self.engine.dispose()  # Start with one fresh pooled connection.
+        with patch.object(ProjectionReader, "_require", wraps=ProjectionReader._require) as require:
+            self.assertEqual(len(self.titles()), 6)
+            self.assertEqual(len(self.titles(query="  ")), 6)
+            self.assertEqual(self.titles(query="alpha"), ["Range Alpha"])
+            self.assertEqual(self.titles(query="Range Beta", rank_exact=True), ["Range Beta"])
+            self.assertEqual([call.args[1] for call in require.call_args_list], ["library", "search"])
+
+    def test_page_readiness_follows_same_connection_and_external_commits(self):
+        self.assertEqual(len(self.titles(query="Range")), 6)
+        with self.engine.begin() as writer:
+            writer.exec_driver_sql("UPDATE projection_state SET status='rebuilding' WHERE name='search'")
+        self.assertEqual(len(self.titles()), 6)
+        with self.assertRaises(ProjectionUnavailable):
+            self.titles(query="Range")
+        with closing(sqlite3.connect(self.fixture.database_path)) as other:
+            other.execute("UPDATE projection_state SET status='ready' WHERE name='search'")
+            other.commit()
+            self.assertEqual(len(self.titles(query="Range")), 6)
+            other.execute("UPDATE projection_state SET projection_version='outdated' WHERE name='library'")
+            other.commit()
+            with self.assertRaises(ProjectionUnavailable):
+                self.titles()
+            with self.assertRaises(ProjectionUnavailable):
+                self.titles(query="Range")
 
     def test_pagination_counts_follow_writes_and_payloads_are_independent(self):
         first = library_manager.film_page(limit=1)
@@ -123,6 +153,37 @@ class LibraryFilterTests(unittest.TestCase):
             session.commit()
         self.assertNotIn("Range Alpha", self.titles(year_min=1870))
 
+    def test_card_only_preserves_order_actions_badges_and_pagination_without_personal_notes(self):
+        film_profile_state_manager.upsert(self.ids["Range Alpha"], notes="private note", fields_set={"notes"})
+        client = TestClient(app)
+        self.addCleanup(client.close)
+        url = "/library/films/page?q=Range&rank_exact=true&sort=duration&direction=desc&limit=5"
+        original = client.get(url).raise_for_status().json()
+        self.assertTrue(any(item["profile_state"].get("notes") for item in original["items"]))
+        for suffix in ("", "&offset=500", "&favorite=true", "&year_min=2100"):
+            full = client.get(url + suffix).raise_for_status().json()
+            cards = client.get(url + suffix + "&card_only=true").raise_for_status().json()
+            self.assertEqual({**full, "items": []}, {**cards, "items": []})
+            for film, card in zip(full["items"], cards["items"], strict=True):
+                for key in ("id", "title", "year", "runtime_minutes", "overview", "countries", "genres",
+                            "directors", "micro_genre", "external_scores"):
+                    self.assertEqual(card.get(key), film.get(key))
+                self.assertNotIn("resolved_sources", card)
+                self.assertNotIn("notes", card["profile_state"])
+                self.assertEqual(card["profile_state"], {k: v for k, v in film["profile_state"].items() if k != "notes"})
+                item = film["primary_item"]
+                compact = card["primary_item"]
+                self.assertEqual(compact["added_at"], item.get("added_at"))
+                for section, fields in (
+                    ("artwork", ("backdrop_thumb_local", "backdrop_local", "backdrop_provider")),
+                    ("metadata", ("source", "scrape_status", "updated_at")),
+                    ("video", ("duration_seconds", "width", "height", "codec", "bitrate", "bit_depth",
+                               "dynamic_range", "audio_tracks")),
+                ):
+                    for key in fields:
+                        self.assertEqual((compact.get(section) or {}).get(key), (item.get(section) or {}).get(key))
+        self.assertEqual(client.get(url).json(), original)
+
     def test_api_validation_and_parameter_forwarding(self):
         client = TestClient(app)
         try:
@@ -131,7 +192,7 @@ class LibraryFilterTests(unittest.TestCase):
                               "duration_min=1.5", "year_min=1869", "year_max=2101", "favorite=bad",
                               "duration_min=100&duration_max=90", "year_min=2001&year_max=1999",
                               "rating_min=0", "rating_max=6", "rating_min=1.5", "rating_max=NaN",
-                              "rating_min=5&rating_max=4", "rank_exact=bad"):
+                              "rating_min=5&rating_max=4", "rank_exact=bad", "card_only=bad"):
                     self.assertEqual(client.get("/library/films/page?" + query).status_code, 422, query)
                 page.assert_not_called()
                 page.return_value = {"items": [], "total": 0}

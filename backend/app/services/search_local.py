@@ -37,8 +37,11 @@ class LocalSearch:
         return self._visible_search_ids().where(
             FilmSearchReadModel.exact_titles.contains("\n" + term + "\n", autoescape=True))
 
+    def _candidate_ids(self, title):
+        return self._exact_title_ids(keyword_text(title)).order_by(FilmSearchReadModel.film_id).limit(9)
+
     def reference_candidates(self, title):
-        matches = self._exact_title_ids(keyword_text(title)).order_by(FilmSearchReadModel.film_id).limit(9)
+        matches = self._candidate_ids(title)
         with Session(self.engine) as session:
             film = LibraryFilmReadModel
             rows = session.exec(select(film.film_id, film.payload, film.release_year).where(
@@ -64,12 +67,17 @@ class LocalSearch:
         binding = self.literal_binding(text)
         return binding is not None and binding.keyword is not None
 
-    def _known_person(self, text):
-        with Session(self.engine) as session:
-            return AskService._people(session, text, exact_only=True)[1]
-
     def literal_binding(self, text):
-        return bind_literal(text, self.reference_candidates, self._known_person)
+        # Binding needs only visible identities and their ambiguity. Leave
+        # titles, years and the full film payload to reference disambiguation.
+        with Session(self.engine) as session:
+            def lookup(title):
+                return [{"key": key} for key in session.exec(self._candidate_ids(title))]
+
+            def known_person(name):
+                return AskService._people(session, name, exact_only=True)[1]
+
+            return bind_literal(text, lookup, known_person)
 
     def title_mentions(self, text):
         """Literal aliases only; no fuzzy match or name-based identity merge."""

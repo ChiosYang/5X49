@@ -24,7 +24,7 @@ import {
 } from "@/lib/library-care";
 import { getLibraryEmptyState } from "@/lib/library-onboarding";
 import {
-  getLibraryFilmPage,
+  getLibraryCardPage,
   getLibraryOrganizationCandidates,
   getMissingLibraryItems,
 } from "@/lib/server-api";
@@ -36,10 +36,7 @@ import FilmPagination from "@/components/FilmPagination";
 import { Disclosure } from "@/components/ui/Disclosure";
 import LibraryFilmGrid from "./LibraryFilmGrid";
 import LibraryActions from "./LibraryActions";
-import LibraryInboxCare from "./LibraryInboxCare";
-import LibraryMetadataCare from "./LibraryMetadataCare";
-import LibraryOfflineCare from "./LibraryOfflineCare";
-import LibraryOnboarding from "./LibraryOnboarding";
+import { LibraryInboxCare, LibraryMetadataCare, LibraryOfflineCare, LibraryOnboarding } from "./LibraryCarePanels";
 import LibraryFilters, { LibraryFilterSummary } from "./LibraryFilters";
 
 interface LibraryPageProps {
@@ -111,21 +108,23 @@ export default async function LibraryPage({ searchParams }: LibraryPageProps) {
   const queryState: LibraryQueryState = { view, sort, direction, filter, favorite, query, ...ranges, page, metadataPage };
   const filmsHref = buildLibraryHref(queryState, "all");
 
-  const filmParams = appendLibraryFilters(new URLSearchParams({filter,sort,direction,limit:String(FILM_PAGE_SIZE),offset:String((page-1)*FILM_PAGE_SIZE)}), queryState);
-  const filmsPromise = getLibraryFilmPage(invalidRanges.length ? new URLSearchParams({limit:"1"}) : filmParams);
+  const filmParams = appendLibraryFilters(new URLSearchParams({
+    filter, sort, direction, limit: String(FILM_PAGE_SIZE), offset: String((page - 1) * FILM_PAGE_SIZE), card_only: "true",
+  }), queryState);
+  const filmsPromise = getLibraryCardPage(invalidRanges.length ? new URLSearchParams({limit:"1"}) : filmParams);
   const auxiliaryPromise = Promise.allSettled([
     getLibraryOrganizationCandidates(),
     getMissingLibraryItems(),
   ]);
-  const filmPage = await filmsPromise;
+  const { page: filmPage, revision } = await filmsPromise;
   if (query && view === "all" && filmPage.total > 0 && page > Math.ceil(filmPage.total / FILM_PAGE_SIZE)) {
     redirect({ href: buildLibraryHref({ ...queryState, page: Math.ceil(filmPage.total / FILM_PAGE_SIZE) }), locale });
   }
   const films = filmPage.items;
   const [organizationResult, missingResult] = await auxiliaryPromise;
-  const organizationCandidates = organizationResult.status === "fulfilled" ? organizationResult.value : [];
+  const organizationCandidates = organizationResult.status === "fulfilled" ? organizationResult.value.candidates : [];
   const missingData: MissingLibraryItemsResponse = missingResult.status === "fulfilled"
-    ? missingResult.value
+    ? missingResult.value.missing
     : { count: 0, items: [] };
   const care = buildLibraryCareState({
     films,
@@ -139,9 +138,14 @@ export default async function LibraryPage({ searchParams }: LibraryPageProps) {
 
   const emptyState = getLibraryEmptyState(filmPage.library_total, filmPage.total);
   const recommendedHref = care.recommendedView ? buildLibraryHref(queryState, care.recommendedView) : null;
+  // An unstable file may become actionable without any new filesystem event.
+  // Only mark a complete, consistent snapshot of the regular grid as current.
+  const snapshot = view === "all" && !care.waitingInbox && revision &&
+    organizationResult.status === "fulfilled" && organizationResult.value.revision === revision &&
+    missingResult.status === "fulfilled" && missingResult.value.revision === revision ? revision : undefined;
 
   return (
-    <main className="page-x min-h-screen bg-canvas py-6 text-ink selection:bg-inverse selection:text-inverse-ink md:py-12">
+    <main data-library-revision={snapshot} className="page-x min-h-screen bg-canvas py-6 text-ink selection:bg-inverse selection:text-inverse-ink md:py-12">
       <div className="w-full pt-32">
         <header className="flex flex-col gap-7 border-b border-line pb-8 lg:flex-row lg:items-end lg:justify-between">
           <div>

@@ -12,6 +12,7 @@ export type HealthStatus = {
   active_id: string | null; schedule_timezone: string; used_seconds: number; budget_day: string;
   load: { observable: boolean; cpu: number | null; disk: number | null }; queue_sweep_pending: boolean;
   active_progress: { decoded_seconds: number; duration_seconds: number | null } | null;
+  manual_active?: boolean;
 };
 export const healthStates: HealthState[] = ["unchecked", "queued", "checking", "passed", "abnormal", "incomplete", "unsupported"];
 export function parseHealthLocation(search: URLSearchParams) {

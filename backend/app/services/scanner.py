@@ -191,6 +191,9 @@ def is_extras_directory(
     ancestor_has_movie: bool | None = None,
 ) -> bool:
     """Return True when folder is a Plex/Jellyfin/Kodi/TMM extras directory."""
+    normalized = _normalize_dir_name(folder.name)
+    if normalized not in _UNAMBIGUOUS_EXTRAS_DIRS and normalized not in _CONTEXT_EXTRAS_DIRS:
+        return False
     root = Path(os.path.abspath(media_dir))
     try:
         target = safe_path(Path(os.path.abspath(folder)), root)
@@ -198,7 +201,6 @@ def is_extras_directory(
         return False
     if target == root or is_link(target):
         return False
-    normalized = _normalize_dir_name(target.name)
     if normalized in _UNAMBIGUOUS_EXTRAS_DIRS:
         return not _subtree_has_nfo(target, root)
     if normalized in _CONTEXT_EXTRAS_DIRS:
@@ -280,16 +282,17 @@ class NFOScanner:
             folder, ancestor_has_movie = pending.pop()
             try:
                 with _open_safe_scandir(folder, self.media_dir) as entries:
-                    children = sorted(
-                        (
-                            (entry.name, folder / entry.name, entry.is_dir(follow_symlinks=False))
-                            for entry in entries
-                            if not entry.name.startswith(".")
-                        ),
-                        key=lambda item: item[0].casefold(),
-                    )
-                folder_movies = self.scan_folder_editions_observed(folder)
-                movies.extend(folder_movies)
+                    paths = []
+                    children = []
+                    for entry in entries:
+                        path = folder / entry.name
+                        paths.append(path)
+                        if not entry.name.startswith("."):
+                            children.append((entry.name, path, entry.is_dir(follow_symlinks=False)))
+                children.sort(key=lambda item: item[0].casefold())
+                # The walk already validated the directory and excluded extras.
+                # Reuse its listing, retaining live checks on every selected file.
+                movies.extend(self._scan_editions(folder, paths))
                 child_ancestor_has_movie = ancestor_has_movie or (
                     folder != self.media_dir and any(is_dir for _, _, is_dir in children)
                     and _folder_has_movie_content(folder, self.media_dir)
@@ -328,17 +331,22 @@ class NFOScanner:
         folder = safe_path(Path(folder).absolute(), self.media_dir)
         if not folder.is_dir() or is_in_extras_directory(folder, self.media_dir, is_directory=True):
             return []
-        groups = self._find_video_groups(folder)
+        return self._scan_editions(folder, list(folder.iterdir()), video_path=video_path)
+
+    def _scan_editions(self, folder: Path, paths: list[Path], *, video_path: str | None = None) -> list[FilmObservation]:
+        groups = self._find_video_groups(folder, paths=paths)
+        multiple = len(groups) > 1
+        sidecars = [path for path in paths if path.suffix.lower() in _SIDECAR_EXTENSIONS]
         if video_path is not None:
             groups = [group for group in groups if str(group[0].resolve()) == video_path]
             if not groups:
                 return []
         if not groups:
-            observed = self.scan_folder_observed(folder)
+            observed = self._scan_edition(folder, None, sidecars, multiple=False)
             return [observed] if observed else []
         result = []
         for group in groups:
-            observed = self.scan_folder_observed(folder, video_file=group[0])
+            observed = self._scan_edition(folder, group[0], sidecars, multiple=multiple)
             if observed:
                 observed.film["edition_name"] = group[0].stem if len(groups) > 1 else folder.name
                 observed.film["video_parts"] = [str(part.resolve()) for part in group[1:]]
@@ -351,14 +359,18 @@ class NFOScanner:
         if not folder.exists() or not folder.is_dir() or is_in_extras_directory(folder, self.media_dir, is_directory=True):
             return None
 
-        video_file = video_file or self._find_video_file(folder)
+        paths = list(folder.iterdir())
+        groups = self._find_video_groups(folder, paths=paths)
+        video_file = video_file or (groups[0][0] if groups else None)
+        sidecars = [p for p in paths if p.suffix.lower() in _SIDECAR_EXTENSIONS]
+        return self._scan_edition(folder, video_file, sidecars, multiple=len(groups) > 1)
 
-        # Reuse this directory listing for artwork discovery within this scan
-        # only. Every selected file still passes the live media boundary check.
-        sidecars = [p for p in folder.iterdir() if p.suffix.lower() in _SIDECAR_EXTENSIONS]
-        nfo_file = self._find_nfo_file(folder, video_file, sidecars=sidecars)
+    def _scan_edition(self, folder: Path, video_file: Path | None, sidecars: list[Path], *,
+                      multiple: bool) -> Optional[FilmObservation]:
+        nfo_file = self._find_nfo_file(folder, video_file, sidecars=sidecars, multiple=multiple)
         if nfo_file:
-            return self._parse_nfo_observed(nfo_file, folder, video_file=video_file, sidecars=sidecars)
+            return self._parse_nfo_observed(nfo_file, folder, video_file=video_file, sidecars=sidecars,
+                                            multiple=multiple)
 
         if not video_file:
             return None
@@ -403,11 +415,17 @@ class NFOScanner:
         return observed.film if observed else None
 
     def _parse_nfo_observed(self, nfo_path: Path, folder: Path, *, video_file: Path | None = None,
-                            sidecars: list[Path] | None = None) -> Optional[FilmObservation]:
+                            sidecars: list[Path] | None = None, multiple: bool | None = None) -> Optional[FilmObservation]:
         """Parse one NFO into Film and structured metadata observations."""
         try:
-            tree = ET.parse(nfo_path)
-            root = tree.getroot()
+            # Parse and fingerprint the exact same bytes in a single NAS read.
+            parser = ET.XMLParser()
+            digest = hashlib.sha256()
+            with nfo_path.open("rb") as handle:
+                for chunk in iter(lambda: handle.read(64 * 1024), b""):
+                    parser.feed(chunk)
+                    digest.update(chunk)
+            root = parser.close()
             
             # Extract core fields
             title = root.findtext('originaltitle') or root.findtext('title') or "Unknown"
@@ -463,8 +481,8 @@ class NFOScanner:
                 with _open_safe_scandir(folder.absolute(), self.media_dir) as entries:
                     sidecars = [folder / entry.name for entry in entries]
             images = [path for path in sidecars if path.suffix.lower() in _IMAGE_EXTENSIONS]
-            poster_local = self._find_image(folder, "-poster", video_file, images)
-            fanart_local = self._find_image(folder, "-fanart", video_file, images)
+            poster_local = self._find_image(folder, "-poster", video_file, images, multiple=multiple)
+            fanart_local = self._find_image(folder, "-fanart", video_file, images, multiple=multiple)
             poster_thumb_local = artwork_cache.generate(folder / poster_local, "poster") if poster_local else None
             backdrop_thumb_local = artwork_cache.generate(folder / fanart_local, "backdrop") if fanart_local else None
             
@@ -480,7 +498,8 @@ class NFOScanner:
             if fanart_elem is not None and fanart_elem.text:
                 fanart_url = fanart_elem.text
             
-            video_file = video_file or self._find_video_file(folder)
+            if video_file is None and multiple is None:
+                video_file = self._find_video_file(folder)
             source_record_id = self._build_source_record_id(tmdb_id, imdb_id, year, folder, video_file)
             generator = root.findtext('generator') or ""
             nfo_source = "tmdb" if generator.strip().lower() == "5x49" else "tmm"
@@ -514,7 +533,7 @@ class NFOScanner:
                 "nfo_source": nfo_source,
                 "metadata_source": nfo_source,
                 "scrape_status": "matched",
-                **self.nfo_signature(nfo_path),
+                **self.nfo_signature(nfo_path, fingerprint=digest.hexdigest()),
             }
             film_observation = self._with_file_info(film_observation, folder, video_file)
             title_value = (root.findtext("title") or title).strip()
@@ -630,7 +649,8 @@ class NFOScanner:
             self.errors.append({"directory": str(path.parent.relative_to(self.media_dir)), "code": "scan_failed"})
             return False
 
-    def _find_image(self, folder: Path, suffix: str, video_file: Optional[Path], images: list[Path]) -> Optional[str]:
+    def _find_image(self, folder: Path, suffix: str, video_file: Optional[Path], images: list[Path], *,
+                    multiple: bool | None = None) -> Optional[str]:
         """Find an image file with the given suffix (-poster, -fanart, etc.)."""
         if not images:
             return None
@@ -641,7 +661,9 @@ class NFOScanner:
                 if preferred.name.casefold() in names and self._safe_file(preferred):
                     return preferred.name
         candidates = [path for path in images if path.stem.lower().endswith(suffix)]
-        if candidates and len(self._find_video_groups(folder)) <= 1:
+        if candidates and multiple is None:
+            multiple = len(self._find_video_groups(folder)) > 1
+        if candidates and not multiple:
             for ext in _IMAGE_EXTENSIONS:
                 matches = sorted((p for p in candidates if p.match(f"*{suffix}{ext}")), key=lambda p: p.name.lower())
                 matches = [p for p in matches if self._safe_file(p)]
@@ -661,7 +683,7 @@ class NFOScanner:
         return None
 
     def _find_nfo_file(self, folder: Path, video_file: Optional[Path], *,
-                       sidecars: list[Path] | None = None) -> Optional[Path]:
+                       sidecars: list[Path] | None = None, multiple: bool | None = None) -> Optional[Path]:
         paths = sidecars if sidecars is not None else folder.iterdir()
         nfo_files = sorted(
             (
@@ -697,16 +719,18 @@ class NFOScanner:
             return None
 
         # Never apply another video's per-file NFO to an unrelated edition.
-        return nfo_files[0] if nfo_files and len(self._find_video_groups(folder)) <= 1 else None
+        if nfo_files and multiple is None:
+            multiple = len(self._find_video_groups(folder)) > 1
+        return nfo_files[0] if nfo_files and not multiple else None
 
-    def nfo_signature(self, nfo_path: Path) -> dict:
+    def nfo_signature(self, nfo_path: Path, *, fingerprint: str | None = None) -> dict:
         stat = nfo_path.stat()
         return {
             "nfo_file": nfo_path.name,
             "nfo_path": str(nfo_path.resolve()),
             "nfo_size": stat.st_size,
             "nfo_mtime": stat.st_mtime,
-            "nfo_fingerprint": self._file_sha256(nfo_path),
+            "nfo_fingerprint": fingerprint or self._file_sha256(nfo_path),
         }
 
     def _file_sha256(self, path: Path) -> str:
@@ -759,8 +783,9 @@ class NFOScanner:
         cleaned = re.sub(r"[^a-zA-Z0-9_-]+", "", value.strip())
         return cleaned or None
 
-    def _find_video_groups(self, folder: Path) -> list[list[Path]]:
-        videos = sorted((path for path in folder.iterdir()
+    def _find_video_groups(self, folder: Path, *, paths: list[Path] | None = None) -> list[list[Path]]:
+        entries = paths if paths is not None else folder.iterdir()
+        videos = sorted((path for path in entries
             if not path.name.startswith(".") and path.suffix.lower() in self.video_extensions and self._is_usable_video_file(path)
             and not _EXTRA_VIDEO_FILENAME_RE.search(path.stem)), key=lambda path: path.name.casefold())
         split = re.compile(r"^(.*?)[ ._-](cd|disc|disk|part)[ ._-]?([1-9][0-9]*)(.*)$", re.I)
@@ -801,9 +826,10 @@ class NFOScanner:
 
     def _with_file_info(self, film_observation: dict, folder: Path, video_file: Optional[Path]) -> dict:
         now = datetime.now(timezone.utc).isoformat()
+        resolved = video_file.resolve() if video_file else None
         film_observation.update({
             "folder_name": folder.name,
-            "folder_path": str(folder.resolve()),
+            "folder_path": str(resolved.parent if resolved and resolved.parent == folder else folder.resolve()),
             "last_seen_at": now,
             "missing_since": None,
             "library_status": "available",
@@ -812,7 +838,7 @@ class NFOScanner:
 
         if video_file:
             stat = video_file.stat()
-            media_path = str(video_file.resolve())
+            media_path = str(resolved)
             film_observation.update({
                 "media_path": media_path,
                 "video_file": video_file.name,

@@ -190,6 +190,22 @@ export interface LibraryFilmPage {
   offset: number;
 }
 
+// The grid and keyword results never need notes, file names or provenance.
+// A complete film summary is also a valid card for the other Explore views.
+export type LibraryCard = Pick<LibraryFilmSummary,
+  "id" | "title" | "year" | "runtime_minutes" | "overview" | "countries" | "genres" |
+  "directors" | "micro_genre" | "external_scores"> & {
+  profile_state: Omit<FilmProfileState, "notes">;
+  primary_item: Pick<LibraryEdition, "added_at"> & {
+    metadata: Pick<LibraryEdition["metadata"], "source" | "scrape_status" | "updated_at">;
+    artwork: Pick<LibraryEdition["artwork"], "backdrop_local" | "backdrop_thumb_local" | "backdrop_provider">;
+    video?: Pick<NonNullable<LibraryEdition["video"]>, "width" | "height" | "duration_seconds" |
+      "codec" | "dynamic_range" | "audio_tracks" | "bitrate" | "bit_depth"> | null;
+  };
+};
+
+export type LibraryCardPage = Omit<LibraryFilmPage, "items"> & { items: LibraryCard[] };
+
 export interface FilmAnalysisTarget {
   entity_id: string;
   entity_type?: "film" | "person" | "concept";

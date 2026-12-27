@@ -39,6 +39,72 @@ async function combine(page: Page) {
   await expect(cards(page).first()).toHaveAttribute('type', 'button'); // Touch controls have hydrated after the native GET.
 }
 
+test('a matching snapshot skips the duplicate render while status events and reconnects reconcile', async ({ page }) => {
+  // Keep the real server handshake and inject only the later event notifications.
+  await page.addInitScript(() => {
+    const NativeSource = window.EventSource;
+    window.EventSource = class extends NativeSource {
+      constructor(url: string | URL, init?: EventSourceInit) {
+        super(url, init);
+        if (new URL(url, location.href).pathname !== '/api/library/events') return;
+        this.addEventListener('connected', event => {
+          const data = (event as MessageEvent<string>).data;
+          document.documentElement.dataset.handshake = JSON.parse(data).library_revision;
+          window.addEventListener('test-library-event', event => {
+            this.dispatchEvent(new MessageEvent((event as CustomEvent<string>).detail, { data }));
+          });
+        }, { once: true });
+      }
+    };
+  });
+  const notify = (name: string) => page.evaluate(type => {
+    window.dispatchEvent(new CustomEvent('test-library-event', { detail: type }));
+  }, name);
+  let renders = 0, scans = 0, health = 0;
+  page.on('request', request => {
+    const url = new URL(request.url());
+    if (url.pathname === '/api/library/sync/status') scans++;
+    if (url.pathname === '/api/maintenance/video-health') health++;
+    if (url.pathname === '/en/library' && url.searchParams.has('_rsc') &&
+      request.headers()['next-router-prefetch'] !== '1') renders++;
+  });
+  await page.goto('/en/library');
+  await expect(cards(page).first()).toHaveAttribute('type', 'button');
+  const revision = await page.locator('main[data-library-revision]').getAttribute('data-library-revision');
+  expect(revision).toBeTruthy();
+  await expect(page.locator('html')).toHaveAttribute('data-handshake', revision!);
+  // The first normal status check covers changes during hydration and gives
+  // any accidental debounced page refresh enough time to start.
+  await expect.poll(() => scans).toBeGreaterThanOrEqual(2);
+  expect(renders).toBe(0);
+  const previous = { scans, health };
+  await notify('library_sync_changed');
+  await notify('video_health_attention');
+  await expect.poll(() => scans > previous.scans && health > previous.health, { timeout: 3500 }).toBe(true);
+  expect(renders).toBe(0);
+  await notify('error');
+  await notify('connected');
+  await expect.poll(() => renders).toBeGreaterThan(0);
+});
+
+test('Back rechecks the directory even when the stream has not seen a change', async ({ page }) => {
+  await page.goto('/en/library');
+  await expect(cards(page).first()).toBeVisible();
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
+  await page.getByRole('link', { name: 'Explore', exact: true }).click();
+  await page.waitForURL('**/en/explore');
+  // External file changes do not publish an event with the watcher off.
+  // A history restore must do a fresh server read even for a cached grid.
+  const reread = page.waitForResponse(response => {
+    const url = new URL(response.url());
+    return url.pathname === '/en/library' && url.searchParams.has('_rsc') &&
+      response.request().headers()['next-router-prefetch'] !== '1' && response.ok();
+  });
+  await page.goBack();
+  await expect(cards(page).first()).toBeVisible();
+  await reread;
+});
+
 test('all conditions, sorting, reload, detail return and history retain one committed URL', async ({ page }) => {
   await combine(page);
   await page.getByRole('button', { name: 'Sort', exact: true }).click();

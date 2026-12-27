@@ -46,6 +46,47 @@ test.beforeEach(async({context,request})=>{
 test.afterEach(async({request})=>{await control(request,'discovery_ai',{enabled:false});});
 test.afterAll(async({request})=>{await control(request,'identity_cleanup');});
 
+test('local suggestions request lightweight cards and touch results open on first tap',async({page})=>{
+  await page.goto('/en/explore');
+  const suggestions=page.waitForResponse(response=>{
+    const url=new URL(response.url());
+    return url.pathname==='/api/library/films/page'&&url.searchParams.get('q')==='Orbit';
+  });
+  await input(page).fill('Orbit');
+  const reply=await suggestions;
+  expect(new URL(reply.url()).searchParams.get('card_only')).toBe('true');
+  expect((await reply.json()).items).toHaveLength(3);
+  await submit(page,'Orbit');
+  const trigger=page.locator('button[id^="film-link-"]').first();
+  const panel=page.locator('.library-card-inspector').first();
+  await trigger.tap();
+  await expect(panel.getByRole('link',{name:'View film details',exact:true})).toBeVisible();
+  await trigger.tap();
+  await expect(panel).toBeHidden();
+});
+
+test.describe('desktop keyword results',()=>{
+  test.use({hasTouch:false,viewport:{width:1440,height:900}});
+  test('keyboard and hover populate hidden controls, direct reads retain the full inspector',async({page})=>{
+    await page.goto('/en/explore');
+    await submit(page,'Orbit');
+    const trigger=cards(page).last();
+    const panel=page.locator('.library-card-inspector').last();
+    await expect(trigger).toBeVisible();
+    await expect(panel.locator('button')).toHaveCount(0);
+    await trigger.focus();
+    await expect(panel.getByRole('button').first()).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(panel).toBeHidden();
+    await trigger.hover();
+    await expect(panel.getByRole('button').first()).toBeVisible();
+    await page.mouse.move(0,0);
+    await page.reload();
+    await expect(input(page)).toBeEnabled();
+    await expect(panel.locator('button')).toHaveCount(2);
+  });
+});
+
 for(const locale of ['en','zh'])for(const width of [1440,320]){
   test(`${locale} unified home, local suggestions, IME and keyword results at ${width}px`,async({page,request})=>{
     const copy=locale==='zh'?zh:en;await page.setViewportSize({width,height:844});

@@ -6,10 +6,11 @@ import { Link, useRouter } from "@/i18n/routing";
 import { ButtonLink } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Feedback";
 import LibraryMovieCard from "@/app/[locale]/library/LibraryMovieCard";
+import { useClientMount } from "@/hooks/useClientMount";
 import { useExploreRefresh } from "@/hooks/useExploreRefresh";
 import { collectionHref, discoverySearchHref as baseKeywordHref } from "@/lib/collections";
 import { discoveryHref, discoveryReason, type DiscoveryResolution, type DiscoveryState } from "@/lib/discovery-search";
-import type { CollectionCatalog, ExploreFacetPage, LibraryFilmPage } from "@/types/movie";
+import type { CollectionCatalog, ExploreFacetPage, LibraryCardPage } from "@/types/movie";
 import { CollectionDirectoryEntry } from "../CollectionBrowse";
 import UnifiedSearchInput from "../UnifiedSearchInput";
 import ConditionSearchResults from "./ConditionSearchResults";
@@ -17,7 +18,7 @@ import { useDiscoveryNavigation } from "../DiscoverySearchSession";
 
 export interface DiscoverySnapshot {
   keywords: string;
-  films: LibraryFilmPage;
+  films: LibraryCardPage;
   people: ExploreFacetPage;
   collections: CollectionCatalog;
 }
@@ -29,6 +30,7 @@ export default function DiscoverySearch({ snapshot, resolution, state, explicitK
   const t = useTranslations("Collections");
   const searchT = useTranslations("LibrarySearch");
   const unifiedT = useTranslations("Discovery");
+  const deferInspector = useClientMount();
   const router = useRouter();
   const discoverySearchHref = useCallback((q: string, p = 1, people = 0, collections = 0) => {
     return `${baseKeywordHref(q, p, people, collections)}${explicitKeyword ? "&mode=keyword" : ""}`;
@@ -64,7 +66,7 @@ export default function DiscoverySearch({ snapshot, resolution, state, explicitK
         <h2 id="plot-results-title" className="font-serif text-2xl">{unifiedT("plotResults")}</h2>
         {resolution.plot_matches?.length ? <div className="mt-5 grid grid-cols-2 gap-x-3 gap-y-6 sm:grid-cols-3 lg:grid-cols-4">
           {resolution.plot_matches.map(({ film, excerpt }) => <div key={film.id} className="min-w-0">
-            <LibraryMovieCard movie={film} /><SynopsisExcerpt text={excerpt} />
+            <LibraryMovieCard movie={film} deferInspector={deferInspector} /><SynopsisExcerpt text={excerpt} />
           </div>)}
         </div> : <p className="mt-3 text-sm text-ink-muted">{unifiedT("plotEmpty")}</p>}
       </section> : resolution.plan ? <ConditionSearchResults query={query} resolution={resolution} state={state} locale={locale}
@@ -80,7 +82,7 @@ export default function DiscoverySearch({ snapshot, resolution, state, explicitK
         <h2 id="search-films-title" className="font-serif text-2xl">{t("filmCount", { count: snapshot.films.total })}</h2>
         {snapshot.films.items.length ? <div className="mt-5 grid grid-cols-2 gap-x-3 gap-y-6 sm:grid-cols-3 lg:grid-cols-4">{snapshot.films.items.map(film => {
           const excerpt = literalExcerpt(film.overview, snapshot.keywords);
-          return <div key={film.id} className="min-w-0"><LibraryMovieCard movie={film} />{excerpt && <SynopsisExcerpt text={excerpt} />}</div>;
+          return <div key={film.id} className="min-w-0"><LibraryMovieCard movie={film} deferInspector={deferInspector} />{excerpt && <SynopsisExcerpt text={excerpt} />}</div>;
         })}</div>
           : snapshot.films.total > 0 ? <Spinner className="my-10" /> : <p className="mt-3 text-sm text-ink-muted">{searchT("empty", { query })}</p>}
         <SearchPages label={t("filmPages")} previous={page > 1 ? discoverySearchHref(query, page - 1, peopleOffset, collectionOffset) : null}

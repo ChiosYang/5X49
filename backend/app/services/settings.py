@@ -13,6 +13,7 @@ from sqlmodel import Session, select
 
 import app.database as database
 from app.canonical_models import Setting, canonical_utc_now_iso
+from app.services.read_cache import sqlite_read_version
 
 MODELS_CACHE_FILE = "data/models_cache.json"
 CACHE_DURATION = timedelta(hours=24)  # Cache models for 24 hours
@@ -302,10 +303,21 @@ def get_media_dirs(*, session: Session | None = None) -> list[str]:
     """An explicit empty list disables media access; legacy settings still work."""
     try:
         with (Session(database.engine) if session is None else nullcontext(session)) as reader:
+            # Discovery checks the configuration at every directory. Reuse a
+            # value only on the same physical connection at the same version.
+            # A caller-owned transaction must see its own uncommitted changes.
+            version = sqlite_read_version(reader.connection()) if session is None else None
+            if version is not None:
+                cached = reader.connection().info.get("media_dirs")
+                if cached and cached[0] == version:
+                    return list(cached[1])
             roots = reader.get(Setting, "media_dirs")
+            if roots is not None and isinstance(roots.value, list):
+                values = [value for value in roots.value if isinstance(value, str) and value.strip()]
+                if version is not None:
+                    reader.connection().info["media_dirs"] = (version, tuple(values))
+                return values
             legacy = reader.get(Setting, "media_dir")
-        if roots is not None and isinstance(roots.value, list):
-            return [value for value in roots.value if isinstance(value, str) and value.strip()]
         value = legacy.value if legacy is not None else None
         return [value if isinstance(value, str) and value.strip() else os.getenv("MEDIA_DIR", "/media")]
     except Exception as exc:

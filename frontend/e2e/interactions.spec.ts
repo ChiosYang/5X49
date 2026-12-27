@@ -524,6 +524,8 @@ test('Retired Explore filters redirect to the unified input and keyboard search 
   await page.goto('/en/explore/filter');
   await expect(page).toHaveURL(/\/en\/explore$/);
   const input=page.getByRole('searchbox',{name:'Search Explore',exact:true});
+  // focus() does not wait for the server-rendered input to finish hydrating.
+  await expect(input).toBeEnabled();
   await input.focus();await expect(input).toBeFocused();
   await expect(input).toHaveCSS('outline-style','solid');
   await expect.poll(()=>input.evaluate(node=>node.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);

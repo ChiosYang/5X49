@@ -204,6 +204,59 @@ test('touch entry, narrow drawer, menu keyboard and Chinese layout remain usable
   await capture(page, 'library-ui-mobile-drawer-zh.png');
 });
 
+test('touch cards retain failed and pending saves when closed and reopened', async ({ page, request }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/en/library');
+  const image = page.locator('button[id^="film-link-"]').first();
+  const id = (await image.getAttribute('id'))!.replace('film-link-', '');
+  const panel = page.locator('.library-card-inspector').first();
+  const state = async () => (await read(request, `/films/${id}/profile-state`)).favorite;
+  const initial = await state();
+  const favorite = (value: boolean) => panel.getByRole('button', {
+    name: value ? 'Remove Favorite' : 'Favorite', exact: true,
+  });
+  let writes = 0;
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  await page.route(`**/api/films/${id}/profile-state`, async route => {
+    if (route.request().method() !== 'PUT') return route.continue();
+    writes++;
+    if (writes === 1) return route.fulfill({ status: 503, json: { detail: 'Test write failure' } });
+    if (writes === 2) await pending;
+    return route.continue();
+  });
+  await image.tap();
+  await favorite(initial).tap();
+  const retry = panel.getByRole('button', { name: 'Retry', exact: true });
+  await expect(retry).toBeVisible();
+  await image.tap();
+  await expect(panel).toBeHidden();
+  await image.tap();
+  await expect(retry).toBeVisible();
+  expect(await state()).toBe(initial);
+  try {
+    await retry.tap();
+    await expect.poll(() => writes).toBe(2);
+    // Retry removes its own button. Start from a closed panel even if
+    // the browser dismissed it when the click target disappeared.
+    await page.locator('h1').tap();
+    await expect(panel).toBeHidden();
+    await image.tap();
+    await expect(favorite(initial)).toHaveAttribute('aria-disabled', 'true');
+    await image.tap();
+    await expect(panel).toBeHidden();
+    await image.tap();
+    await expect(favorite(initial)).toHaveAttribute('aria-disabled', 'true');
+  } finally {
+    release();
+  }
+  await expect(favorite(!initial)).toBeEnabled();
+  await expect.poll(state).toBe(!initial);
+  expect(writes).toBe(2);
+  await favorite(!initial).tap();
+  await expect.poll(state).toBe(initial);
+});
+
 test('touch image disclosure keeps direct links, keyboard controls and adjacent taps usable', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/en/library');

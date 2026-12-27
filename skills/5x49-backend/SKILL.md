@@ -343,6 +343,8 @@ curl -s -X POST http://127.0.0.1:8000/library/items/lib_0123456789abcdef01234567
   `direction=asc|desc`、`metadata_status`、`limit`（默认 40，最大 100）、
   `offset`（最大 1000000）。返回 `items,total,library_total,metadata_reviews,limit,offset`；
   过滤在分页前执行，越界 offset 归到最后有效页。旧数组接口保留。
+  可选 `card_only=true` 仅返回卡片展示与交互所需字段，省略个人笔记、文件名和来源明细。
+  仍保留排序和筛选结果、背景图选择、已看状态及技术标记。默认返回完整摘要。
 - `PUT /films/{film_id}/primary-edition` 接受 `library_item_id`，只选择属于该 Film
   且可用的版本；跨 Film／缺失为 `404`，不可用为 `409`。默认版本偏好持久化，
   扫描时间不影响选择；不可用时回退，新增偏好保存在 Schema v6。
@@ -566,6 +568,14 @@ curl -s http://127.0.0.1:8000/workflows/<workflow_id>
 - Activity 可按 `aggregate_type`、`aggregate_id`、`type`、`command_id`、
   `correlation_id` 和 `limit` 过滤。
 - `/library/events` 是实时 SSE，不是持久审计来源。
+  初次订阅时，若 `/library/films/page`、`/library/missing`、
+  `/library/organization/candidates` 的 `X-Library-Revision` 响应头都与
+  `connected.library_revision` 一致，首次服务端渲染可复用这次读取。外部文件变动可能不影响版本，
+  版本缺失、不同、重连或从历史页面恢复时重新读取。
+  已订阅时以最近的 `library_changed.library_revision` 作为后续页面读取的比对版本。
+  队列溢出丢失片库或状态通知时，服务会在队列排空后再次发出 `connected`，此时也需重新读取。
+  `library_sync_changed`、`video_health_changed` 提示刷新状态。媒体根变更和离线标记
+  可通过 `library_changed` 的 `media_roots_changed`、`path_missing` 原因通知。
 - Restore 必须先 preview；状态漂移、旧 token、重复恢复或文件冲突返回 `409`。
 - Workflow/Step 的公开结果已脱敏，不暴露路径、标题、密钥、原始模型输出或完整 dedupe key。
 - `GET /workflows?limit=8&include_active=true` 在最近记录之外保留全部 queued/running 任务；显式 status 过滤时仍按 limit 限制，type 过滤继续生效。
