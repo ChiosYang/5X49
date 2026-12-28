@@ -1,3 +1,4 @@
+import { LibraryDetailOverlayProvider } from "./LibraryDetailContext";
 import LibraryEventsRefresher from "./LibraryEventsRefresher";
 import type { ReactNode } from "react";
 
@@ -11,7 +12,7 @@ export default function LibraryLayout({
   return (
     <>
       <LibraryEventsRefresher />
-      {children}
+      <LibraryDetailOverlayProvider>{children}</LibraryDetailOverlayProvider>
       {detail}
     </>
   );

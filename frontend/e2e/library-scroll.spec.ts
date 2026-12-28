@@ -102,6 +102,35 @@ test.describe('desktop scroll batches', () => {
     // Next also mounts a route announcer with role="alert".
     await expect(page.getByRole('button', { name: 'Retry loading films', exact: true })).toHaveCount(0);
   });
+
+  test('opening film details via desktop artwork and title links from scrolled non-overlay lists starts at the top', async ({ page }) => {
+    const assertStartsAtTop = async (sourceUrl: string, expectedPath: string, clickTarget: () => ReturnType<Page['locator']>) => {
+      await page.goto(sourceUrl);
+      await expect(cards(page).first()).toBeVisible();
+      const landingUrl = page.url();
+      expect(new URL(landingUrl).pathname).toBe(expectedPath);
+      await page.evaluate(() => window.scrollTo(0, 2400));
+      await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(1500);
+      const target = clickTarget();
+      await target.scrollIntoViewIfNeeded();
+      const expectedScrollY = await page.evaluate(() => window.scrollY);
+      const graphDone = page.waitForResponse(response => /\/api\/films\/film_[^/]+\/graph/.test(new URL(response.url()).pathname));
+      await target.click();
+      await expect(page).toHaveURL(/\/(?:en\/)?library\/film_/);
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+      await graphDone;
+      await expect(page.locator('h1').first()).toBeInViewport();
+      expect(await page.evaluate(() => window.scrollY)).toBe(0);
+      await page.getByRole('button', { name: /^(Return to Library|返回资料库)$/i }).click();
+      await expect(page).toHaveURL(landingUrl);
+      await expect.poll(() => page.evaluate(() => window.scrollY)).toBeCloseTo(expectedScrollY, -1);
+    };
+
+    await assertStartsAtTop('/zh', '/', () => page.getByRole('link', { name: 'Archive 040', exact: true }));
+    await assertStartsAtTop('/en', '/en', () => cards(page).filter({ hasText: 'Archive 040' }));
+    await assertStartsAtTop('/en/explore/search?q=Archive&mode=keyword', '/en/explore/search', () => cards(page).last());
+    await assertStartsAtTop('/en/explore/collections/decade/1990', '/en/explore/collections/decade/1990', () => cards(page).last());
+  });
 });
 
 test('drag jumps directly to a distant batch, restores detail and releases offscreen cards', async ({ page }) => {
@@ -130,7 +159,10 @@ test('drag jumps directly to a distant batch, restores detail and releases offsc
   expect(await cards(page).count()).toBeLessThanOrEqual(120);
   const y = await page.evaluate(() => scrollY);
   await cards(page).last().click();
-  await expect(page.getByRole('dialog')).toBeVisible();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator('h1')).toBeInViewport();
+  expect(await dialog.evaluate(el => el.scrollTop)).toBe(0);
   await page.keyboard.press('Escape');
   await expect(page).toHaveURL(href);
   await expect.poll(() => page.evaluate(() => scrollY)).toBeCloseTo(y, -1);
@@ -197,4 +229,38 @@ test('scroll prefetch respects filters, retries locally and collapses in the mob
   await lastCard.locator('button[id^="film-link-"]').tap();
   await expect(lastCard.getByRole('link', { name: 'View film details' })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
+  const libraryY = await page.evaluate(() => window.scrollY);
+  await lastCard.getByRole('link', { name: 'View film details' }).tap();
+  const overlay = page.getByRole('dialog');
+  await expect(overlay).toBeVisible();
+  await expect(overlay.locator('h1')).toBeInViewport();
+  expect(await overlay.evaluate(el => el.scrollTop)).toBe(0);
+  await overlay.locator('[data-dialog-initial-focus]').click();
+  await expect(page).toHaveURL(href);
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeCloseTo(libraryY, -1);
+});
+
+test('touch inspector detail link from scrolled home starts at the top and restores return scroll', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/en');
+  await expect(cards(page).first()).toBeVisible();
+  const landingUrl = page.url();
+  await page.evaluate(() => window.scrollTo(0, 2400));
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(1500);
+  const trigger = page.getByRole('button', { name: 'Actions for Archive 012', exact: true });
+  await trigger.scrollIntoViewIfNeeded();
+  const expectedScrollY = await page.evaluate(() => window.scrollY);
+  await trigger.tap();
+  const detailsLink = trigger.locator('..').getByRole('link', { name: 'View film details', exact: true });
+  await expect(detailsLink).toBeVisible();
+  const graphDone = page.waitForResponse(response => /\/api\/films\/film_[^/]+\/graph/.test(new URL(response.url()).pathname));
+  await detailsLink.tap();
+  await expect(page).toHaveURL(/\/en\/library\/film_/);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await graphDone;
+  await expect(page.locator('h1').first()).toBeInViewport();
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  await page.getByRole('button', { name: 'Return to Library', exact: true }).click();
+  await expect(page).toHaveURL(landingUrl);
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeCloseTo(expectedScrollY, -1);
 });
