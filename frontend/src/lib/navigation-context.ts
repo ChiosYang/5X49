@@ -10,6 +10,7 @@ export function safeReturnHref(value: unknown): string | null {
   if (/^\/(?:en\/|zh\/)?settings\?/.test(value)) {
     return new URL(value, "https://5x49.local").searchParams.get("section") === "video-checks" ? value : null;
   }
+  if (/^\/(?:(?:en|zh)\/?)?(?:\?|$)/.test(value)) return value;
   if (!/^\/(?:en\/|zh\/)?(?:library|search|explore|diary|ask)(?:\?|$)/.test(value)) return null;
   return value;
 }

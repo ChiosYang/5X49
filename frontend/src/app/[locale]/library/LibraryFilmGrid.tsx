@@ -6,6 +6,7 @@ import { useClientMount } from "@/hooks/useClientMount";
 import type { FilmProfileState, LibraryCardPage, LibraryCard } from "@/types/movie";
 import type { LibraryFilterKey, LibrarySortKey } from "@/lib/library-care";
 import { matchesLibraryFilter } from "@/lib/library-interactions";
+import { useHasLibraryDetailOverlay } from "./LibraryDetailContext";
 import LibraryScrollIndex from "./LibraryScrollIndex";
 import { useFilmWindow } from "./useFilmWindow";
 import LibraryMovieCard from "./LibraryMovieCard";
@@ -16,6 +17,7 @@ export default function LibraryFilmGrid({ initial, params, sort, filter, favorit
 }) {
   const t = useTranslations("Library");
   const clientMount = useClientMount();
+  const preserveScroll = useHasLibraryDetailOverlay();
   const grid = useRef<HTMLDivElement>(null);
   const { start, end, before, after, minHeight, at, failed, retry } = useFilmWindow(grid, initial, params);
   const [overrides, setOverrides] = useState<Record<string, { baseline: string | null | undefined; state: FilmProfileState }>>({});
@@ -46,6 +48,7 @@ export default function LibraryFilmGrid({ initial, params, sort, filter, favorit
         if (!matchesLibraryFilter(profile, filter, favorite, ratingMin, ratingMax)) return null;
         return <LibraryMovieCard key={film.id} movie={film} profile={profile} priority={index === initial.offset}
           deferInspector={clientMount || index < initial.offset || index >= initial.offset + initial.items.length}
+          preserveScroll={preserveScroll}
           onProfileSaved={onProfileSaved} />;
       })}
     </div>

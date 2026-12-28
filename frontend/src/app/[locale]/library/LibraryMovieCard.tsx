@@ -33,6 +33,7 @@ interface LibraryMovieCardProps {
   priority?: boolean;
   readOnly?: boolean;
   deferInspector?: boolean;
+  preserveScroll?: boolean;
   onProfileSaved?: (state: FilmProfileState, film: LibraryCard) => void;
 }
 
@@ -246,24 +247,26 @@ function getMetadataBadge(movie: LibraryCard) {
   return "metadataUnmatched";
 }
 
-function filmLink(id: string) {
+function filmLink(id: string, preserveScroll = false) {
   // Film details are dynamic with no loading boundary. Viewport prefetches
   // per card only fetch the route shell and compete with visible batches.
+  // Only preserve window scroll when opening the intercepted /library overlay.
   return {
     href: `/library/${id}`,
     prefetch: false,
-    scroll: false,
+    scroll: !preserveScroll,
     onClick: () => rememberFilmReturn(id),
   };
 }
 
 // Scroll batches can mount many cards at once. Allocate mutation hooks,
 // status and hidden metadata only for panels that actually get rendered.
-function CardInspector({ movie, profileState, touchControl, actionsOpen, onSaved }: {
+function CardInspector({ movie, profileState, touchControl, actionsOpen, preserveScroll, onSaved }: {
   movie: LibraryCard;
   profileState: FilmProfileState;
   touchControl: boolean;
   actionsOpen: boolean;
+  preserveScroll: boolean;
   onSaved: (state: FilmProfileState) => void;
 }) {
   const t = useTranslations("Library");
@@ -327,7 +330,7 @@ function CardInspector({ movie, profileState, touchControl, actionsOpen, onSaved
 
   return (
     <div className="z-raised relative space-y-4">
-      {touchControl && <Link {...filmLink(movie.id)}
+      {touchControl && <Link {...filmLink(movie.id, preserveScroll)}
         className="focus-ring inline-flex min-h-11 items-center gap-2 text-sm font-medium text-ink underline underline-offset-4">
         {t("viewFilmDetails")}<ArrowUpRight className="h-4 w-4" aria-hidden="true" />
       </Link>}
@@ -440,7 +443,7 @@ function CardInspector({ movie, profileState, touchControl, actionsOpen, onSaved
 }
 
 function LibraryMovieCard({ movie, profile = movie.profile_state, priority = false, readOnly = false,
-  deferInspector = false, onProfileSaved }: LibraryMovieCardProps) {
+  deferInspector = false, preserveScroll = false, onProfileSaved }: LibraryMovieCardProps) {
   const t = useTranslations("Library");
   const artwork = movie.primary_item.artwork;
   const [localState, setLocalState] = useState<{ baseline: string | null | undefined; state: FilmProfileState } | null>(null);
@@ -459,7 +462,7 @@ function LibraryMovieCard({ movie, profile = movie.profile_state, priority = fal
   const touchInput = useSyncExternalStore(subscribeTouchInput, getTouchSnapshot, getTouchServerSnapshot);
   const touchControl = touchInput && !readOnly;
   const panelId = useId();
-  const detailLink = filmLink(movie.id);
+  const detailLink = filmLink(movie.id, preserveScroll);
   const needsInspector = !readOnly && !touchControl && !inspectorReady;
   useEffect(() => {
     if (!needsInspector) return;
@@ -575,7 +578,7 @@ function LibraryMovieCard({ movie, profile = movie.profile_state, priority = fal
 
           {!readOnly && <div id={panelId} className="library-card-inspector liquid-glass-popover z-inspector invisible absolute top-full right-0 left-0 overflow-hidden rounded-b-media border border-line/80 p-5 text-ink opacity-0 transition-[opacity,transform] duration-standard">
             {inspectorReady && <CardInspector movie={movie} profileState={profileState}
-              touchControl={touchControl} actionsOpen={actionsOpen} onSaved={onSaved} />}
+              touchControl={touchControl} actionsOpen={actionsOpen} preserveScroll={preserveScroll} onSaved={onSaved} />}
           </div>}
         </div>
 
