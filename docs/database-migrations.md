@@ -2,14 +2,12 @@
 
 - Status: Adopted
 - Epoch: `fresh-canonical-v1`
-- Current version: `7`
+- Current version: `18` (registered in `backend/app/migrations/versions/__init__.py`)
 
-Schema v7 adds nullable `identity_review.candidate_snapshot` and `decision`. It preserves every
-existing row/status/hash and leaves old evidence null. The existing verified
-pre-migration backup and transactional migration rules apply. New snapshots retain
-bounded identity/candidate IDs and state hashes; no source documents or paths.
-The decision stores the idempotency key, request hash and original result for
-safe retries. It does not rewrite historical reviews or infer missing evidence.
+The `MIGRATIONS` tuple registers linear transactional upgrades `v1` through
+`v18` within epoch `fresh-canonical-v1`. Every upgrade after `v1` is additive
+and preserves existing Canonical user facts, backup verification, epoch checks,
+and recovery boundaries.
 
 ## Baseline decision
 
@@ -150,6 +148,68 @@ state returns `503 projection_unavailable` instead of an empty statistic.
 The normal verify/rebuild/backup/restore commands cover this table. It is absent
 from `library-export.v1`, which continues to export Canonical facts only.
 
+## Additive Schema v6 through v18
+
+All additive migrations after v5 are registered in
+`backend/app/migrations/versions/__init__.py` and run transactionally after a
+verified online SQLite backup on an existing same-epoch database:
+
+- **Version 6 (`v0006_primary_edition.py`)**: Adds nullable
+  `film_profile_state.primary_item_id` (`REFERENCES library_item(id) ON DELETE SET NULL`)
+  and backfills displayed non-retired primary editions from
+  `library_film_read_model` so rebuilding projections preserves the user's
+  displayed default edition.
+- **Version 7 (`v0007_identity_review_preview.py`)**: Adds nullable JSON
+  columns `identity_review.candidate_snapshot` and `identity_review.decision`
+  while leaving historical rows null. New snapshots keep bounded
+  identity/candidate IDs and state hashes without raw source documents or
+  paths; decisions record idempotency keys, request hashes, and original
+  results for safe retries.
+- **Version 8 (`v0008_manual_metadata.py`)**: Adds `film_metadata_override`
+  (per-film manual metadata overlay with revision) and `film_metadata_edit`
+  (idempotent edit receipts storing `before_values`, `after_values`, and
+  `automatic_snapshot` with `ON DELETE CASCADE` to `film`).
+- **Version 9 (`v0009_viewing_reviews.py`)**: Adds nullable `viewing.rating`
+  (`1..5` integer check) and `viewing.notes` (text up to 10,000 chars without
+  NUL) with no historical backfill from film-level reviews, plus
+  `viewing_write_receipt` for idempotent viewing writes.
+- **Version 10 (`v0010_video_health.py`)**: Adds the host-specific
+  `video_health` table (`asset_id` FK `ON DELETE CASCADE`, unique
+  `(asset_id, version_key)` stat-based version receipt, `CHECK`-constrained
+  `status`, and `container_status`). Migration creates no health receipts,
+  enumerates no files, and writes no media. Downloadable maintenance backups
+  strip health receipts/queue; raw offline backups retain them and restore uses
+  the existing stopped-writer discipline.
+- **Version 11 (`v0011_search_names.py`)**: Adds
+  `film_search_read_model.exact_titles` and `person_alias` (per-source,
+  per-locale person name aliases linked to `person`, `film`, and
+  `external_identity` with `ON DELETE CASCADE`) for deterministic multilingual
+  person and title search.
+- **Version 12 (`v0012_metadata_source_snapshots.py`)**: Adds
+  `film_metadata_source_snapshot` storing source-owned language and complete
+  cast metadata snapshots per film.
+- **Version 13 (`v0013_analysis_translations.py`)**: Adds
+  `analysis_text_translation` caching localized Analysis V2 content translations
+  per film and locale.
+- **Version 14 (`v0014_genealogy_visibility.py`)**: Adds
+  `hidden_genealogy_relation` storing per-profile hidden genealogy assertions
+  without deleting underlying canonical assertions.
+- **Version 15 (`v0015_cinephile_achievements.py`)**: Adds
+  `achievement_preference` and `achievement_award` for V1 classic film
+  achievements (profile notification/equipped/local-director preferences and
+  first-attainment receipts).
+- **Version 16 (`v0016_library_achievements.py`)**: Adds `library_achievement`
+  and `library_achievement_state` for V2 collection-driven personal achievements
+  (frozen initial scope/goal definitions, shelving, tracking, and opt-in state).
+- **Version 17 (`v0017_achievement_rosters.py`)**: Adds `achievement_roster`
+  storing frozen curated series/showcase and personal triple-bill membership
+  manifests at enrolment without mutating V1 or V2.0 entries.
+- **Version 18 (`v0018_achievement_milestones.py`)**: Adds
+  `library_achievement_milestone` (`entry_id` FK to `library_achievement.id ON DELETE CASCADE`)
+  storing opt-in higher-tier milestone progression (`active_goal`,
+  `achieved_goals`, trigger and claim state) while keeping frozen
+  `library_achievement.goal` immutable.
+
 ## Old database cutover
 
 An old development database is not upgraded or imported. Cutover is an explicit
@@ -169,7 +229,7 @@ entry point.
 
 ## Future migrations
 
-Future changes start at version 8. Each migration must have a monotonically
+Future changes start at version 19. Each migration must have a monotonically
 increasing integer version, stable name, deterministic checksum and one
 transactional upgrade.
 
@@ -257,14 +317,3 @@ Before releasing a migration change:
 Gate A and its legacy-fixture/Docker migration matrix are retired. Analysis V2
 continues to use Gate B independently; Gate B does not authorize a database
 epoch conversion.
-
-## Version 10: video health
-
-Adds the host-specific `video_health` table with a unique asset/filesystem-version
-receipt and an asset foreign key using ON DELETE CASCADE. Migration creates no
-health receipts, enumerates no files and writes no media. Existing v9 identities,
-reviews and personal state are preserved. The default enabled flag begins only
-conservative small-batch idle work after startup. Downloadable maintenance backup
-copies remove health receipts/queue; raw offline backups retain them and restore
-uses the existing stopped-writer discipline. Queued work revalidates configuration
-and file versions; interrupted active work is not silently reported passed.
