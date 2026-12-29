@@ -3,6 +3,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from fastapi.testclient import TestClient
 from sqlalchemy import event
 from sqlmodel import Session, create_engine, select
 
@@ -11,8 +12,9 @@ import app.services.event_store as event_store_module
 import app.services.library as library_module
 import app.services.user_state as user_state_module
 import app.services.viewings as viewings_module
-from app.canonical_models import Film, FilmMetadataOverride, LocalProfile, Viewing
+from app.canonical_models import Film, FilmMetadataOverride, FilmTitle, LocalProfile, Viewing
 from app.database import configure_sqlite_engine
+from app.main import app
 from app.migrations.runner import run_migrations
 from app.models import EventRecord
 from app.services.canonical_runtime import canonical_runtime_writer
@@ -313,6 +315,123 @@ class DiaryServiceTests(unittest.TestCase):
         with self.assertRaises(ViewingNotFound):
             viewing_manager.delete(missing)
         self.assertIsNone(viewing_manager.list_film("film_" + "0" * 32))
+
+    def test_list_profile_filters_and_available_years(self):
+        second_root = self.root / "midnight"
+        second_root.mkdir()
+        second_media = second_root / "midnight.mkv"
+        second_media.write_bytes(b"midnight")
+        library_manager.add_observations([{
+            "title": "Midnight Echo",
+            "year": 2024,
+            "media_path": str(second_media.resolve()),
+            "video_file": second_media.name,
+            "folder_path": str(second_root.resolve()),
+            "folder_name": second_root.name,
+            "file_size": second_media.stat().st_size,
+            "file_mtime": second_media.stat().st_mtime,
+            "library_status": "available",
+            "metadata_source": "filename",
+            "scrape_status": "pending",
+        }])
+        second_film_id = next(
+            film["id"] for film in library_manager.list_films() if film["id"] != self.film_id
+        )
+        with Session(self.engine) as session:
+            session.add(FilmMetadataOverride(film_id=self.film_id, values={"title": "Revised Diary"}))
+            session.add(FilmTitle(
+                id="ftitle_alt_diary",
+                film_id=second_film_id,
+                locale="zh",
+                title_type="alternative",
+                title="午夜回声",
+                normalized_title="午夜回声",
+                origin_kind="tmdb",
+                origin_ref="tmdb:alt",
+                observed_at="2026-01-01T00:00:00+00:00",
+            ))
+            session.commit()
+
+        film_profile_state_manager.upsert(second_film_id, rating=3, fields_set={"rating"})
+        v_old = viewing_manager.create(self.film_id, "2024-05-01")
+        v_rated = viewing_manager.create(self.film_id, "2026-01-15", rating=4, notes="First thoughts")
+        v_rewatch = viewing_manager.create(self.film_id, "2026-08-20", rating=5)
+        v_second = viewing_manager.create(second_film_id, "2025", notes="Year impression")
+        viewing_manager.create(second_film_id, None)
+
+        unfiltered = viewing_manager.list_profile()
+        self.assertEqual(unfiltered["available_years"], [2026, 2025, 2024])
+        self.assertEqual(unfiltered["total"], 5)
+
+        by_year = viewing_manager.list_profile(year=2026)
+        self.assertEqual([item["viewing"]["id"] for item in by_year["items"]], [v_rewatch["id"], v_rated["id"]])
+        self.assertEqual(by_year["available_years"], [2026, 2025, 2024])
+
+        # min_rating checks viewing rating first, then falls back to FilmProfileState rating when viewing rating is null.
+        rated_4 = viewing_manager.list_profile(min_rating=4)
+        self.assertEqual({item["viewing"]["id"] for item in rated_4["items"]}, {v_rated["id"], v_rewatch["id"]})
+        rated_3 = viewing_manager.list_profile(min_rating=3)
+        self.assertEqual(rated_3["total"], 4)  # 2 rated on film 1 + 2 unrated-viewing rows on film 2 with film rating 3
+
+        # Explicit lower viewing rating overrides a higher FilmProfileState rating.
+        v_low = viewing_manager.create(second_film_id, "2023-03-03", rating=2)
+        rated_3_after = viewing_manager.list_profile(min_rating=3)
+        self.assertNotIn(v_low["id"], {item["viewing"]["id"] for item in rated_3_after["items"]})
+
+        noted = viewing_manager.list_profile(has_notes=True)
+        self.assertEqual({item["viewing"]["id"] for item in noted["items"]}, {v_rated["id"], v_second["id"]})
+
+        # Both films now have >=2 viewings; add a third single-viewing film to verify rewatch_only exclusion.
+        third_root = self.root / "solo"
+        third_root.mkdir()
+        third_media = third_root / "solo.mkv"
+        third_media.write_bytes(b"solo")
+        library_manager.add_observations([{
+            "title": "Solo Once",
+            "year": 2023,
+            "media_path": str(third_media.resolve()),
+            "video_file": third_media.name,
+            "folder_path": str(third_root.resolve()),
+            "folder_name": third_root.name,
+            "file_size": third_media.stat().st_size,
+            "file_mtime": third_media.stat().st_mtime,
+            "library_status": "available",
+            "metadata_source": "filename",
+            "scrape_status": "pending",
+        }])
+        third_film_id = next(
+            film["id"] for film in library_manager.list_films()
+            if film["id"] not in {self.film_id, second_film_id}
+        )
+        v_solo = viewing_manager.create(third_film_id, "2026-09-01", notes="Only once")
+        rewatches = viewing_manager.list_profile(rewatch_only=True)
+        self.assertNotIn(v_solo["id"], {item["viewing"]["id"] for item in rewatches["items"]})
+        self.assertIn(v_old["id"], {item["viewing"]["id"] for item in rewatches["items"]})
+
+        # Title query matches manual overrides and alternative FilmTitle records, and treats %/_ literally.
+        self.assertEqual(viewing_manager.list_profile(query="Revised")["total"], 3)
+        self.assertEqual(viewing_manager.list_profile(query="午夜回声")["total"], 3)
+        self.assertEqual(viewing_manager.list_profile(query="%_")["total"], 0)
+
+        # Combined filters also work with view="recent", and available_years stays profile-wide even with film_id.
+        recent_filtered = viewing_manager.list_profile(view="recent", year=2026, rewatch_only=True, has_notes=True)
+        self.assertEqual(recent_filtered["total"], 1)
+        self.assertEqual(recent_filtered["items"][0]["viewing"]["id"], v_rated["id"])
+        per_film = viewing_manager.list_profile(film_id=third_film_id)
+        self.assertEqual(per_film["total"], 1)
+        self.assertEqual(per_film["available_years"], [2026, 2025, 2024, 2023])
+
+    def test_profile_viewings_api_filters_and_validation(self):
+        viewing_manager.create(self.film_id, "2026-04-10", rating=5, notes="API filter note")
+        client = TestClient(app)
+        self.addCleanup(client.close)
+        ok = client.get("/profile/viewings?q=Diary&year=2026&min_rating=4&has_notes=true&rewatch_only=false")
+        self.assertEqual(ok.status_code, 200)
+        body = ok.json()
+        self.assertEqual(body["total"], 1)
+        self.assertEqual(body["available_years"], [2026])
+        for bad_query in ("year=0", "year=2101", "min_rating=0", "min_rating=6", "has_notes=bad", "q=" + "x" * 201):
+            self.assertEqual(client.get(f"/profile/viewings?{bad_query}").status_code, 422, bad_query)
 
 
 if __name__ == "__main__":

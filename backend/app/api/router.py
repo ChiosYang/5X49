@@ -1,7 +1,7 @@
 from app.api import achievements, library_achievements, video_health
 from app.api import graph
 from fastapi import APIRouter
-from app.api import identity_review, film_metadata, backups
+from app.api import identity_review, film_metadata, backups, exports
 
 from app.api import analysis_review, ask, cinema_dna, core, events, explore, library, media, metadata, settings, system, workflows
 
@@ -12,6 +12,7 @@ api_router.include_router(library_achievements.router)
 api_router.include_router(graph.router)
 api_router.include_router(video_health.router)
 api_router.include_router(backups.router)
+api_router.include_router(exports.router)
 api_router.include_router(film_metadata.router)
 api_router.include_router(identity_review.router)
 api_router.include_router(analysis_review.router)

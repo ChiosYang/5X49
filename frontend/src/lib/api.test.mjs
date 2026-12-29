@@ -57,3 +57,26 @@ test("API.mediaUrl encodes raw legacy /media/ filenames literally without decodi
     "/api/artwork-cache/poster-76886f50a8f5fd56307ebf73.jpg",
   );
 });
+
+test("API builders construct diary filters, random film, and export URLs safely", () => {
+  assert.equal(
+    API.profileViewings({
+      limit: 50,
+      offset: 0,
+      view: "timeline",
+      q: "Orbit",
+      year: 2026,
+      minRating: 4,
+      hasNotes: true,
+      rewatchOnly: true,
+    }),
+    "/api/profile/viewings?limit=50&offset=0&view=timeline&q=Orbit&year=2026&min_rating=4&has_notes=true&rewatch_only=true",
+  );
+  assert.equal(
+    API.libraryFilmRandom(new URLSearchParams({ filter: "unwatched", exclude_id: "film_" + "a".repeat(32) })),
+    `/api/library/films/random?filter=unwatched&exclude_id=film_${"a".repeat(32)}`,
+  );
+  assert.equal(API.libraryFilmRandom(), "/api/library/films/random");
+  assert.equal(API.portableExport(), "/api/maintenance/exports/portable");
+  assert.equal(API.diaryCsvExport(), "/api/maintenance/exports/diary.csv");
+});

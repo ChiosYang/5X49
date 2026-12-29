@@ -205,3 +205,47 @@ class LibraryFilterTests(unittest.TestCase):
                     sort="added", direction="desc", metadata_status="all", limit=40, offset=0, rank_exact=False)
         finally:
             client.close()
+
+    def test_random_film_respects_filters_exclude_id_and_headers(self):
+        film_profile_state_manager.upsert(self.ids["Range Alpha"], notes="private random note", fields_set={"notes"})
+        client = TestClient(app)
+        self.addCleanup(client.close)
+
+        all_resp = client.get("/library/films/random")
+        self.assertEqual(all_resp.status_code, 200)
+        self.assertEqual(all_resp.headers.get("cache-control"), "no-store")
+        all_body = all_resp.json()
+        self.assertEqual(all_body["total"], 6)
+        self.assertIn(all_body["item"]["id"], set(self.ids.values()))
+        self.assertNotIn("notes", all_body["item"]["profile_state"])
+
+        narrow = client.get(
+            "/library/films/random?q=Range&filter=watched&favorite=true"
+            "&duration_min=90&duration_max=120&year_min=1999&year_max=2001&rating_min=3&rating_max=4"
+        )
+        self.assertEqual(narrow.status_code, 200)
+        self.assertEqual(narrow.json()["total"], 1)
+        self.assertEqual(narrow.json()["item"]["id"], self.ids["Range Alpha"])
+
+        # With 2 favorites, excluding Range Alpha must always select Range Beta while reporting total=2.
+        for _ in range(5):
+            excluded = client.get(f"/library/films/random?filter=favorite&exclude_id={self.ids['Range Alpha']}")
+            self.assertEqual(excluded.status_code, 200)
+            self.assertEqual(excluded.json()["total"], 2)
+            self.assertEqual(excluded.json()["item"]["id"], self.ids["Range Beta"])
+
+        # With only 1 matching film, excluding it still returns that single matching film.
+        singleton = client.get(f"/library/films/random?q=Alpha&exclude_id={self.ids['Range Alpha']}")
+        self.assertEqual(singleton.status_code, 200)
+        self.assertEqual(singleton.json()["total"], 1)
+        self.assertEqual(singleton.json()["item"]["id"], self.ids["Range Alpha"])
+
+        # Empty match set returns total=0 and item=None.
+        empty = client.get("/library/films/random?year_min=2100")
+        self.assertEqual(empty.status_code, 200)
+        self.assertEqual(empty.json(), {"total": 0, "item": None})
+
+        # Range inversions fail 422; malformed exclude_id fails 400.
+        self.assertEqual(client.get("/library/films/random?year_min=2005&year_max=2000").status_code, 422)
+        self.assertEqual(client.get("/library/films/random?rating_min=5&rating_max=2").status_code, 422)
+        self.assertEqual(client.get("/library/films/random?exclude_id=bad-id").status_code, 400)

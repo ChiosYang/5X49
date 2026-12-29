@@ -508,7 +508,17 @@ class ApiRouteContractTests(unittest.TestCase):
             response = self.client.get("/profile/viewings?view=recent&limit=25&offset=0")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["next_offset"], None)
-        list_profile.assert_called_once_with(limit=25, offset=0, film_id=None, view="recent")
+        list_profile.assert_called_once_with(
+            limit=25,
+            offset=0,
+            film_id=None,
+            view="recent",
+            query=None,
+            year=None,
+            min_rating=None,
+            has_notes=False,
+            rewatch_only=False,
+        )
         response = self.client.get("/profile/viewings?film_id=not-a-film")
         self.assertEqual(response.status_code, 400)
         response = self.client.get("/profile/viewings?view=not-a-view")

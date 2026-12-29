@@ -3,6 +3,7 @@
 import { useTranslations } from "next-intl";
 import { DisclosurePanel } from "@/components/settings/SettingsPrimitives";
 import MaintenanceBackup from "../library/manage/MaintenanceBackup";
+import DataExportPanel from "./DataExportPanel";
 
 export default function BackupSettings() {
   const t = useTranslations("Maintenance"), area = useTranslations("SettingsArea");
@@ -13,6 +14,7 @@ export default function BackupSettings() {
   ] as const;
   return <div className="space-y-8">
     <MaintenanceBackup />
+    <DataExportPanel />
     <section id="restore" className="scroll-mt-28 space-y-4">
       <h3 className="type-label text-ink-muted">{area("fullBackup")}</h3>
       <p className="text-sm leading-6 text-ink-subtle">{t("backupCoverage")}</p>

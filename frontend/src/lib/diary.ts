@@ -23,6 +23,57 @@ export function watchedActionFor(state: Pick<FilmProfileState, "watched" | "manu
   return state.manual_watched ? "mark_unwatched" : "open_diary";
 }
 
+export interface DiaryFilterState {
+  q: string;
+  year: number | null;
+  minRating: number | null;
+  hasNotes: boolean;
+  rewatchOnly: boolean;
+}
+
+export const EMPTY_DIARY_FILTERS: DiaryFilterState = {
+  q: "",
+  year: null,
+  minRating: null,
+  hasNotes: false,
+  rewatchOnly: false,
+};
+
+export function diaryFiltersFromQuery(params: Pick<URLSearchParams, "get">): DiaryFilterState {
+  const rawQ = (params.get("q") ?? "").trim().slice(0, 200);
+  const rawYear = params.get("year") ?? "";
+  const year = /^[0-9]{4}$/.test(rawYear) && Number(rawYear) >= 1 && Number(rawYear) <= 2100 ? Number(rawYear) : null;
+  const rawRating = params.get("min_rating") ?? "";
+  const minRating = /^[1-5]$/.test(rawRating) ? Number(rawRating) : null;
+  return {
+    q: rawQ,
+    year,
+    minRating,
+    hasNotes: params.get("has_notes") === "true",
+    rewatchOnly: params.get("rewatch_only") === "true",
+  };
+}
+
+export function diaryFilterCount(filters: DiaryFilterState): number {
+  return Number(Boolean(filters.q))
+    + Number(filters.year !== null)
+    + Number(filters.minRating !== null)
+    + Number(filters.hasNotes)
+    + Number(filters.rewatchOnly);
+}
+
+export function buildDiaryHref(view: "timeline" | "recent", filters: DiaryFilterState): string {
+  const params = new URLSearchParams();
+  if (view === "recent") params.set("view", "recent");
+  if (filters.q.trim()) params.set("q", filters.q.trim().slice(0, 200));
+  if (filters.year !== null) params.set("year", String(filters.year).padStart(4, "0"));
+  if (filters.minRating !== null) params.set("min_rating", String(filters.minRating));
+  if (filters.hasNotes) params.set("has_notes", "true");
+  if (filters.rewatchOnly) params.set("rewatch_only", "true");
+  const qs = params.toString();
+  return qs ? `/diary?${qs}` : "/diary";
+}
+
 export function diaryViewFromQuery(value: string | null, filmId?: string): DiaryView {
   if (filmId) return "timeline";
   return value === "recent" || value === "dna" || value === "achievements" ? value : "timeline";

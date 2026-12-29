@@ -3,7 +3,7 @@ import hashlib
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field as PydanticField
 from sqlmodel import Session
 from sqlalchemy.exc import SQLAlchemyError
@@ -120,6 +120,37 @@ def get_library_film_page(
     return page
 
 
+@router.get("/library/films/random", response_model=Any)
+def get_random_library_film(
+    response: Response,
+    q: str | None = Query(default=None, max_length=200),
+    filter: Literal["all", "watched", "unwatched", "favorite"] = "all",
+    metadata_status: Literal["all", "pending", "needs_review", "failed", "matched"] = "all",
+    favorite: bool = False,
+    duration_min: int | None = Query(default=None, ge=1, le=10000),
+    duration_max: int | None = Query(default=None, ge=1, le=10000),
+    year_min: int | None = Query(default=None, ge=1870, le=2100),
+    year_max: int | None = Query(default=None, ge=1870, le=2100),
+    rating_min: int | None = Query(default=None, ge=1, le=5),
+    rating_max: int | None = Query(default=None, ge=1, le=5),
+    exclude_id: str | None = Query(default=None),
+):
+    response.headers["Cache-Control"] = "no-store"
+    for name, lower, upper in (("duration", duration_min, duration_max), ("year", year_min, year_max),
+                               ("rating", rating_min, rating_max)):
+        if lower is not None and upper is not None and lower > upper:
+            raise HTTPException(status_code=422, detail=f"{name}_min must not exceed {name}_max")
+    if exclude_id is not None:
+        _validate_id(exclude_id, "film")
+    result = library_manager.random_film(
+        query=q, filter=filter, metadata_status=metadata_status, favorite=favorite,
+        duration_min=duration_min, duration_max=duration_max, year_min=year_min,
+        year_max=year_max, rating_min=rating_min, rating_max=rating_max,
+        exclude_id=exclude_id,
+    )
+    return {"total": result["total"], "item": _film_card(result["item"]) if result["item"] else None}
+
+
 @router.get("/library/films/{film_id}", response_model=Any)
 def get_library_film(film_id: str):
     _validate_id(film_id, "film")
@@ -168,10 +199,25 @@ def get_profile_viewings(
     offset: int = Query(default=0, ge=0),
     film_id: str | None = Query(default=None),
     view: Literal["timeline", "recent"] = Query(default="timeline"),
+    q: str | None = Query(default=None, max_length=200),
+    year: int | None = Query(default=None, ge=1, le=2100),
+    min_rating: int | None = Query(default=None, ge=1, le=5),
+    has_notes: bool = Query(default=False),
+    rewatch_only: bool = Query(default=False),
 ):
     if film_id is not None:
         _validate_id(film_id, "film")
-    return viewing_manager.list_profile(limit=limit, offset=offset, film_id=film_id, view=view)
+    return viewing_manager.list_profile(
+        limit=limit,
+        offset=offset,
+        film_id=film_id,
+        view=view,
+        query=q,
+        year=year,
+        min_rating=min_rating,
+        has_notes=has_notes,
+        rewatch_only=rewatch_only,
+    )
 
 
 @router.get("/films/{film_id}/viewings")

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import hashlib
+import io
 import json
 import sys
 import zipfile
@@ -9,9 +11,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable
 
-from sqlalchemy import text
+from sqlalchemy import case, func, text
 from sqlmodel import Session, select
 
+from app import database
 from app.canonical_models import (
     Assertion,
     Concept,
@@ -25,6 +28,7 @@ from app.canonical_models import (
     FilmProfileState,
     FilmTitle,
     GraphEntity,
+    LocalProfile,
     Person,
     Viewing,
     FRESH_SCHEMA_EPOCH,
@@ -62,9 +66,11 @@ def _row(model: Any, *fields: str) -> dict[str, Any]:
     return {field: getattr(model, field) for field in fields}
 
 
-def build_export_payload(database_engine=engine) -> tuple[dict[str, Any], int]:
+def build_export_payload(database_engine=None) -> tuple[dict[str, Any], int]:
     """Build a stable, path-free portable snapshot without mutating the database."""
-    with Session(database_engine) as session:
+    target_engine = database_engine or database.engine
+    with Session(target_engine) as session:
+        session.connection().exec_driver_sql("BEGIN")
         epoch = session.exec(
             text("SELECT epoch FROM schema_metadata WHERE id = 1")
         ).one_or_none()
@@ -242,14 +248,14 @@ def build_export_payload(database_engine=engine) -> tuple[dict[str, Any], int]:
         return payload, schema_version
 
 
-def export_package(output: Path, *, database_engine=engine, exported_at: str | None = None) -> dict[str, Any]:
-    output = output.resolve()
-    if output.exists():
-        raise PortabilityError("output package already exists")
-    if output.suffix.casefold() != ".zip":
-        raise PortabilityError("output package must use the .zip extension")
-    payload, schema_version = build_export_payload(database_engine)
+def build_export_archive_bytes(
+    *, database_engine=None, exported_at: str | None = None
+) -> tuple[bytes, dict[str, Any]]:
+    """Build the deterministic library-export.v1 ZIP archive in memory without mutating the database."""
+    payload, schema_version = build_export_payload(database_engine or database.engine)
     data_bytes = _json_bytes(payload)
+    if len(data_bytes) > MAX_PACKAGE_MEMBER_BYTES:
+        raise PortabilityError("export payload exceeds package member size limit")
     content_digest = _sha256(data_bytes)
     manifest = {
         "format_version": EXPORT_FORMAT_VERSION,
@@ -265,11 +271,181 @@ def export_package(output: Path, *, database_engine=engine, exported_at: str | N
         },
         "files": [{"name": DATA_FILE, "sha256": content_digest, "bytes": len(data_bytes)}],
     }
+    manifest_bytes = _json_bytes(manifest)
+    if len(manifest_bytes) > MAX_PACKAGE_MEMBER_BYTES:
+        raise PortabilityError("export manifest exceeds package member size limit")
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as package:
+        _write_member(package, MANIFEST_FILE, manifest_bytes)
+        _write_member(package, DATA_FILE, data_bytes)
+    return buffer.getvalue(), manifest
+
+
+def _viewing_chronological_key(viewing: Viewing) -> tuple[int, str, str, str]:
+    """Normalize timestamps to UTC for chronological rewatch ordering."""
+    if not viewing.watched_at or viewing.watched_at_precision == "unknown":
+        return (1, "", viewing.created_at, viewing.id)
+    if viewing.watched_at_precision == "timestamp":
+        try:
+            parsed = datetime.fromisoformat(viewing.watched_at)
+            if parsed.tzinfo is not None:
+                return (0, parsed.astimezone(timezone.utc).isoformat(), viewing.created_at, viewing.id)
+        except ValueError:
+            pass
+    return (0, viewing.watched_at, viewing.created_at, viewing.id)
+
+
+def _csv_safe_text(value: str | None) -> str:
+    """Neutralize spreadsheet formula prefixes while preserving ordinary UTF-8 text."""
+    if not value:
+        return ""
+    stripped = value.lstrip(" ")
+    if stripped and stripped[0] in ("=", "+", "-", "@", "\t", "\r", "\n"):
+        return "'" + value
+    return value
+
+
+def build_diary_csv_bytes(*, database_engine=None) -> bytes:
+    """Build a read-only UTF-8-BOM CSV export of confirmed Viewing records, excluding paths and secrets."""
+    headers = [
+        "Title",
+        "Year",
+        "WatchedDate",
+        "WatchedDatePrecision",
+        "Rating",
+        "FilmRating",
+        "Favorite",
+        "Rewatch",
+        "Review",
+        "TMDB_ID",
+        "IMDb_ID",
+        "Source",
+    ]
+    out = io.StringIO()
+    writer = csv.writer(out, lineterminator="\r\n")
+    writer.writerow(headers)
+
+    target_engine = database_engine or database.engine
+    with Session(target_engine) as session:
+        session.connection().exec_driver_sql("BEGIN")
+        epoch = session.exec(text("SELECT epoch FROM schema_metadata WHERE id = 1")).one_or_none()
+        if (epoch[0] if epoch is not None else None) != FRESH_SCHEMA_EPOCH:
+            raise PortabilityError("database epoch is not exportable")
+        profile_id = session.exec(
+            select(LocalProfile.id).where(LocalProfile.profile_key == "local")
+        ).first()
+        if not profile_id:
+            return ("\ufeff" + out.getvalue()).encode("utf-8")
+
+        rows = session.exec(
+            select(Viewing)
+            .where(
+                Viewing.profile_id == profile_id,
+                Viewing.review_status == "confirmed",
+                Viewing.deleted_at.is_(None),
+            )
+            .order_by(
+                case((Viewing.watched_at.is_(None), 1), else_=0),
+                Viewing.watched_at.desc(),
+                Viewing.updated_at.desc(),
+                Viewing.id.desc(),
+            )
+        ).all()
+        if not rows:
+            return ("\ufeff" + out.getvalue()).encode("utf-8")
+
+        film_ids_json = json.dumps(sorted({row.film_id for row in rows}))
+        wanted_films = func.json_each(film_ids_json).table_valued("value")
+        films: dict[str, dict[str, Any]] = {}
+        for fid, title, year, overrides, state in session.exec(
+            select(Film.id, Film.canonical_title, Film.release_year, FilmMetadataOverride.values, FilmProfileState)
+            .select_from(Film)
+            .outerjoin(FilmMetadataOverride, FilmMetadataOverride.film_id == Film.id)
+            .outerjoin(
+                FilmProfileState,
+                (FilmProfileState.film_id == Film.id) & (FilmProfileState.profile_id == profile_id),
+            )
+            .where(Film.id.in_(select(wanted_films.c.value)))
+        ):
+            overrides = overrides or {}
+            films[fid] = {
+                "title": overrides.get("title", title) or "",
+                "year": overrides.get("year", year),
+                "film_rating": state.rating if state else None,
+                "favorite": bool(state.favorite) if state else False,
+                "tmdb": "",
+                "imdb": "",
+            }
+
+        wanted_identities = func.json_each(film_ids_json).table_valued("value")
+        for entity_id, provider, external_id in session.exec(
+            select(ExternalIdentity.entity_id, ExternalIdentity.provider, ExternalIdentity.external_id)
+            .where(
+                ExternalIdentity.entity_id.in_(select(wanted_identities.c.value)),
+                ExternalIdentity.identity_status == "active",
+                ExternalIdentity.provider.in_(("tmdb", "tmdb.movie", "imdb", "imdb.title")),
+            )
+            .order_by(ExternalIdentity.provider, ExternalIdentity.external_id)
+        ):
+            entry = films.get(entity_id)
+            if not entry:
+                continue
+            if provider in ("tmdb", "tmdb.movie") and not entry["tmdb"]:
+                entry["tmdb"] = external_id
+            elif provider in ("imdb", "imdb.title") and not entry["imdb"]:
+                entry["imdb"] = external_id
+
+        # Mark chronological 2nd+ viewings of the same film as Rewatch="Yes".
+        by_film: dict[str, list[Viewing]] = {}
+        for row in rows:
+            by_film.setdefault(row.film_id, []).append(row)
+        rewatch_ids: set[str] = set()
+        for film_rows in by_film.values():
+            if len(film_rows) < 2:
+                continue
+            ordered = sorted(film_rows, key=_viewing_chronological_key)
+            for later in ordered[1:]:
+                rewatch_ids.add(later.id)
+
+        for row in rows:
+            info = films.get(row.film_id)
+            if not info:
+                continue
+            if not row.watched_at or row.watched_at_precision == "unknown":
+                watched_date = ""
+            elif row.watched_at_precision == "year":
+                watched_date = row.watched_at[:4]
+            else:
+                watched_date = row.watched_at[:10]
+            writer.writerow([
+                _csv_safe_text(str(info["title"])),
+                "" if info["year"] is None else str(info["year"]),
+                watched_date,
+                row.watched_at_precision,
+                "" if row.rating is None else str(row.rating),
+                "" if info["film_rating"] is None else str(info["film_rating"]),
+                "Yes" if info["favorite"] else "",
+                "Yes" if row.id in rewatch_ids else "",
+                _csv_safe_text(row.notes),
+                _csv_safe_text(info["tmdb"]),
+                _csv_safe_text(info["imdb"]),
+                _csv_safe_text(row.source),
+            ])
+
+    return ("\ufeff" + out.getvalue()).encode("utf-8")
+
+
+def export_package(output: Path, *, database_engine=None, exported_at: str | None = None) -> dict[str, Any]:
+    output = output.resolve()
+    if output.exists():
+        raise PortabilityError("output package already exists")
+    if output.suffix.casefold() != ".zip":
+        raise PortabilityError("output package must use the .zip extension")
+    archive_bytes, manifest = build_export_archive_bytes(database_engine=database_engine, exported_at=exported_at)
     output.parent.mkdir(parents=True, exist_ok=True)
     try:
-        with zipfile.ZipFile(output, "x", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as package:
-            _write_member(package, MANIFEST_FILE, _json_bytes(manifest))
-            _write_member(package, DATA_FILE, data_bytes)
+        with output.open("xb") as handle:
+            handle.write(archive_bytes)
     except Exception:
         if output.exists():
             output.unlink()
@@ -695,6 +871,8 @@ if __name__ == "__main__":
 __all__ = [
     "EXPORT_FORMAT_VERSION",
     "PortabilityError",
+    "build_diary_csv_bytes",
+    "build_export_archive_bytes",
     "build_export_payload",
     "export_package",
     "validate_package",

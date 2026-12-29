@@ -531,6 +531,18 @@ external scores, profile controls without notes and the primary edition's
 addition date, badge metadata, backdrop alternatives and video specifications.
 Omitting the flag preserves the complete summary.
 
+### `GET /library/films/random`
+
+Read-only random selection from the same visible Library filter intersection as
+`GET /library/films/page`. Accepts `q`, `filter`, `metadata_status`, `favorite`,
+`duration_min/max`, `year_min/max`, `rating_min/max`, plus optional `exclude_id`
+(`film_<32 lowercase hex>`, returning 400 if malformed). Invalid or inverted
+ranges return 422. Returns `{total, item}` with `Cache-Control: no-store`, where
+`item` uses the compact `card_only` shape (omitting personal notes) or `null`
+when `total` is 0. When `total > 1` and `exclude_id` matches a film in the pool,
+that film is excluded from the current draw so repeated clicks avoid immediate
+duplicates; `total` always reports the full matching count.
+
 ### `PUT /films/{film_id}/primary-edition`
 
 Body: `{"library_item_id":"lib_<32 lowercase hex>"}`. Returns the updated Film
@@ -871,7 +883,7 @@ characters), `watched`, and `watched_at`.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| `GET` | `/profile/viewings?view=timeline|recent&limit=100&offset=0&film_id=...` | Return the complete timeline or one latest Viewing per Film; `film_id` is optional. |
+| `GET` | `/profile/viewings?view=timeline\|recent&limit=100&offset=0&film_id=...&q=...&year=...&min_rating=...&has_notes=...&rewatch_only=...` | Return the complete timeline or one latest Viewing per Film, with optional search and facet filters. |
 | `GET` | `/films/{film_id}/viewings` | Return every active confirmed Viewing for one Film. |
 | `POST` | `/films/{film_id}/viewings` | Create a new confirmed Diary Viewing. |
 | `PATCH` | `/viewings/{viewing_id}` | Partially update date, rating or notes using the opened revision. |
@@ -915,12 +927,21 @@ manual records require their current revision. Database write failures return
 For PATCH, for example, send `{"rating":null,"revision":"<revision from GET>",
 "idempotency_key":"viewing-update-0001"}` to clear only this Viewing's score.
 
-`GET /profile/viewings` returns `items`, `total`, `limit`, `offset`, and
-`next_offset`. Each item contains the Viewing, a lightweight Film identity with
-`in_library`, and the derived Film profile state. `view=timeline` is the default
-and returns every active confirmed Viewing. `view=recent` selects the latest
-Viewing for each Film before pagination. Known dates sort descending, unknown
-dates sort last, and the default/maximum page sizes are 100/200.
+`GET /profile/viewings` returns `items`, `total`, `limit`, `offset`,
+`next_offset`, and `available_years`. Each item contains the Viewing, a
+lightweight Film identity with `in_library`, and the derived Film profile state.
+`view=timeline` is the default and returns every active confirmed Viewing.
+`view=recent` selects the latest Viewing for each Film before pagination.
+Optional filters narrow results before counting and pagination: `q` (literal
+substring up to 200 characters matching canonical/override/alternative titles
+and search index), `year` (four-digit watched year 1–2100), `min_rating`
+(integer 1–5 matching the Viewing rating when present, falling back to
+`FilmProfileState.rating`), `has_notes` (boolean requiring non-blank Viewing
+notes), and `rewatch_only` (boolean requiring films with at least two active
+confirmed Viewings). `available_years` lists distinct four-digit watched years
+across the profile's confirmed Viewings (descending) so UI year selectors remain
+populated while filtering. Known dates sort descending, unknown dates sort last,
+and the default/maximum page sizes are 100/200.
 
 Viewing reads also include nullable `rating` (integer 1–5) and `notes` (up to
 10,000 characters, without NUL). Schema v9 adds these columns without assigning historical
@@ -1552,6 +1573,28 @@ private library paths and personal records; do not expose the application public
 - `POST /maintenance/backups/{id}/download-triggered`: idempotently records a
   browser-reported trigger on a successfully generated attempt. This is **not**
   a server transfer receipt or proof of the user saving a file to disk.
+
+### Read-only portable exports
+
+Separate from full SQLite database backups above, two read-only download
+endpoints export portable personal data directly to the browser without mutating
+the database or exposing local paths, media files, artwork or API keys:
+
+- `GET /maintenance/exports/portable`: builds and returns the deterministic
+  `library-export.v1` ZIP archive (`manifest.json` + `library.json` with SHA-256
+  digest, identical format to `python -m app.portability export`, enforcing the
+  32 MiB per-member limit) as an attachment.
+- `GET /maintenance/exports/diary.csv`: builds and returns a UTF-8-BOM CSV of
+  all active confirmed Viewing records (`Title`, `Year`, `WatchedDate`,
+  `WatchedDatePrecision`, `Rating`, `FilmRating`, `Favorite`, `Rewatch`,
+  `Review`, `TMDB_ID`, `IMDb_ID`, `Source`) as an attachment. Chronological 2nd+
+  viewings of the same film (normalizing RFC 3339 timestamps to UTC) set
+  `Rewatch=Yes`, and spreadsheet formula prefixes (`=`, `+`, `-`, `@`, `\t`,
+  `\r`, `\n`) are neutralized with a leading apostrophe.
+
+Both endpoints set `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`,
+and an attachment `Content-Disposition` filename. Export errors return `503`
+with `detail.code = "export_unavailable"`.
 
 Attempt fields: `id,status,created_at,finished_at,expires_at,size_bytes,sha256,
 schema_version,error_code,download_triggered_at,artifact_state,available,filename`.

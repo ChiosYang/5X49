@@ -345,6 +345,9 @@ curl -s -X POST http://127.0.0.1:8000/library/items/lib_0123456789abcdef01234567
   过滤在分页前执行，越界 offset 归到最后有效页。旧数组接口保留。
   可选 `card_only=true` 仅返回卡片展示与交互所需字段，省略个人笔记、文件名和来源明细。
   仍保留排序和筛选结果、背景图选择、已看状态及技术标记。默认返回完整摘要。
+- `GET /library/films/random` 复用与 `/library/films/page` 相同的片库筛选条件，并支持
+  可选 `exclude_id`（合法 `film_` ID，畸形返回 400）避免连续抽中同一影片；返回
+  `{total, item}`（`card_only` 卡片结构，无匹配时 `item: null`）并附带 `Cache-Control: no-store`。
 - `PUT /films/{film_id}/primary-edition` 接受 `library_item_id`，只选择属于该 Film
   且可用的版本；跨 Film／缺失为 `404`，不可用为 `409`。默认版本偏好持久化，
   扫描时间不影响选择；不可用时回退，新增偏好保存在 Schema v6。
@@ -452,7 +455,10 @@ Diary 的 POST 每次都创建一条独立 `source=diary` 记录，同日记录�
 日期接受 `YYYY-MM-DD`、`YYYY`、带时区的 RFC 3339 timestamp 或 `null`。manual
 与 diary 来源可 PATCH/DELETE；外部来源返回 `409 viewing_read_only`。DELETE 是
 幂等软删除。`/profile/viewings?view=timeline` 返回完整时间线，`view=recent` 在分页
-前为每部 Film 选择最新一条；逐片管理也可使用 `/films/{film_id}/viewings`。
+前为每部 Film 选择最新一条；支持可选筛选参数 `q`（标题/别名/搜索索引字面子串，最长 200）、
+`year`（观看年份 1–2100）、`min_rating`（1–5，优先按单次观看评分、缺省回退影片总评）、
+`has_notes` 与 `rewatch_only`，并在响应中附带 `available_years`（可用观看年份降序数组）。
+逐片管理也可使用 `/films/{film_id}/viewings`。
 
 ## TMDB、Artwork 与外部评分
 
@@ -619,6 +625,13 @@ python -m app.portability validate --input data/exports/library-export.zip
 用户策展元数据及 accepted/rejected Assertion 决定。它不包含媒体、locator、
 Settings/密钥、Job/Workflow/Event、Read Model 或模型原始内容。v1 没有 import、
 设备注册、逻辑时钟、CRDT 或冲突合并能力。
+
+同时提供两个浏览器直下只读接口（均设置 `Cache-Control: no-store` 与
+`X-Content-Type-Options: nosniff`，不修改数据库，异常返回 `503 export_unavailable`）：
+
+- `GET /maintenance/exports/portable`：即时生成与 CLI 同格式的 `library-export.v1` ZIP。
+- `GET /maintenance/exports/diary.csv`：导出带 UTF-8 BOM 的已确认观影日记 CSV（含
+  `Rewatch` 重看标记、TMDB/IMDb ID 及电子表格公式注入转义）。
 
 ## 已删除接口
 

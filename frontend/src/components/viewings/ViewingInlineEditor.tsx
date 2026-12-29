@@ -6,6 +6,7 @@ import { useTranslations } from "next-intl";
 
 import { Button } from "@/components/ui/Button";
 import { InlineFeedback } from "@/components/ui/Feedback";
+import { StarRating } from "@/components/ui/StarRating";
 import { useFilmViewings } from "@/hooks/useFilm";
 import { Link } from "@/i18n/routing";
 import { useViewingWrite } from "./useViewingWrite";
@@ -26,6 +27,7 @@ interface ViewingInlineEditorProps {
   onCancel: () => void;
   onSaved?: () => void | Promise<void>;
   onBusyChange?: (busy: boolean) => void;
+  onSavingChange?: (saving: boolean) => void;
   viewing?: ViewingView | null;
 }
 
@@ -35,6 +37,7 @@ export default function ViewingInlineEditor({
   onCancel,
   onSaved,
   onBusyChange,
+  onSavingChange,
   viewing,
 }: ViewingInlineEditorProps) {
   const t = useTranslations("Diary");
@@ -52,6 +55,10 @@ export default function ViewingInlineEditor({
     onBusyChange?.(busy || actions.retryPending);
     return () => onBusyChange?.(false);
   }, [busy, actions.retryPending, onBusyChange]);
+  useEffect(() => {
+    onSavingChange?.(busy);
+    return () => onSavingChange?.(false);
+  }, [busy, onSavingChange]);
   const editable = viewing?.editable ?? true;
   const changes = viewingReviewChanges(draft, rating, notes, original);
   const valid = viewingDateDraftValid(draft) && Array.from(notes).length <= 10000 && !notes.includes("\0");
@@ -146,14 +153,25 @@ export default function ViewingInlineEditor({
       </div>
 
       <p className="text-xs leading-5 text-ink-subtle">{t("independentReview")}</p>
-      <label className="block space-y-2">
-        <span className="type-label text-ink-subtle">{t("viewingRating")}</span>
-        <select value={rating ?? ""} onChange={(event) => setRating(event.target.value ? Number(event.target.value) : null)}
-          className="focus-ring h-11 w-full border border-line-strong bg-surface-raised px-3 text-ink">
-          <option value="">{t("unrated")}</option>
-          {[1, 2, 3, 4, 5].map(value => <option key={value} value={value}>{value}/5</option>)}
-        </select>
-      </label>
+      <div className="space-y-2.5">
+        <label className="block space-y-2">
+          <span className="type-label text-ink-subtle">{t("viewingRating")}</span>
+          <select value={rating ?? ""} onChange={(event) => setRating(event.target.value ? Number(event.target.value) : null)}
+            className="focus-ring h-11 w-full border border-line-strong bg-surface-raised px-3 text-ink">
+            <option value="">{t("unrated")}</option>
+            {[1, 2, 3, 4, 5].map(value => <option key={value} value={value}>{value}/5</option>)}
+          </select>
+        </label>
+        <StarRating
+          value={rating}
+          disabled={busy || succeeded || actions.retryPending || actions.conflict}
+          ariaLabel={t("viewingRatingStars")}
+          unratedLabel={t("unrated")}
+          ratedLabel={(value) => t("starsValue", { rating: value })}
+          clearLabel={t("clearRating")}
+          onChange={setRating}
+        />
+      </div>
       <label className="block space-y-2">
         <span className="type-label text-ink-subtle">{t("viewingNotes")}</span>
         <textarea rows={4} value={notes} onChange={(event) => setNotes(event.target.value)}

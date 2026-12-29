@@ -75,6 +75,12 @@ export interface ViewingPage {
   limit: number;
   offset: number;
   next_offset?: number | null;
+  available_years?: number[];
+}
+
+export interface LibraryRandomPickResult {
+  total: number;
+  item: LibraryCard | null;
 }
 
 export interface ViewingDeleteResult {
