@@ -2,9 +2,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  buildDiaryHref,
   createViewingDateDraft,
   diaryEditorFilmId,
+  diaryFilterCount,
+  diaryFiltersFromQuery,
   diaryViewFromQuery,
+  EMPTY_DIARY_FILTERS,
   groupViewingEntries,
   todayLocalDate,
   viewingDateDraftDirty,
@@ -109,4 +113,37 @@ test("Viewing date drafts detect meaningful changes without rewriting timestamps
   assert.equal(viewingDateDraftDirty({ ...draft, dateValue: "2026-08-30" }, viewing), true);
   assert.equal(viewingDateDraftDirty({ ...draft, mode: "unknown" }, viewing), true);
   assert.equal(viewingDateDraftDirty(draft, null), true);
+});
+
+test("Diary filters parse URL parameters safely, reject invalid bounds, and round-trip hrefs", () => {
+  const parsed = diaryFiltersFromQuery(new URLSearchParams(
+    "q=%20Solaris%20&year=2026&min_rating=4&has_notes=true&rewatch_only=true",
+  ));
+  assert.deepEqual(parsed, {
+    q: "Solaris",
+    year: 2026,
+    minRating: 4,
+    hasNotes: true,
+    rewatchOnly: true,
+  });
+  assert.equal(diaryFilterCount(parsed), 5);
+  assert.equal(
+    buildDiaryHref("recent", parsed),
+    "/diary?view=recent&q=Solaris&year=2026&min_rating=4&has_notes=true&rewatch_only=true",
+  );
+  assert.equal(buildDiaryHref("timeline", EMPTY_DIARY_FILTERS), "/diary");
+
+  const invalid = diaryFiltersFromQuery(new URLSearchParams(
+    `q=${"a".repeat(250)}&year=9999&min_rating=7&has_notes=1&rewatch_only=yes`,
+  ));
+  assert.equal(invalid.q.length, 200);
+  assert.equal(invalid.year, null);
+  assert.equal(invalid.minRating, null);
+  assert.equal(invalid.hasNotes, false);
+  assert.equal(invalid.rewatchOnly, false);
+  assert.equal(diaryFilterCount(invalid), 1);
+
+  const paddedHref = buildDiaryHref("timeline", { ...EMPTY_DIARY_FILTERS, year: 999 });
+  assert.equal(paddedHref, "/diary?year=0999");
+  assert.equal(diaryFiltersFromQuery(new URLSearchParams(paddedHref.split("?")[1])).year, 999);
 });

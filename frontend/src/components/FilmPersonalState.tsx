@@ -5,8 +5,9 @@ import { useTranslations } from "next-intl";
 import { useRouter } from "@/i18n/routing";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
-import { FormField, Select, TextArea } from "@/components/ui/FormControls";
+import { FormField, TextArea } from "@/components/ui/FormControls";
 import { InlineFeedback } from "@/components/ui/Feedback";
+import { StarRating } from "@/components/ui/StarRating";
 import { invalidateViewingCaches, useFilmProfileState, useUpdateFilmProfileState } from "@/hooks/useFilm";
 import { personalStateChanges } from "@/lib/personal-state";
 import type { FilmProfileState } from "@/types/movie";
@@ -80,10 +81,15 @@ export default function FilmPersonalState({
         <form className="space-y-6 p-6 sm:p-8" onSubmit={(event) => { event.preventDefault(); void save(); }}>
           <h2 id="personal-state-title" className="type-section-title">{t("title")}</h2>
           <FormField label={t("rating")} description={t("ratingHelp")}>
-            <Select value={rating ?? ""} disabled={update.isMutating} onChange={(event) => setRating(event.target.value ? Number(event.target.value) : null)}>
-              <option value="">{t("unrated")}</option>
-              {[1, 2, 3, 4, 5].map((value) => <option key={value} value={value}>{t("rated", { rating: value })}</option>)}
-            </Select>
+            <StarRating
+              value={rating}
+              disabled={update.isMutating}
+              ariaLabel={t("rating")}
+              unratedLabel={t("unrated")}
+              ratedLabel={(value) => t("starsValue", { rating: value })}
+              clearLabel={t("clearRating")}
+              onChange={setRating}
+            />
           </FormField>
           <FormField label={t("notes")} description={t("notesHelp")}>
             <TextArea value={notes} maxLength={10000} rows={7} disabled={update.isMutating} onChange={(event) => setNotes(event.target.value)} />

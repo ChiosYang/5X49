@@ -5,11 +5,20 @@ from collections.abc import Sequence
 from datetime import date, datetime, timezone
 from uuid import uuid4
 
-from sqlalchemy import case, func
+from sqlalchemy import and_, case, func, or_
 from sqlmodel import Session, select
 
-from app.canonical_models import Film, FilmMetadataOverride, FilmProfileState, LibraryItem, Viewing, ViewingWriteReceipt
-from app.contracts.structured_metadata import canonical_json_hash
+from app.canonical_models import (
+    Film,
+    FilmMetadataOverride,
+    FilmProfileState,
+    FilmSearchReadModel,
+    FilmTitle,
+    LibraryItem,
+    Viewing,
+    ViewingWriteReceipt,
+)
+from app.contracts.structured_metadata import canonical_json_hash, normalize_metadata_text
 from app.contracts.viewings import ViewingWrite
 from app.database import engine
 from app.models import utc_now_iso
@@ -87,12 +96,95 @@ class ViewingManager:
         offset: int = 0,
         film_id: str | None = None,
         view: str = "timeline",
+        query: str | None = None,
+        year: int | None = None,
+        min_rating: int | None = None,
+        has_notes: bool = False,
+        rewatch_only: bool = False,
     ) -> dict:
         with Session(engine) as session:
             # Keep the page, its count and its film states on one SQLite snapshot.
             session.connection().exec_driver_sql("BEGIN")
             profile_id = canonical_runtime_writer.local_profile_id(session)
-            active = self._active_statement(profile_id, film_id)
+            base_active = self._active_statement(profile_id, film_id)
+            year_expr = case(
+                (
+                    and_(Viewing.watched_at.is_not(None), Viewing.watched_at_precision != "unknown"),
+                    func.substr(Viewing.watched_at, 1, 4),
+                ),
+                else_=None,
+            )
+            years_subquery = (
+                self._active_statement(profile_id)
+                .with_only_columns(func.group_concat(func.distinct(year_expr)))
+                .scalar_subquery()
+            )
+
+            active = base_active
+            cleaned_query = query.strip() if query else ""
+            if cleaned_query:
+                term = normalize_metadata_text(cleaned_query)
+                override_title = func.json_extract(FilmMetadataOverride.values, "$.title")
+                title_match = (
+                    select(Film.id)
+                    .outerjoin(FilmMetadataOverride, FilmMetadataOverride.film_id == Film.id)
+                    .where(
+                        or_(
+                            Film.canonical_title.icontains(cleaned_query, autoescape=True),
+                            Film.original_title.icontains(cleaned_query, autoescape=True),
+                            override_title.icontains(cleaned_query, autoescape=True),
+                        )
+                    )
+                )
+                alt_title_match = select(FilmTitle.film_id).where(
+                    FilmTitle.superseded_at.is_(None),
+                    FilmTitle.title.icontains(cleaned_query, autoescape=True),
+                )
+                match_clauses = [
+                    Viewing.film_id.in_(title_match),
+                    Viewing.film_id.in_(alt_title_match),
+                ]
+                if term:
+                    search_match = select(FilmSearchReadModel.film_id).where(
+                        FilmSearchReadModel.search_text.contains(term, autoescape=True)
+                    )
+                    match_clauses.append(Viewing.film_id.in_(search_match))
+                active = active.where(or_(*match_clauses))
+            if year is not None:
+                active = active.where(
+                    Viewing.watched_at.is_not(None),
+                    Viewing.watched_at_precision != "unknown",
+                    func.substr(Viewing.watched_at, 1, 4) == f"{year:04d}",
+                )
+            if min_rating is not None:
+                film_rated = select(FilmProfileState.film_id).where(
+                    FilmProfileState.profile_id == profile_id,
+                    FilmProfileState.rating >= min_rating,
+                )
+                active = active.where(
+                    or_(
+                        Viewing.rating >= min_rating,
+                        and_(Viewing.rating.is_(None), Viewing.film_id.in_(film_rated)),
+                    )
+                )
+            if has_notes:
+                active = active.where(
+                    Viewing.notes.is_not(None),
+                    func.length(func.trim(Viewing.notes)) > 0,
+                )
+            if rewatch_only:
+                rewatched_films = (
+                    select(Viewing.film_id)
+                    .where(
+                        Viewing.profile_id == profile_id,
+                        Viewing.review_status == "confirmed",
+                        Viewing.deleted_at.is_(None),
+                    )
+                    .group_by(Viewing.film_id)
+                    .having(func.count(Viewing.id) >= 2)
+                )
+                active = active.where(Viewing.film_id.in_(rewatched_films))
+
             order = (
                 case((Viewing.watched_at.is_(None), 1), else_=0),
                 Viewing.watched_at.desc(),
@@ -110,7 +202,15 @@ class ViewingManager:
             else:
                 statement = active
                 count = func.count(Viewing.id)
-            total = session.execute(active.with_only_columns(count)).scalar_one()
+            total, years_csv = session.execute(active.with_only_columns(count, years_subquery)).one()
+            available_years = sorted(
+                (
+                    int(part)
+                    for part in (years_csv or "").split(",")
+                    if len(part) == 4 and part.isdigit() and 1 <= int(part) <= 2100
+                ),
+                reverse=True,
+            )
             rows = session.exec(statement.order_by(*order).offset(offset).limit(limit)).all()
             items = self._timeline_entries(session, profile_id, rows)
             next_offset = offset + len(items) if offset + len(items) < total else None
@@ -120,6 +220,7 @@ class ViewingManager:
                 "limit": limit,
                 "offset": offset,
                 "next_offset": next_offset,
+                "available_years": available_years,
             }
 
     def list_film(self, film_id: str) -> list[dict] | None:

@@ -1,11 +1,18 @@
+import csv
 import hashlib
+import io
 import json
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
+from fastapi.testclient import TestClient
 from sqlmodel import Session, create_engine, select
+
+import app.database as database
+from app.main import app
 
 from app.canonical_models import (
     Assertion,
@@ -247,6 +254,237 @@ class PortabilityTests(unittest.TestCase):
             export_package(output, database_engine=self.engine)
         with self.assertRaisesRegex(PortabilityError, r"\.zip"):
             export_package(self.root / "portable.json", database_engine=self.engine)
+
+    def test_http_portable_and_diary_csv_exports(self):
+        now = "2026-08-29T10:00:00+00:00"
+        formula_film_id = "film_33333333333333333333333333333333"
+        with Session(self.engine) as session:
+            session.add(
+                ExternalIdentity(
+                    id="identity_imdb_portable",
+                    entity_id=FILM_ID,
+                    provider="imdb.title",
+                    external_id="tt0123456",
+                    identity_status="active",
+                    provenance_kind="tmdb",
+                    provenance_ref="imdb.title:tt0123456",
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+            # Rewatch on Portable Film (later date -> Rewatch="Yes")
+            session.add(
+                Viewing(
+                    id="viewing_portable_rewatch",
+                    profile_id=LOCAL_PROFILE_ID,
+                    film_id=FILM_ID,
+                    watched_at="2026-08-29",
+                    watched_at_precision="date",
+                    rating=4,
+                    notes="=HYPERLINK(\"http://evil\",\"click\")",
+                    source="diary",
+                    source_record_id="diary:rewatch",
+                    review_status="confirmed",
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+            # Deleted viewing must be excluded from CSV
+            session.add(
+                Viewing(
+                    id="viewing_deleted",
+                    profile_id=LOCAL_PROFILE_ID,
+                    film_id=FILM_ID,
+                    watched_at="2026-08-30",
+                    watched_at_precision="date",
+                    source="diary",
+                    source_record_id="diary:deleted",
+                    review_status="confirmed",
+                    created_at=now,
+                    updated_at=now,
+                    deleted_at=now,
+                )
+            )
+            # Formula-prefixed title and notes
+            session.add(GraphEntity(id=formula_film_id, entity_type="film", created_at=now, updated_at=now))
+            session.flush()
+            session.add(
+                Film(
+                    id=formula_film_id,
+                    canonical_title="+Formula Film",
+                    original_title="+Formula Film",
+                    release_year=2025,
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+            session.flush()
+            session.add(
+                Viewing(
+                    id="viewing_formula",
+                    profile_id=LOCAL_PROFILE_ID,
+                    film_id=formula_film_id,
+                    watched_at="2025",
+                    watched_at_precision="year",
+                    notes="  @SUM(1,2)",
+                    source="diary",
+                    source_record_id="diary:formula",
+                    review_status="confirmed",
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+            session.commit()
+
+        before_hash = hashlib.sha256(self.database_path.read_bytes()).hexdigest()
+        client = TestClient(app)
+        self.addCleanup(client.close)
+        with patch.object(database, "engine", self.engine):
+            zip_resp = client.get("/maintenance/exports/portable")
+            self.assertEqual(zip_resp.status_code, 200)
+            self.assertEqual(zip_resp.headers.get("content-type"), "application/zip")
+            self.assertEqual(zip_resp.headers.get("cache-control"), "no-store")
+            self.assertEqual(zip_resp.headers.get("x-content-type-options"), "nosniff")
+            self.assertIn(".zip", zip_resp.headers.get("content-disposition", ""))
+            http_zip = self.root / "http-portable.zip"
+            http_zip.write_bytes(zip_resp.content)
+            validated = validate_package(http_zip)
+            self.assertEqual(validated["status"], "passed")
+            self.assertEqual(validated["schema_version"], 18)
+
+            csv_resp = client.get("/maintenance/exports/diary.csv")
+            self.assertEqual(csv_resp.status_code, 200)
+            self.assertTrue(csv_resp.headers.get("content-type", "").startswith("text/csv"))
+            self.assertEqual(csv_resp.headers.get("cache-control"), "no-store")
+            self.assertEqual(csv_resp.headers.get("x-content-type-options"), "nosniff")
+            self.assertTrue(csv_resp.content.startswith(b"\xef\xbb\xbf"))
+
+        self.engine.dispose()
+        after_hash = hashlib.sha256(self.database_path.read_bytes()).hexdigest()
+        self.assertEqual(before_hash, after_hash)
+
+        raw_text = csv_resp.content.decode("utf-8-sig")
+        self.assertNotIn("C:/private", raw_text)
+        self.assertNotIn("secret-canary", raw_text)
+        rows = list(csv.DictReader(io.StringIO(raw_text)))
+        self.assertEqual(len(rows), 3)  # deleted viewing excluded
+
+        by_date = {row["WatchedDate"]: row for row in rows}
+        self.assertEqual(by_date["2026-08-29"]["Title"], "Portable Film")
+        self.assertEqual(by_date["2026-08-29"]["Rewatch"], "Yes")
+        self.assertEqual(by_date["2026-08-29"]["Rating"], "4")
+        self.assertEqual(by_date["2026-08-29"]["FilmRating"], "5")
+        self.assertEqual(by_date["2026-08-29"]["Favorite"], "Yes")
+        self.assertEqual(by_date["2026-08-29"]["TMDB_ID"], "123")
+        self.assertEqual(by_date["2026-08-29"]["IMDb_ID"], "tt0123456")
+        self.assertTrue(by_date["2026-08-29"]["Review"].startswith("'="))
+
+        self.assertEqual(by_date["2026-08-27"]["Rewatch"], "")
+        self.assertEqual(by_date["2025"]["Title"], "'+Formula Film")
+        self.assertEqual(by_date["2025"]["WatchedDatePrecision"], "year")
+        self.assertTrue(by_date["2025"]["Review"].startswith("'  @SUM"))
+
+    def test_diary_csv_on_empty_database_is_strictly_read_only(self):
+        empty_db = self.root / "empty.db"
+        empty_engine = create_engine(f"sqlite:///{empty_db}")
+        configure_sqlite_engine(empty_engine)
+        run_migrations(empty_engine, empty_db, app_version="portability-test", backup_required=False)
+        empty_engine.dispose()
+        before = hashlib.sha256(empty_db.read_bytes()).hexdigest()
+        client = TestClient(app)
+        self.addCleanup(client.close)
+        try:
+            with patch.object(database, "engine", empty_engine):
+                resp = client.get("/maintenance/exports/diary.csv")
+            self.assertEqual(resp.status_code, 200)
+            self.assertTrue(resp.content.startswith(b"\xef\xbb\xbf"))
+            rows = list(csv.DictReader(io.StringIO(resp.content.decode("utf-8-sig"))))
+            self.assertEqual(rows, [])
+        finally:
+            empty_engine.dispose()
+        after = hashlib.sha256(empty_db.read_bytes()).hexdigest()
+        self.assertEqual(before, after)
+
+    def test_csv_rewatch_normalizes_timestamp_utc_offsets(self):
+        tz_film_id = "film_44444444444444444444444444444444"
+        now = "2026-08-29T12:00:00+00:00"
+        with Session(self.engine) as session:
+            session.add(GraphEntity(id=tz_film_id, entity_type="film", created_at=now, updated_at=now))
+            session.flush()
+            session.add(
+                Film(
+                    id=tz_film_id,
+                    canonical_title="Timezone Film",
+                    original_title="Timezone Film",
+                    release_year=2026,
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+            session.flush()
+            # 2026-08-29T01:00:00+08:00 == 2026-08-28T17:00:00Z (chronologically EARLIER,
+            # even though lexicographically later than 2026-08-28T23:00:00+00:00).
+            session.add(
+                Viewing(
+                    id="viewing_tz_earlier",
+                    profile_id=LOCAL_PROFILE_ID,
+                    film_id=tz_film_id,
+                    watched_at="2026-08-29T01:00:00+08:00",
+                    watched_at_precision="timestamp",
+                    notes="Earlier in UTC",
+                    source="diary",
+                    source_record_id="diary:tz-1",
+                    review_status="confirmed",
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+            session.add(
+                Viewing(
+                    id="viewing_tz_later",
+                    profile_id=LOCAL_PROFILE_ID,
+                    film_id=tz_film_id,
+                    watched_at="2026-08-28T23:00:00+00:00",
+                    watched_at_precision="timestamp",
+                    notes="Later in UTC",
+                    source="diary",
+                    source_record_id="diary:tz-2",
+                    review_status="confirmed",
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+            session.commit()
+
+        client = TestClient(app)
+        self.addCleanup(client.close)
+        with patch.object(database, "engine", self.engine):
+            resp = client.get("/maintenance/exports/diary.csv")
+        self.assertEqual(resp.status_code, 200)
+        rows = [
+            row for row in csv.DictReader(io.StringIO(resp.content.decode("utf-8-sig")))
+            if row["Title"] == "Timezone Film"
+        ]
+        by_review = {row["Review"]: row for row in rows}
+        self.assertEqual(by_review["Earlier in UTC"]["Rewatch"], "")
+        self.assertEqual(by_review["Later in UTC"]["Rewatch"], "Yes")
+
+    def test_http_exports_enforce_size_limit_and_return_503_on_errors(self):
+        import app.portability as portability_module
+
+        client = TestClient(app)
+        self.addCleanup(client.close)
+        with patch.object(database, "engine", self.engine), patch.object(
+            portability_module, "MAX_PACKAGE_MEMBER_BYTES", 64
+        ):
+            oversize = client.get("/maintenance/exports/portable")
+        self.assertEqual(oversize.status_code, 503)
+        self.assertEqual(oversize.json(), {"detail": {"code": "export_unavailable"}})
+
+        with patch("app.api.exports.build_diary_csv_bytes", side_effect=PortabilityError("boom")):
+            csv_err = client.get("/maintenance/exports/diary.csv")
+        self.assertEqual(csv_err.status_code, 503)
+        self.assertEqual(csv_err.json(), {"detail": {"code": "export_unavailable"}})
 
 
 if __name__ == "__main__":

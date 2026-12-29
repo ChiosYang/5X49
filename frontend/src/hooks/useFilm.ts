@@ -74,8 +74,29 @@ export function useProfileViewings(
   filmId?: string,
   enabled = true,
   view: "timeline" | "recent" = "timeline",
+  filters?: {
+    q?: string;
+    year?: number | null;
+    minRating?: number | null;
+    hasNotes?: boolean;
+    rewatchOnly?: boolean;
+  },
 ) {
-  return useSWR<ViewingPage>(enabled ? API.profileViewings({ limit, offset, filmId, view }) : null);
+  return useSWR<ViewingPage>(
+    enabled
+      ? API.profileViewings({
+        limit,
+        offset,
+        filmId,
+        view,
+        q: filters?.q,
+        year: filters?.year,
+        minRating: filters?.minRating,
+        hasNotes: filters?.hasNotes,
+        rewatchOnly: filters?.rewatchOnly,
+      })
+      : null,
+  );
 }
 
 export function useFilmViewings(filmId: string) {

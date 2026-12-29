@@ -163,7 +163,7 @@ body {
   overflow: hidden;
   transition: width 200ms ease;
 }
-.navigation-search[data-open="true"] { width: min(20rem, calc(50vw - 15rem)); }
+.navigation-search[data-open="true"] { width: min(20rem, calc(50vw - 15rem)); overflow: visible; }
 .navigation-search-form { opacity: 0; transition: opacity 200ms ease; }
 .navigation-search-trigger { transition: opacity 200ms ease; }
 .navigation-search[data-open="true"] .navigation-search-form { opacity: 1; }

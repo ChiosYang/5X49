@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import secrets
 from datetime import datetime, timezone
 from typing import Any, Iterable
 
@@ -1209,6 +1210,50 @@ class ProjectionReader:
             info["library_counts"] = version, counts, search_ready
         return counts
 
+    def _library_filter_conditions(
+        self,
+        *,
+        query=None,
+        filter="all",
+        metadata_status="all",
+        favorite=False,
+        duration_min=None,
+        duration_max=None,
+        year_min=None,
+        year_max=None,
+        rating_min=None,
+        rating_max=None,
+    ) -> tuple[list[Any], bool, str]:
+        model = LibraryFilmReadModel
+        conditions: list[Any] = [model.visible.is_(True)]
+        search = bool(query and query.strip())
+        term = normalize_metadata_text(query) if search else ""
+        if search:
+            # Keep the matching set in SQL, including literal wildcard input.
+            conditions.append(model.film_id.in_(select(FilmSearchReadModel.film_id).where(
+                FilmSearchReadModel.search_text.contains(term, autoescape=True))))
+        if filter in {"watched", "unwatched"}:
+            conditions.append(func.json_extract(model.payload, "$.profile_state.watched") == (filter == "watched"))
+        if filter == "favorite" or favorite:
+            conditions.append(func.json_extract(model.payload, "$.profile_state.favorite").is_(True))
+        # Use the same effective duration for both filtering and sorting.
+        # Zero/negative imported lengths are unknown, not short films.
+        duration = self._duration
+        # _upsert_library stores the effective year including manual overrides.
+        year = model.release_year
+        # Film personal overall rating only: never aggregate Viewings or
+        # substitute an external score when the Film has no personal rating.
+        rating = self._rating
+        for value, lower, upper, factor in ((duration, duration_min, duration_max, 60),
+                (year, year_min, year_max, 1), (rating, rating_min, rating_max, 1)):
+            if lower is not None:
+                conditions.append(value >= lower * factor)
+            if upper is not None:
+                conditions.append(value <= upper * factor)
+        if metadata_status != "all":
+            conditions.append(self._scrape_status == metadata_status)
+        return conditions, search, term
+
     def film_page(self, engine, *, query=None, filter="all", sort="title", direction="asc",
                   metadata_status="all", favorite=False, duration_min=None, duration_max=None,
                   year_min=None, year_max=None, rating_min=None, rating_max=None,
@@ -1216,34 +1261,13 @@ class ProjectionReader:
         with Session(engine) as session:
             version = sqlite_read_version(session.connection(), begin_snapshot=True)
             model = LibraryFilmReadModel
-            conditions = [model.visible.is_(True)]
-            search = bool(query and query.strip())
+            conditions, search, term = self._library_filter_conditions(
+                query=query, filter=filter, metadata_status=metadata_status, favorite=favorite,
+                duration_min=duration_min, duration_max=duration_max, year_min=year_min,
+                year_max=year_max, rating_min=rating_min, rating_max=rating_max,
+            )
             library_total, reviews = self._page_totals(session, version, search=search)
-            if search:
-                term = normalize_metadata_text(query)
-                # Keep the matching set in SQL, including literal wildcard input.
-                conditions.append(model.film_id.in_(select(FilmSearchReadModel.film_id).where(
-                    FilmSearchReadModel.search_text.contains(term, autoescape=True))))
-            if filter in {"watched", "unwatched"}:
-                conditions.append(func.json_extract(model.payload, "$.profile_state.watched") == (filter == "watched"))
-            if filter == "favorite" or favorite:
-                conditions.append(func.json_extract(model.payload, "$.profile_state.favorite").is_(True))
-            # Use the same effective duration for both filtering and sorting.
-            # Zero/negative imported lengths are unknown, not short films.
             duration = self._duration
-            # _upsert_library stores the effective year including manual overrides.
-            year = model.release_year
-            # Film personal overall rating only: never aggregate Viewings or
-            # substitute an external score when the Film has no personal rating.
-            rating = self._rating
-            for value, lower, upper, factor in ((duration, duration_min, duration_max, 60),
-                    (year, year_min, year_max, 1), (rating, rating_min, rating_max, 1)):
-                if lower is not None:
-                    conditions.append(value >= lower * factor)
-                if upper is not None:
-                    conditions.append(value <= upper * factor)
-            if metadata_status != "all":
-                conditions.append(self._scrape_status == metadata_status)
             if sort == "added":
                 value = func.json_extract(model.payload, "$.primary_item.added_at")
             elif sort == "duration":
@@ -1271,6 +1295,39 @@ class ProjectionReader:
             return {"items": rows,
                 "total": total, "library_total": library_total, "metadata_reviews": reviews,
                 "limit": limit, "offset": offset}
+
+    def random_film(self, engine, *, query=None, filter="all", metadata_status="all", favorite=False,
+                    duration_min=None, duration_max=None, year_min=None, year_max=None,
+                    rating_min=None, rating_max=None, exclude_id: str | None = None) -> dict[str, Any]:
+        with Session(engine) as session:
+            version = sqlite_read_version(session.connection(), begin_snapshot=True)
+            model = LibraryFilmReadModel
+            conditions, search, _term = self._library_filter_conditions(
+                query=query, filter=filter, metadata_status=metadata_status, favorite=favorite,
+                duration_min=duration_min, duration_max=duration_max, year_min=year_min,
+                year_max=year_max, rating_min=rating_min, rating_max=rating_max,
+            )
+            self._page_totals(session, version, search=search)
+            total = int(session.exec(select(func.count()).select_from(model).where(*conditions)).one())
+            if total == 0:
+                return {"total": 0, "item": None}
+            pick_conditions = list(conditions)
+            pool = total
+            if exclude_id and total > 1:
+                excluded_conditions = [*pick_conditions, model.film_id != exclude_id]
+                eligible = int(session.exec(select(func.count()).select_from(model).where(*excluded_conditions)).one())
+                if eligible > 0:
+                    pick_conditions = excluded_conditions
+                    pool = eligible
+            index = secrets.randbelow(pool)
+            payload = session.exec(
+                select(model.payload)
+                .where(*pick_conditions)
+                .order_by(model.film_id)
+                .offset(index)
+                .limit(1)
+            ).first()
+            return {"total": total, "item": payload}
 
     @staticmethod
     def _filtered_page(session, conditions, ordering, limit, offset):

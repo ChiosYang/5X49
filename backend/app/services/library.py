@@ -388,6 +388,10 @@ class LibraryManager:
         from app.services.projections import projection_reader
         return projection_reader.film_page(engine, **params)
 
+    def random_film(self, **params) -> dict[str, Any]:
+        from app.services.projections import projection_reader
+        return projection_reader.random_film(engine, **params)
+
     def get_film(self, film_id: str) -> dict[str, Any] | None:
         from app.services.projections import projection_reader
 

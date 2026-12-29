@@ -38,6 +38,7 @@ import LibraryFilmGrid from "./LibraryFilmGrid";
 import LibraryActions from "./LibraryActions";
 import { LibraryInboxCare, LibraryMetadataCare, LibraryOfflineCare, LibraryOnboarding } from "./LibraryCarePanels";
 import LibraryFilters, { LibraryFilterSummary } from "./LibraryFilters";
+import LibraryRandomPick from "./LibraryRandomPick";
 
 interface LibraryPageProps {
   params: Promise<{ locale: string }>;
@@ -111,6 +112,7 @@ export default async function LibraryPage({ searchParams }: LibraryPageProps) {
   const filmParams = appendLibraryFilters(new URLSearchParams({
     filter, sort, direction, limit: String(FILM_PAGE_SIZE), offset: String((page - 1) * FILM_PAGE_SIZE), card_only: "true",
   }), queryState);
+  const randomFilterParams = appendLibraryFilters(new URLSearchParams({ filter }), queryState).toString();
   const filmsPromise = getLibraryCardPage(invalidRanges.length ? new URLSearchParams({limit:"1"}) : filmParams);
   const auxiliaryPromise = Promise.allSettled([
     getLibraryOrganizationCandidates(),
@@ -155,6 +157,7 @@ export default async function LibraryPage({ searchParams }: LibraryPageProps) {
             {view === "all" && (filmPage.library_total > 0 || invalidRanges.length > 0) ? (
               <>
                 {!invalidRanges.length && <span role="status" className="mr-1 hidden text-xs font-bold tracking-widest text-ink-subtle uppercase md:inline-block">{t("filmsCount", {count:filmPage.total})}</span>}
+                {!invalidRanges.length && filmPage.total > 0 ? <LibraryRandomPick filterQuery={randomFilterParams} /> : null}
                 <LibraryFilters key={buildLibraryHref(queryState)} state={queryState} locale={locale} />
                 <Disclosure label={t("sort")} icon={<ArrowUpDown className="h-4 w-4" />}>
                       {SORT_OPTIONS.map((option) => {

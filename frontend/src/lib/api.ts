@@ -27,6 +27,8 @@ export const API = {
   settingsMediaDirs: () => `${API_BASE_URL}/settings/media-dirs`,
   backups: () => `${API_BASE_URL}/maintenance/backups`,
   backup: (id: string) => `${API_BASE_URL}/maintenance/backups/${segment(id)}`,
+  portableExport: () => `${API_BASE_URL}/maintenance/exports/portable`,
+  diaryCsvExport: () => `${API_BASE_URL}/maintenance/exports/diary.csv`,
   diagnostics: () => `${API_BASE_URL}/diagnostics`,
   providerDiagnostics: () => `${API_BASE_URL}/diagnostics/providers`,
   askStatus: () => `${API_BASE_URL}/ask/status`,
@@ -81,6 +83,7 @@ export const API = {
   identityPreview: (id: string) => `${API_BASE_URL}/library/identity-reviews/${segment(id)}/preview`,
   identityConfirm: (id: string) => `${API_BASE_URL}/library/identity-reviews/${segment(id)}/confirm`,
   libraryFilmPage: (params = new URLSearchParams()) => `${API_BASE_URL}/library/films/page${params.size ? `?${params}` : ""}`,
+  libraryFilmRandom: (params = new URLSearchParams()) => `${API_BASE_URL}/library/films/random${params.size ? `?${params}` : ""}`,
   exploreOverview: () => `${API_BASE_URL}/explore`,
   exploreContext: (params: URLSearchParams) => `${API_BASE_URL}/explore/context?${params}`,
   exploreFacets: (dimension: string, params: { q?: string; limit?: number; offset?: number } = {}) => {
@@ -113,12 +116,27 @@ export const API = {
   libraryItemRefresh: (itemId: string) => `${API_BASE_URL}/library/items/${segment(itemId)}/refresh`,
   libraryItemIgnore: (itemId: string) => `${API_BASE_URL}/library/items/${segment(itemId)}/ignore`,
   filmPrimaryEdition: (filmId: string) => `${API_BASE_URL}/films/${segment(filmId)}/primary-edition`,
-  profileViewings: (params: { limit?: number; offset?: number; filmId?: string; view?: "timeline" | "recent" } = {}) => {
+  profileViewings: (params: {
+    limit?: number;
+    offset?: number;
+    filmId?: string;
+    view?: "timeline" | "recent";
+    q?: string;
+    year?: number | null;
+    minRating?: number | null;
+    hasNotes?: boolean;
+    rewatchOnly?: boolean;
+  } = {}) => {
     const query = new URLSearchParams();
     if (params.limit !== undefined) query.set("limit", String(params.limit));
     if (params.offset !== undefined) query.set("offset", String(params.offset));
     if (params.filmId) query.set("film_id", params.filmId);
     if (params.view) query.set("view", params.view);
+    if (params.q && params.q.trim()) query.set("q", params.q.trim());
+    if (params.year) query.set("year", String(params.year));
+    if (params.minRating) query.set("min_rating", String(params.minRating));
+    if (params.hasNotes) query.set("has_notes", "true");
+    if (params.rewatchOnly) query.set("rewatch_only", "true");
     return `${API_BASE_URL}/profile/viewings${query.size ? `?${query}` : ""}`;
   },
   filmViewings: (filmId: string) => `${API_BASE_URL}/films/${segment(filmId)}/viewings`,
