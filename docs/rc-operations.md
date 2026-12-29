@@ -1,14 +1,24 @@
 # RC operator runbook
 
-Updated: 2026-10-01
+Updated: 2026-12-29
 
 ## Supported boundary
 
-This runbook covers Fresh Canonical schema v1–v6 in epoch
-`fresh-canonical-v1`. Pre-epoch development databases are not upgraded or
-imported; archive them with their matching older application. Never point a new
-build at an old database to experiment. A portable export is not a restorable
-database backup.
+This runbook covers the current registered Fresh Canonical schema **v1–v18** in
+epoch `fresh-canonical-v1` (see [database lifecycle and migrations](database-migrations.md)
+for every registered migration from `v1` through `v18`). Pre-epoch development
+databases are not upgraded or imported; archive them with their matching older
+application. Never point a new build at an old database to experiment. A
+portable export is not a restorable database backup.
+
+> **Scope of historical RC container evidence**: The container acceptance record
+> in [release readiness](release-readiness.md) covers the historical W11 RC
+> candidate (`v1`–`v4` → `v5`) and its named ARM64/emulated-AMD64 local-registry
+> images. Automated backend tests exercise synthetic SQLite upgrades across all
+> registered versions (`v1`–`v17` → `v18`), backup/restore, and projection
+> rebuilds, but **a newly built or distributed image is not covered by the
+> historical v5 container evidence until that exact image digest is built and
+> verified in an isolated target-host upgrade and recovery drill**.
 
 Run source commands from `backend/` with `uv`; use the actual database path if
 `SQLITE_DB_PATH` differs from `data/library.db`. For Docker, paths are inside the
@@ -151,5 +161,7 @@ private. Ask sends only the typed question and static schema for interpretation;
 the no-key form stays local. Analysis/TMDB integrations have their own provider
 inputs and must not be described as entirely offline.
 
-See [release readiness](release-readiness.md) for known issues and
-[Beta validation](beta-validation.md) for the human evidence still required.
+See [database migrations](database-migrations.md) for schema lifecycle rules,
+[release readiness](release-readiness.md) for measured boundaries and known
+issues, and [Beta validation](beta-validation.md) for the human evidence still
+required.
