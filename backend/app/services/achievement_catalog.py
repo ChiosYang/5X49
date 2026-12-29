@@ -1,8 +1,36 @@
-"""Small, offline, source-checked sets. See docs/features/curated-achievements-v21.md.
+"""Offline, source-checked series rosters and factual combinations loaded from versioned JSON.
 
 Keys identify a particular scope. Do not reuse a key for an expanded series.
 """
+from __future__ import annotations
+
+import json
+import re
 from dataclasses import dataclass
+from datetime import date
+from pathlib import Path
+from urllib.parse import urlparse
+
+
+CATALOG_SCHEMA_VERSION = 1
+CATALOG_PATH = Path(__file__).with_name("achievement_catalog_v1.json")
+TRUSTED_SOURCE_HOSTS = frozenset({
+    "www.criterion.com",
+    "www.paramountmovies.com",
+    "www.fathomentertainment.com",
+    "www.universalpicturesathome.com",
+    "www.warnerbros.com",
+    "www.bfi.org.uk",
+    "www.starwars.com",
+    "www.wikidata.org",
+})
+
+_IMDB_RE = re.compile(r"^tt\d{7,10}$")
+_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_COUNTRY_RE = re.compile(r"^[A-Z]{2}$")
+_GENRE_RE = re.compile(r"^tmdb\.movie\.genre:\d+$")
+_ROSTER_KEY_RE = re.compile(r"^(?:series|showcase)/[a-z0-9-]+$")
+_COMBO_KEY_RE = re.compile(r"^combo/[a-z0-9-]+$")
 
 
 @dataclass(frozen=True)
@@ -27,51 +55,6 @@ class Roster:
     reviewed_on: str = "2026-12-16"
 
 
-ROSTERS = {entry.key: entry for entry in (
-    Roster("series/godfather", "教父三部曲", "The Godfather Trilogy", 1,
-           "Paramount Pictures", "https://www.paramountmovies.com/collections/the-godfather-trilogy", (
-        Member("教父", "The Godfather", 1972, 238, "tt0068646"),
-        Member("教父2", "The Godfather Part II", 1974, 240, "tt0071562"),
-        Member("教父3", "The Godfather Part III", 1990, 242, "tt0099674"),
-    )),
-    Roster("series/infernal", "无间道三部曲", "Infernal Affairs Trilogy", 1,
-           "Criterion", "https://www.criterion.com/boxsets/6276-the-infernal-affairs-trilogy", (
-        Member("无间道", "Infernal Affairs", 2002, 10775, "tt0338564"),
-        Member("无间道Ⅱ", "Infernal Affairs II", 2003, 11647, "tt0369060"),
-        Member("无间道Ⅲ：终极无间", "Infernal Affairs III", 2003, 14310, "tt0374339"),
-    )),
-    Roster("series/rings", "指环王三部曲", "The Lord of the Rings Trilogy", 1,
-           "Fathom Entertainment", "https://www.fathomentertainment.com/series/the-lord-of-the-rings-trilogy/", (
-        Member("指环王1：护戒使者", "The Lord of the Rings: The Fellowship of the Ring", 2001, 120, "tt0120737"),
-        Member("指环王2：双塔奇兵", "The Lord of the Rings: The Two Towers", 2002, 121, "tt0167261"),
-        Member("指环王3：王者无敌", "The Lord of the Rings: The Return of the King", 2003, 122, "tt0167260"),
-    )),
-    Roster("series/future", "回到未来三部曲", "Back to the Future Trilogy", 1,
-           "Universal Pictures", "https://www.universalpicturesathome.com/movies/back-to-the-future-trilogy", (
-        Member("回到未来", "Back to the Future", 1985, 105, "tt0088763"),
-        Member("回到未来2", "Back to the Future Part II", 1989, 165, "tt0096874"),
-        Member("回到未来3", "Back to the Future Part III", 1990, 196, "tt0099088"),
-    )),
-    Roster("series/before", "爱在三部曲", "The Before Trilogy", 1,
-           "Criterion", "https://www.criterion.com/boxsets/1237-the-before-trilogy", (
-        Member("爱在黎明破晓前", "Before Sunrise", 1995, 76, "tt0112471"),
-        Member("爱在日落黄昏时", "Before Sunset", 2004, 80, "tt0381681"),
-        Member("爱在午夜降临前", "Before Midnight", 2013, 132344, "tt2209418"),
-    )),
-    Roster("series/colors", "蓝白红三部曲", "Three Colors Trilogy", 1,
-           "Criterion", "https://www.criterion.com/boxsets/844-three-colors", (
-        Member("蓝白红三部曲之蓝", "Three Colours: Blue", 1993, 108, "tt0108394"),
-        Member("蓝白红三部曲之白", "Three Colours: White", 1994, 109, "tt0111507"),
-        Member("蓝白红三部曲之红", "Three Colours: Red", 1994, 110, "tt0111495"),
-    )),
-    Roster("showcase/wave", "法国新浪潮 · 三种目光", "French New Wave · Three Voices", 1,
-           "Criterion", "https://www.criterion.com/shop/collection/4-french-new-wave/list", (
-        Member("四百击", "The 400 Blows", 1959, 147, "tt0053198"),
-        Member("精疲力尽", "Breathless", 1960, 269, "tt0053472"),
-        Member("五至七时的克莱奥", "Cléo from 5 to 7", 1962, 499, "tt0055852"),
-    )),
-)}
-
 @dataclass(frozen=True)
 class Combination:
     zh: str
@@ -81,12 +64,91 @@ class Combination:
     decade: int | None = None
 
 
-# A source-checked showcase and a factual intersection have distinct scopes.
-COMBINATIONS = {
-    "combo/hk-crime": Combination("香港犯罪片", "Hong Kong crime films", "HK", "tmdb.movie.genre:80"),
-    "combo/it-western": Combination("意大利西部片", "Italian westerns", "IT", "tmdb.movie.genre:37"),
-    "combo/jp-animation": Combination("日本动画片", "Japanese animation", "JP", "tmdb.movie.genre:16"),
-    "combo/kr-thriller": Combination("韩国惊悚片", "Korean thrillers", "KR", "tmdb.movie.genre:53"),
-    "combo/us-scifi": Combination("美国科幻片", "US science fiction", "US", "tmdb.movie.genre:878"),
-    "combo/fr-sixties": Combination("法国 · 1960 年代", "France · 1960s", "FR", decade=1960),
-}
+def _is_strict_int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _validate_source_url(value: str) -> str:
+    parsed = urlparse(value)
+    if (parsed.scheme != "https" or parsed.hostname not in TRUSTED_SOURCE_HOSTS
+            or parsed.username is not None or parsed.password is not None
+            or parsed.port is not None or "@" in parsed.netloc):
+        raise ValueError(f"Untrusted catalog source URL: {value}")
+    return value
+
+
+def load_catalog(path: Path = CATALOG_PATH) -> tuple[dict[str, Roster], dict[str, Combination]]:
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    if payload.get("schema_version") != CATALOG_SCHEMA_VERSION:
+        raise ValueError(f"Unsupported achievement catalog schema: {payload.get('schema_version')}")
+
+    rosters: dict[str, Roster] = {}
+    for entry in payload.get("rosters", ()):
+        key = entry["key"]
+        if not _ROSTER_KEY_RE.match(key) or key in rosters:
+            raise ValueError(f"Invalid or duplicate roster key: {key}")
+        if not entry.get("zh") or not entry.get("en") or not entry.get("source"):
+            raise ValueError(f"Missing roster display fields for {key}")
+        version = entry["version"]
+        if not _is_strict_int(version) or version < 1:
+            raise ValueError(f"Invalid roster version for {key}")
+        reviewed_on = entry["reviewed_on"]
+        if not isinstance(reviewed_on, str) or not _DATE_RE.match(reviewed_on):
+            raise ValueError(f"Invalid reviewed_on date for {key}: {reviewed_on}")
+        try:
+            date.fromisoformat(reviewed_on)
+        except ValueError as exc:
+            raise ValueError(f"Invalid reviewed_on calendar date for {key}: {reviewed_on}") from exc
+        source_url = _validate_source_url(entry["source_url"])
+        raw_members = entry.get("members", ())
+        if len(raw_members) < 2:
+            raise ValueError(f"Roster {key} must contain at least 2 members")
+        seen_tmdb: set[int] = set()
+        seen_imdb: set[str] = set()
+        members = []
+        for item in raw_members:
+            tmdb = item.get("tmdb")
+            imdb = item.get("imdb")
+            year = item.get("year")
+            if not _is_strict_int(tmdb) or tmdb <= 0 or tmdb in seen_tmdb:
+                raise ValueError(f"Invalid or duplicate TMDB id in {key}: {tmdb}")
+            if not isinstance(imdb, str) or not _IMDB_RE.match(imdb) or imdb in seen_imdb:
+                raise ValueError(f"Invalid or duplicate IMDb id in {key}: {imdb}")
+            if year is not None and (not _is_strict_int(year) or not (1870 <= year <= 2100)):
+                raise ValueError(f"Invalid release year in {key}: {year}")
+            seen_tmdb.add(tmdb)
+            seen_imdb.add(imdb)
+            members.append(Member(item["zh"], item["en"], year, tmdb, imdb))
+        rosters[key] = Roster(
+            key=key,
+            zh=entry["zh"],
+            en=entry["en"],
+            version=version,
+            source=entry["source"],
+            source_url=source_url,
+            members=tuple(members),
+            reviewed_on=reviewed_on,
+        )
+
+    combinations: dict[str, Combination] = {}
+    for entry in payload.get("combinations", ()):
+        key = entry["key"]
+        if not _COMBO_KEY_RE.match(key) or key in combinations:
+            raise ValueError(f"Invalid or duplicate combination key: {key}")
+        country = entry["country"]
+        genre = entry.get("genre")
+        decade = entry.get("decade")
+        if not _COUNTRY_RE.match(country):
+            raise ValueError(f"Invalid country code in {key}: {country}")
+        if bool(genre) == bool(decade):
+            raise ValueError(f"Combination {key} must define exactly one of genre or decade")
+        if genre is not None and not _GENRE_RE.match(genre):
+            raise ValueError(f"Invalid genre key in {key}: {genre}")
+        if decade is not None and (not _is_strict_int(decade) or decade < 1870 or decade % 10 != 0):
+            raise ValueError(f"Invalid decade in {key}: {decade}")
+        combinations[key] = Combination(entry["zh"], entry["en"], country, genre=genre, decade=decade)
+
+    return rosters, combinations
+
+
+ROSTERS, COMBINATIONS = load_catalog()

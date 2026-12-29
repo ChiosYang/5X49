@@ -11,6 +11,19 @@ from app.services.achievement_rules import FilmFacts
 
 SIGNATURE_GOAL = 49
 SIGNATURE_ERAS = 5
+MILESTONE_KINDS = frozenset({"director", "country", "genre", "decade", "combo", "eras"})
+FILM_MILESTONE_TIERS = (3, 5, 8, 10, 20, 30, 50)
+ERA_MILESTONE_TIERS = (3, 5, 10)
+
+
+def next_milestone_goal(kind: str, current_goal: int) -> int | None:
+    if kind not in MILESTONE_KINDS:
+        return None
+    tiers = ERA_MILESTONE_TIERS if kind == "eras" else FILM_MILESTONE_TIERS
+    for tier in tiers:
+        if tier > current_goal:
+            return tier
+    return None
 
 
 def goal_for(kind: str, size: int) -> int | None:

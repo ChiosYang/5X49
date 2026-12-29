@@ -11,7 +11,8 @@ from app.services.library_achievements import library_achievements as service
 
 router = APIRouter(prefix="/profile/v2/achievements", tags=["achievements"])
 PersonId = Annotated[str, Field(pattern=r"^person_[0-9a-f]{32}$")]
-BadgeId = Annotated[str, Field(pattern=r"^(A(0[1-9]|1[0-2])|lib_[0-9a-f]{32})$")]
+PersonalBadgeId = Annotated[str, Field(pattern=r"^lib_[0-9a-f]{32}$")]
+BadgeId = Annotated[str, Field(pattern=r"^(A(0[1-9]|1[0-9]|20)|lib_[0-9a-f]{32})$")]
 
 
 class Change(BaseModel):
@@ -39,6 +40,10 @@ class Preferences(Change):
 
 class Visibility(Change):
     shelved: StrictBool
+
+
+class MilestoneAction(Change):
+    action: Literal["advance", "cancel"]
 
 
 FilmId = Annotated[str, Field(pattern=r"^film_[0-9a-f]{32}$")]
@@ -111,6 +116,11 @@ def preferences(body: Preferences):
 @router.put("/{key}/visibility")
 def visibility(key: BadgeId, body: Visibility):
     return _result(service.visibility, key, body.shelved)
+
+
+@router.put("/{key}/milestone")
+def milestone(key: PersonalBadgeId, body: MilestoneAction):
+    return _result(service.milestone, key, body.action)
 
 
 @router.post("/notifications/claim")

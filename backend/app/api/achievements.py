@@ -7,7 +7,7 @@ from app.services.achievements import AchievementError, achievement_service
 
 
 router = APIRouter(prefix="/profile", tags=["achievements"])
-BadgeId = Annotated[str, Field(pattern=r"^A(0[1-9]|1[0-2])$")]
+BadgeId = Annotated[str, Field(pattern=r"^A(0[1-9]|1[0-9]|20)$")]
 EntityId = Annotated[str, Field(pattern=r"^(film|person|concept|con)_[0-9a-f]{32}$")]
 EdgeId = Annotated[str, Field(min_length=1, max_length=128)]
 

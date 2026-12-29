@@ -1,5 +1,5 @@
 import { useId } from "react";
-import type { LibraryKind } from "@/lib/achievements";
+import { romanTier, type LibraryKind } from "@/lib/achievements";
 
 // Shared enamel finishes from the tiny diary title to the zoomed atlas.
 const palettes = {
@@ -18,14 +18,29 @@ const palettes = {
 const flare = "M0 -9 Q1 -2 8 0 Q1 1 0 9 Q-1 1 -8 0 Q-1 -2 0 -9Z";
 const film = "M27 133C13 106 121 100 132 70C143 36 43 57 31 29";
 
-export function LibraryPin({ kind, variant = 0, label }: { kind: LibraryKind; variant?: number; label?: string }) {
+function goalMark(goal?: number) {
+  if (!goal || goal <= 0) return "";
+  return String(goal);
+}
+
+function seriesRoman(goal?: number) {
+  if (!goal || goal < 2) return "III";
+  return romanTier(goal);
+}
+
+export function LibraryPin({ kind, variant = 0, label, goal, country, tier = 1 }: {
+  kind: LibraryKind; variant?: number; label?: string; goal?: number; country?: string; tier?: number;
+}) {
   const prefix = useId().replaceAll(":", "");
   const paint = (name: string) => `url(#${prefix}-${name})`;
   const [light, dark] = palettes[kind][variant % 2];
   const rim = paint("rim"), enamel = paint("color"), face = paint("night"), pearl = paint("pearl");
   const outline = { stroke: rim, strokeWidth: 4, strokeLinejoin: "round" as const };
+  const stamp = country || (kind === "country" && label && /^[A-Z]{2}$/.test(label) ? label : "");
+  const mark = goalMark(goal);
+  const stars = Math.min(3, Math.max(0, tier - 1));
   return (
-    <svg viewBox="0 0 160 160" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" data-pin={kind}>
+    <svg viewBox="0 0 160 160" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" data-pin={kind} data-tier={tier}>
       <defs>
         <linearGradient id={prefix + "-rim"} x1="7%" x2="68%" y1="0%" y2="100%">
           {["#8b5235", "#fff7d5", "#d7ae78", "#76422b", "#fff2c2", "#bd8452", "#f8d8a5", "#805538"]
@@ -63,6 +78,10 @@ export function LibraryPin({ kind, variant = 0, label }: { kind: LibraryKind; va
         {Array.from({ length: 6 }, (_, i) => <path key={i} d="M60 106L83 100L95 106"
           transform={`rotate(${60*i} 80 111)`} stroke={rim} strokeWidth="1.5"/>)}
         <circle cx="80" cy="111" r="11" fill={paint("lens")}/><path d={flare} transform="translate(75 105) scale(.55)" fill={pearl}/>
+        {mark && <g>
+          <rect x="106" y="121" width="28" height="16" rx="4" fill={face} stroke={rim} strokeWidth="1.8"/>
+          <text x="120" y="133" textAnchor="middle" fontSize="11" fontWeight="700" fontFamily="Georgia,serif" fill={pearl}>{mark}</text>
+        </g>}
       </g>}
       {kind === "country" && <g transform="rotate(-6 80 80)">
         <path d="M13 51L56 35L99 53L144 37V122L100 139L56 119L13 136Z" fill={enamel} {...outline}/>
@@ -76,6 +95,10 @@ export function LibraryPin({ kind, variant = 0, label }: { kind: LibraryKind; va
           <path d="M78 24V48L85 43ZM78 72V48L72 53ZM57 48H78L72 43ZM99 48H78L84 53Z" fill={dark}/>
         </g>
         <circle cx="78" cy="48" r="4" fill={rim}/><path d={flare} transform="translate(129 62)" fill={pearl}/>
+        {stamp && <g>
+          <rect x="103" y="108" width="34" height="20" rx="5" fill={face} stroke={rim} strokeWidth="2"/>
+          <text x="120" y="122" textAnchor="middle" fontSize="13" fontWeight="700" fontFamily="Georgia,serif" letterSpacing="1" fill={pearl}>{stamp}</text>
+        </g>}
       </g>}
       {kind === "genre" && <g transform="rotate(-21 80 80)">
         <path d="M12 38H148V66A14 14 0 0 0 148 94V122H12V94A14 14 0 0 0 12 66Z" fill={enamel} {...outline}/>
@@ -89,6 +112,7 @@ export function LibraryPin({ kind, variant = 0, label }: { kind: LibraryKind; va
           <path d="M64 81C47 64 65 51 75 55C87 58 91 71 78 81L84 105H58Z" fill={face} stroke={rim} strokeWidth="3"/>
           <circle cx="71" cy="45" r="3" fill={rim}/><circle cx="71" cy="115" r="3" fill={rim}/>
         </g>
+        {mark && <text x="129" y="85" textAnchor="middle" fontSize="13" fontWeight="700" fontFamily="Georgia,serif" fill={pearl}>{mark}</text>}
       </g>}
       {kind === "decade" && <g transform="rotate(-10 80 80)">
         <rect x="24" y="29" width="117" height="105" rx="14" fill={face} {...outline}/>
@@ -114,6 +138,10 @@ export function LibraryPin({ kind, variant = 0, label }: { kind: LibraryKind; va
         <path d={film} stroke={enamel} strokeWidth="20" strokeDasharray="29 4"/>
         <path d={flare} transform="translate(79 79) scale(2.65)" fill={pearl} stroke={rim} strokeWidth=".8"/>
         <path d={flare} transform="translate(38 73)" fill={pearl}/><path d={flare} transform="translate(119 111)" fill={pearl}/>
+        {mark && <g>
+          <circle cx="124" cy="36" r="14" fill={face} stroke={rim} strokeWidth="2.4"/>
+          <text x="124" y="40" textAnchor="middle" fontSize="11" fontWeight="700" fontFamily="Georgia,serif" fill={pearl}>{mark}</text>
+        </g>}
       </g>}
       {kind === "series" && <g>
         {[0, 1, 2].map(i => <g key={i} transform={`translate(${(i - 1) * 44} ${i === 1 ? 0 : 20})`}>
@@ -124,7 +152,7 @@ export function LibraryPin({ kind, variant = 0, label }: { kind: LibraryKind; va
           <path d="M69 90H91M68 97H92" stroke={pearl} strokeWidth="1.6"/>
         </g>)}
         <path d="M40 112L80 104L120 112L105 126L80 144L55 126Z" fill={face} {...outline}/>
-        {[-9,0,9].map(x => <path key={x} d="M80 114V130" transform={`translate(${x} 0)`} stroke="#f9e4be" strokeWidth="4"/>)}
+        <text x="80" y="131" textAnchor="middle" fontSize="16" fontWeight="700" fontFamily="Georgia,serif" letterSpacing="2" fill="#f9e4be">{seriesRoman(goal)}</text>
       </g>}
       {kind === "showcase" && <g>
         <path d="M14 136V60L35 48V36L58 23H102L125 36V48L146 60V136Z" fill={enamel} {...outline}/>
@@ -153,6 +181,10 @@ export function LibraryPin({ kind, variant = 0, label }: { kind: LibraryKind; va
         <path d="M25 80L56 43M104 117L135 80" stroke={pearl} strokeWidth="6" strokeDasharray="6 5"/>
         <path d={flare} transform="translate(80 80) scale(2.4)" fill={pearl}/>
         <path d={flare} transform="translate(44 86)" fill={pearl}/><path d={flare} transform="translate(116 74)" fill={pearl}/>
+        {stamp && <g>
+          <rect x="14" y="69" width="28" height="19" rx="5" fill={face} stroke={rim} strokeWidth="2"/>
+          <text x="28" y="83" textAnchor="middle" fontSize="11" fontWeight="700" fontFamily="Georgia,serif" fill={pearl}>{stamp}</text>
+        </g>}
       </g>}
       {kind === "signature" && <g>
         <path d="M18 54L80 10L142 54L122 124L80 149L38 124Z" fill={enamel} {...outline}/>
@@ -163,6 +195,13 @@ export function LibraryPin({ kind, variant = 0, label }: { kind: LibraryKind; va
         <path d="M13 71L80 65L147 71V100L80 106L13 100Z" fill={face}/>
         <text x="80" y="98" fill={pearl} textAnchor="middle" fontFamily="Georgia,serif" fontSize="38" fontWeight="700">5×49</text>
         <path d="M62 117L80 128L98 117" stroke={rim} strokeWidth="3"/>
+      </g>}
+      {stars > 0 && <g data-milestone-stars={stars}>
+        {Array.from({ length: stars }, (_, i) => {
+          const offset = (i - (stars - 1) / 2) * 20;
+          return <path key={i} d={flare} fill={pearl} stroke={rim} strokeWidth="1.2"
+            transform={`translate(${80 + offset} 14) scale(${i === Math.floor(stars / 2) ? 1.25 : 0.95})`} />;
+        })}
       </g>}
     </svg>
   );

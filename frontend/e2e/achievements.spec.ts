@@ -37,7 +37,7 @@ for (const locale of ["zh", "en"] as const) {
     page.on("pageerror", error => issues.push(error.message));
     page.on("request", req => {
       const { pathname } = new URL(req.url());
-      if (pathname.startsWith("/achievements/") && !/^\/achievements\/A(0[1-9]|1[0-2])\.webp$/.test(pathname)) {
+      if (pathname.startsWith("/achievements/") && !/^\/achievements\/A(0[1-9]|1[0-9]|20)\.webp$/.test(pathname)) {
         issues.push("Non-badge illustration used " + pathname);
       }
       if (/\/profile\/achievements\/[^/]+\/films$/.test(pathname)) collections.push(pathname);
@@ -46,11 +46,14 @@ for (const locale of ["zh", "en"] as const) {
     });
     await page.goto(route);
     const region = page.getByRole("region", { name: t.title });
-    await expect(region.locator('button[id^="badge-"]')).toHaveCount(12);
+    await expect(region.locator('button[id^="badge-"]')).toHaveCount(20);
     await expect(region.locator("#badge-A01")).toHaveAccessibleName(new RegExp(t.unlocked));
     await expect(region.locator("#badge-A03")).toHaveAccessibleName(new RegExp(t.locked));
     await expect(region.getByText(t.pins.A12.name)).toHaveCount(0);
     await expect(region.locator("img[src$='/A12.webp']")).toHaveCount(0);
+    await expect.poll(() => region.locator("img[src^='/achievements/A']").evaluateAll(
+      images => images.filter(img => (img as HTMLImageElement).naturalWidth > 0).length
+    )).toBe(19);
     const featured = region.getByRole("group", { name: t.choose, exact: true });
     await expect(featured.getByRole("link")).toHaveCount(2);
     const nextFilm = featured.getByRole("link", { name: "Midnight" });
@@ -63,7 +66,7 @@ for (const locale of ["zh", "en"] as const) {
     await fits(page);
     await page.screenshot({ path: `e2e-artifacts/achievements-gallery-${locale}.png`, fullPage: true, animations: "disabled" });
     await page.getByRole("button", { name: t.groups.directors, exact: true }).click();
-    await expect(region.locator('button[id^="badge-"]')).toHaveCount(3);
+    await expect(region.locator('button[id^="badge-"]')).toHaveCount(4);
     await region.locator("#badge-A03").focus();
     await page.keyboard.press("Enter");
     await expect(page).toHaveURL(/badge=A03/);
@@ -96,7 +99,7 @@ for (const locale of ["zh", "en"] as const) {
     await expect(first).toBeFocused();
     await page.goBack();
     await expect(region.locator("#badge-A03")).toBeFocused();
-    await expect(region.locator('button[id^="badge-"]')).toHaveCount(3);
+    await expect(region.locator('button[id^="badge-"]')).toHaveCount(4);
     await region.locator("#badge-A03").click();
     await wall.getByRole("button", { name: new RegExp(t.choose) }).click();
     await region.getByRole("link", { name: /Midnight/ }).click();
@@ -256,7 +259,7 @@ test("historical credit waits for the gallery and appears once without a live to
   await expect(page.getByRole("button", { name: /Emerald/ })).toBeVisible();
   expect(requests).toHaveLength(0);
   await page.getByRole("button", { name: en.Achievements.hall, exact: true }).click();
-  const message = page.getByRole("button", { name: /1 pin from past records/ });
+  const message = page.getByRole("button", { name: /2 pins from past records/ });
   await expect(message).toBeVisible();
   await expect(page.locator("aside[role=status]")).toHaveCount(0);
   await message.click();
@@ -357,7 +360,7 @@ test("automatic personal hall selects one film for two pins and preserves their 
   const region = page.locator("#achievement-hall");
   await expect(region.getByRole("heading", { name: "最后一枚线索" })).toBeVisible();
   await expect(region.locator('button[id^="badge-lib_"]')).toHaveCount(2);
-  await expect(region.locator('button[id^="badge-A"]')).toHaveCount(12);
+  await expect(region.locator('button[id^="badge-A"]')).toHaveCount(20);
   await expect(region.locator('a[id^="film-link-"]').first()).toHaveAttribute("href", "/library/" + ids[5]);
   await expect(region.locator("#film-link-" + ids[5] + " img")).toBeVisible();
   await fits(page);
@@ -423,7 +426,7 @@ test("personal controls confirm local identities, shelve and restore, opt out an
   await manage.click();
   await dialog.getByLabel(labels.enabled).uncheck();
   await expect(region.locator('button[id^="badge-lib_"]')).toHaveCount(0);
-  await expect(region.locator('button[id^="badge-A"]')).toHaveCount(12);
+  await expect(region.locator('button[id^="badge-A"]')).toHaveCount(20);
   await region.getByRole("button", { name: labels.enable }).click();
   await expect(director).toBeVisible();
   await fits(page);
@@ -451,7 +454,7 @@ test("personal suggestions swap a full shelf and cover all five badge designs", 
   await page.screenshot({ path: "e2e-artifacts/library-suggestions.png", animations: "disabled" });
   await adopt.click();
   await expect(dialog).not.toBeVisible();
-  await expect(region.getByRole("heading", { name: /来自意大利的明信片/ })).toBeVisible();
+  await expect(region.getByRole("heading", { name: /罗马午后场/ })).toBeVisible();
   await expect(page).toHaveURL(/badge=lib_[a-f0-9]{32}/);
   await page.setViewportSize({ width: 320, height: 760 });
   await fits(page);
@@ -595,16 +598,16 @@ test("curated Cinema DNA explains preferences and switches recommendations witho
   const region = page.locator("#achievement-hall");
   await page.goto("/zh" + hall);
   await expect(region.getByText(t.curated.preference)).toBeVisible();
-  await expect(region.getByRole("heading", { name: /1980/ })).toBeVisible();
+  await expect(region.getByRole("heading", { name: /录像带之夜/ })).toBeVisible();
   await region.getByText(/你评过 3 部，平均 4.7 星/).click();
   await expect(region.getByText(/依据 Cinema DNA/)).toBeVisible();
   await fits(page);
   await page.screenshot({ path: "e2e-artifacts/v21-dna.png", fullPage: true, animations: "disabled" });
   await region.getByRole("button", { name: t.curated.alternative }).click();
   await expect(region.getByText("片库有 8 部，你看过其中 0 部。")).toBeVisible();
-  await expect(region.getByRole("heading", { name: /加拿大/ })).toBeVisible();
+  await expect(region.getByRole("heading", { name: /北境银幕/ })).toBeVisible();
   await region.getByRole("button", { name: t.curated.back }).click();
-  await expect(region.getByRole("heading", { name: /1980/ })).toBeVisible();
+  await expect(region.getByRole("heading", { name: /录像带之夜/ })).toBeVisible();
   expect((await (await request.get(backend + "/profile/v2/achievements")).json()).tracked).toBeNull();
 });
 
@@ -660,5 +663,64 @@ test("curated film preferences also rank classic candidates before any personal 
   await expect(region.locator('a[id^="film-link-"]').first()).toHaveAttribute("href", "/library/" + ids[1]);
   await region.locator("#featured-badge").click();
   await expect(region.getByText("悬疑 · 你评过 3 部，平均 5.0 星")).toBeVisible();
+  await fits(page);
+});
+
+test("unlocked personal badge supports opt-in milestone advancement and coverage diagnostics", async ({ page, request }) => {
+  const { ids } = await control(request, "library_achievement_fixture");
+  const api = backend + "/profile/v2/achievements";
+  await expect.poll(async () => {
+    const result = await request.get(api);
+    return result.ok() && !(await result.json()).syncing;
+  }).toBe(true);
+  await request.post(api + "/notifications/claim");
+  const t = zh.Achievements;
+  await page.setViewportSize({ width: 1280, height: 940 });
+  await page.goto("/zh" + hall);
+  const region = page.locator("#achievement-hall");
+
+  // Open More themes, verify library coverage banner, and navigate to local directors via banner CTA.
+  await region.getByRole("button", { name: t.libraryPins.more }).click();
+  const dialog = page.getByRole("dialog", { name: t.libraryPins.manage });
+  const coverage = dialog.getByRole("complementary", { name: t.libraryPins.coverageTitle });
+  await expect(coverage).toBeVisible();
+  await coverage.getByRole("button", { name: t.libraryPins.coverageConfirmDirectors }).click();
+  await expect(dialog.getByText("Local Filmmaker")).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  // Unlock the 5-film Mystery badge via its 5th film, equip title, then test advance -> cancel -> re-advance.
+  await request.put(backend + "/films/" + ids[5] + "/profile-state", { data: { watched: true } });
+  await request.post(api + "/notifications/claim");
+  const catalog = await (await request.get(api + "?scope=personal")).json();
+  const mystery = catalog.items.find((b: { kind: string }) => b.kind === "genre");
+  expect(mystery).toBeTruthy();
+  await page.goto("/zh" + hall + "&badge=" + mystery.id);
+  await region.getByRole("button", { name: t.wear }).click();
+  await expect(page.getByRole("link", { name: "银幕侦探", exact: true })).toBeVisible();
+
+  const advance = region.getByRole("button", { name: /开启 8 部进阶/ });
+  await expect(advance).toBeVisible();
+  await advance.click();
+  await expect(region.getByText(/进阶进行中 · 当前 5 \/ 8 部/)).toBeVisible();
+  await expect(page.getByRole("link", { name: "银幕侦探", exact: true })).toBeVisible();
+
+  // Check narrow-screen milestone layout fits without horizontal overflow.
+  await page.setViewportSize({ width: 320, height: 800 });
+  await fits(page);
+
+  // Cancel milestone and confirm offer returns cleanly, then re-advance.
+  await region.getByRole("button", { name: t.libraryPins.milestoneCancel }).click();
+  await expect(advance).toBeVisible();
+  await advance.click();
+  await expect(region.getByText(/进阶进行中 · 当前 5 \/ 8 部/)).toBeVisible();
+
+  // Watch remaining 3 Mystery films to complete Tier II.
+  for (const fid of [ids[4], ids[6], ids[7]]) {
+    await request.put(backend + "/films/" + fid + "/profile-state", { data: { watched: true } });
+  }
+  await page.setViewportSize({ width: 1280, height: 940 });
+  await page.reload();
+  await expect(region.getByText("II 阶").first()).toBeVisible();
+  await expect(region.locator('svg[data-pin="genre"][data-tier="2"]')).toBeVisible();
   await fits(page);
 });

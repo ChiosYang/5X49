@@ -161,7 +161,7 @@ class LibraryHallTests(unittest.TestCase):
         self._settle()
         changed = next(t for t in self._personal() if t["kind"] == "decade")
         self.assertEqual((changed["id"], changed["goal"], changed["candidate_count"]), (b["id"], 5, 10))
-        self.assertEqual(len(self.client.get("/profile/achievements").json()["items"]), 12)
+        self.assertEqual(len(self.client.get("/profile/achievements").json()["items"]), 20)
 
     def test_unmatched_items_count_only_for_classic_recommendations(self):
         self._add([1980] * 8, matched=False)
@@ -276,7 +276,7 @@ class LibraryHallTests(unittest.TestCase):
         self.assertEqual(self.client.get(f"{ROOT}/{key}").json()["label"], "Mystery")
         page = self.client.get(f"{ROOT}/{key}/films?kind=next&limit=3").json()
         self.assertEqual(page["items"][0]["film_id"], films[5])
-        self.assertEqual(page["items"][0]["also_advances"], [eras["id"]])
+        self.assertIn(eras["id"], page["items"][0]["also_advances"])
         self.assertEqual((page["total"], page["next_offset"]), (4, 3))
         self.assertEqual(eras["covered"], ["1990", "2000"])
         page = self.client.get(f"{ROOT}/{eras['id']}/films?kind=next").json()
@@ -420,7 +420,7 @@ class LibraryHallTests(unittest.TestCase):
         self.client.put(f"{ROOT}/{key}/visibility", json={"shelved": True})
         self.assertEqual([b["id"] for b in self.client.get(ROOT + "?scope=personal&status=shelved").json()["items"]], [key])
         self.assertEqual(self.client.get(ROOT + "?scope=personal&status=locked").json()["total"], 1)
-        self.assertEqual(self.client.get(ROOT + "?scope=classic").json()["total"], 12)
+        self.assertEqual(self.client.get(ROOT + "?scope=classic").json()["total"], 20)
         self.assertEqual(self.client.get(ROOT + "?scope=invalid").status_code, 422)
 
     def test_other_profiles_cannot_be_selected_and_backup_restores_original_definition_and_receipts(self):
@@ -623,7 +623,7 @@ class LibraryHallTests(unittest.TestCase):
             viewing_manager.create(movies[0], "2009")
         self.assertIn("A12", self._claim()["unlocked"])
         self.assertEqual(self.client.get(ROOT + "/suggestions").json()["items"], [])
-        self.assertEqual(len(self._catalog()["items"]), 12)
+        self.assertEqual(len(self._catalog()["items"]), 20)
 
     def test_fifteen_director_films_grow_to_thirty_and_shrink_to_eight_without_moving_goalposts(self):
         from app.canonical_models import ExternalIdentity, LibraryItem
@@ -664,3 +664,224 @@ class LibraryHallTests(unittest.TestCase):
         self.assertEqual((shrunk["goal"], shrunk["count"], shrunk["outside"], shrunk["unlocked"]),
                          (10, 10, 2, True))
         self.assertEqual(self.client.get(detail + "/films").json()["total"], 10)
+
+    def test_opt_in_milestone_advances_preserves_base_goal_title_and_slots(self):
+        from app.canonical_models import ExternalIdentity, LibraryAchievement, LibraryAchievementMilestone
+
+        movies = self._add([1994] * 12)
+        with Session(self.engine) as s:
+            for i, fid in enumerate(movies):
+                self._add_credit(s, fid, self.director, "Directing", "Director", f"{i:02x}")
+            s.add(ExternalIdentity(
+                id="identity_" + "8" * 32, entity_id=self.director,
+                provider="tmdb.person", external_id="47325", provenance_kind="nfo",
+            ))
+            s.commit()
+        self._settle()
+        [pin] = [b for b in self._personal() if b["kind"] == "director"]
+        self.assertEqual((pin["initial_size"], pin["goal"]), (12, 8))
+        # Cannot opt into milestone before base goal is unlocked.
+        self.assertEqual(self.client.put(f"{ROOT}/{pin['id']}/milestone", json={"action": "advance"}).status_code, 409)
+
+        # Unlock base goal (8 films) and equip the pin.
+        for fid in movies[:8]:
+            self._manual(fid, True)
+        self._claim(True)
+        self.assertEqual(self.client.put(ROOT + "/preferences", json={"equipped": pin["id"]}).status_code, 200)
+
+        unlocked = self.client.get(f"{ROOT}/{pin['id']}").json()
+        self.assertTrue(unlocked["unlocked"])
+        self.assertEqual(unlocked["milestone"]["level"], 1)
+        self.assertEqual(unlocked["milestone"]["next_goal"], 10)
+        self.assertTrue(unlocked["milestone"]["can_advance"])
+
+        # Advance to 10-film tier; base goal, unlock status, and equipped title all stay intact.
+        adv = self.client.put(f"{ROOT}/{pin['id']}/milestone", json={"action": "advance"})
+        self.assertEqual(adv.status_code, 200, adv.text)
+        self.assertEqual(adv.json()["milestone"]["active_goal"], 10)
+        after = self.client.get(f"{ROOT}/{pin['id']}").json()
+        self.assertEqual(after["goal"], 8)
+        self.assertTrue(after["unlocked"])
+        self.assertEqual(self._catalog()["equipped"], pin["id"])
+
+        # Cancel and re-advance works cleanly.
+        self.assertEqual(self.client.put(f"{ROOT}/{pin['id']}/milestone", json={"action": "cancel"}).json()["milestone"]["active_goal"], None)
+        self.assertEqual(self.client.put(f"{ROOT}/{pin['id']}/milestone", json={"action": "advance"}).json()["milestone"]["active_goal"], 10)
+
+        # Watching films 9 and 10 completes the milestone live and claims one notification.
+        self._manual(movies[8], True)
+        self.assertNotIn(pin["id"], self._claim(False)["unlocked"])
+        self._manual(movies[9], True)
+        self.assertIn(pin["id"], self._claim(False)["unlocked"])
+
+        tier2 = self.client.get(f"{ROOT}/{pin['id']}").json()
+        self.assertEqual(tier2["goal"], 8)
+        self.assertEqual(tier2["milestone"]["level"], 2)
+        self.assertEqual(tier2["milestone"]["achieved_goals"], [10])
+        self.assertIsNone(tier2["milestone"]["active_goal"])
+
+        # Undoing film 10 drops milestone tier back to 1 without revoking base unlock or title.
+        self._manual(movies[9], False)
+        reverted = self.client.get(f"{ROOT}/{pin['id']}").json()
+        self.assertTrue(reverted["unlocked"])
+        self.assertEqual(reverted["milestone"]["level"], 1)
+        self.assertEqual(self._catalog()["equipped"], pin["id"])
+        with Session(self.engine) as s:
+            self.assertEqual(s.get(LibraryAchievement, pin["id"]).goal, 8)
+            self.assertIsNotNone(s.get(LibraryAchievementMilestone, pin["id"]))
+
+    def test_catalog_coverage_reports_anonymous_metadata_and_director_gaps(self):
+        import json
+        from app.canonical_models import IdentityReview, LibraryItem
+
+        movies = self._director_films()  # 3 matched films with unconfirmed local director, no year/country/genre
+        with Session(self.engine) as s:
+            item = s.exec(select(LibraryItem).where(LibraryItem.film_id == movies[0])).one()
+            s.add(IdentityReview(
+                film_id=movies[0],
+                library_item_id=item.id,
+                source_instance_id="local",
+                source_ref="private-file-path-canary",
+                reason_code="identity_conflict",
+                candidate_hash="a" * 64,
+                review_key="b" * 64,
+                status="open",
+            ))
+            s.commit()
+        self._settle()
+        hall = self._catalog()
+        cov = hall["coverage"]
+        self.assertEqual(cov["unverified_directors"], 1)
+        self.assertEqual(cov["open_identity_reviews"], 1)
+        self.assertGreaterEqual(cov["missing_country"], 3)
+        self.assertGreaterEqual(cov["missing_genre"], 3)
+        self.assertNotIn("private-file-path-canary", json.dumps(hall))
+
+    def test_revoked_higher_milestone_does_not_emit_false_notification(self):
+        from app.canonical_models import ExternalIdentity
+
+        movies = self._add([1994] * 8)
+        with Session(self.engine) as s:
+            for i, fid in enumerate(movies):
+                self._add_credit(s, fid, self.director, "Directing", "Director", f"{i:02x}")
+            s.add(ExternalIdentity(
+                id="identity_" + "9" * 32, entity_id=self.director,
+                provider="tmdb.person", external_id="47325", provenance_kind="nfo",
+            ))
+            s.commit()
+        self._settle()
+        [pin] = [b for b in self._personal() if b["kind"] == "director"]
+        self.assertEqual(pin["goal"], 5)
+
+        more = self._add([1994] * 4, "More")
+        with Session(self.engine) as s:
+            for i, fid in enumerate(more, 8):
+                self._add_credit(s, fid, self.director, "Directing", "Director", f"{i:02x}")
+            s.commit()
+        self._settle()
+        all_movies = [*movies, *more]
+
+        # Unlock base (5), advance and complete tier 2 (8), claim notification.
+        for fid in all_movies[:5]:
+            self._manual(fid, True)
+        self._claim(True)
+        self.assertEqual(self.client.put(f"{ROOT}/{pin['id']}/milestone", json={"action": "advance"}).status_code, 200)
+        for fid in all_movies[5:8]:
+            self._manual(fid, True)
+        self.assertIn(pin["id"], self._claim(False)["unlocked"])
+
+        # Advance to tier 3 (10), watch 9th and 10th, then immediately delete 10th viewing BEFORE claiming.
+        self.assertEqual(self.client.put(f"{ROOT}/{pin['id']}/milestone", json={"action": "advance"}).status_code, 200)
+        self._manual(all_movies[8], True)
+        v10 = viewing_manager.create(all_movies[9], "2026-01-10")
+        viewing_manager.delete(v10["id"], revision=v10["revision"])
+
+        # Claim must NOT emit a false unlock notification for tier 3 even though tier 2 (8) is still met.
+        self.assertNotIn(pin["id"], self._claim(False)["unlocked"])
+        detail = self.client.get(f"{ROOT}/{pin['id']}").json()
+        self.assertEqual(detail["milestone"]["level"], 2)
+        self.assertEqual(detail["milestone"]["achieved_goals"], [8])
+
+    def test_merged_director_preserves_milestone_completion_and_claim(self):
+        from app.canonical_models import ExternalIdentity, GraphEntity, Person
+
+        second_dir = "person_" + "c" * 32
+        initial = self._add([1994] * 6)
+        with Session(self.engine) as s:
+            s.add(GraphEntity(id=second_dir, entity_type="person"))
+            s.flush()
+            s.add(Person(
+                id=second_dir, canonical_name="Alt Director", normalized_name="alt director",
+                resolution_status="verified",
+            ))
+            s.flush()
+            s.add(ExternalIdentity(
+                id="identity_" + "a" * 32, entity_id=self.director,
+                provider="tmdb.person", external_id="47325", provenance_kind="nfo",
+            ))
+            s.add(ExternalIdentity(
+                id="identity_" + "b" * 32, entity_id=second_dir,
+                provider="tmdb.person", external_id="47326", provenance_kind="nfo",
+            ))
+            for i, fid in enumerate(initial[:3]):
+                self._add_credit(s, fid, self.director, "Directing", "Director", f"m{i}")
+            for i, fid in enumerate(initial[3:], 3):
+                self._add_credit(s, fid, second_dir, "Directing", "Director", f"n{i}")
+            s.commit()
+        self._settle()
+        pins = [b for b in self._personal() if b["kind"] == "director"]
+        self.assertEqual(len(pins), 2)
+        loser = next(b for b in pins if b["label"] == "Alt Director")
+        winner = next(b for b in pins if b["id"] != loser["id"])
+        self.assertEqual((winner["goal"], loser["goal"]), (3, 3))
+
+        # Add 5 more films for second_dir so loser can advance to 5 and then 8.
+        more = self._add([1995] * 5, "AltMore")
+        with Session(self.engine) as s:
+            for i, fid in enumerate(more, 6):
+                self._add_credit(s, fid, second_dir, "Directing", "Director", f"p{i}")
+            s.commit()
+        self._settle()
+
+        # Unlock winner first (3 films) so winner stays canonical; unlock loser (3 films), complete tier 5,
+        # then opt loser into tier 8 (watching 1 co-watched overlap makes post-merge watched = 7, 1 shy of 8).
+        for fid in initial[:3]:
+            self._manual(fid, True)
+        self._claim(True)
+        for fid in initial[3:]:
+            self._manual(fid, True)
+        self._claim(True)
+        self.assertEqual(self.client.put(f"{ROOT}/{loser['id']}/milestone", json={"action": "advance"}).status_code, 200)
+        self._manual(more[0], True)
+        self._manual(more[1], True)
+        self._claim(True)
+        self.assertEqual(self.client.put(f"{ROOT}/{loser['id']}/milestone", json={"action": "advance"}).status_code, 200)
+        # Undo 1 film from winner so post-merge total watched is 2 + 5 = 7 (1 shy of loser's active_goal=8).
+        self._manual(initial[2], False)
+
+        # Merge second_dir into self.director: winner stays canonical, loser becomes an alias.
+        from app.canonical_models import Credit
+        from app.contracts.structured_metadata import credit_semantic_key
+
+        with Session(self.engine) as s:
+            alt = s.get(Person, second_dir)
+            alt.lifecycle_status = "merged"
+            alt.merged_into_id = self.director
+            s.add(alt)
+            for credit in s.exec(select(Credit).where(Credit.person_id == second_dir)):
+                credit.person_id = self.director
+                credit.semantic_key = credit_semantic_key(credit.film_id, self.director, credit.department, credit.job)
+            s.commit()
+        self._settle()
+
+        # Canonical pin surfaces loser's achieved tier 5 AND active_goal 8.
+        before_eighth = self.client.get(f"{ROOT}/{winner['id']}").json()
+        self.assertEqual(before_eighth["milestone"]["level"], 2)
+        self.assertEqual(before_eighth["milestone"]["active_goal"], 8)
+
+        # Watching the 8th combined film completes loser's active milestone live and claims under winner's ID.
+        self._manual(more[2], True)
+        self.assertIn(winner["id"], self._claim(False)["unlocked"])
+        merged_detail = self.client.get(f"{ROOT}/{winner['id']}").json()
+        self.assertEqual(merged_detail["milestone"]["level"], 3)
+        self.assertEqual(merged_detail["milestone"]["achieved_goals"], [5, 8])

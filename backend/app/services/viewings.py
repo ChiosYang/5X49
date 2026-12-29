@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from uuid import uuid4
 
 from sqlalchemy import case, func
@@ -72,6 +72,10 @@ def normalize_watched_at(value: str | None) -> tuple[str | None, str]:
         raise ViewingDateError("watched_at timestamp must be RFC 3339") from exc
     if parsed.tzinfo is None or parsed.utcoffset() is None:
         raise ViewingDateError("watched_at timestamp must include a timezone")
+    try:
+        parsed.astimezone(timezone.utc)
+    except OverflowError as exc:
+        raise ViewingDateError("watched_at timestamp is out of UTC range") from exc
     return parsed.isoformat(), "timestamp"
 
 
@@ -208,6 +212,14 @@ class ViewingManager:
             self._check_revision(viewing, revision)
             changed = [field for field, value in changes.items() if getattr(viewing, field) != value]
             if changed:
+                had_notes = bool(viewing.notes and viewing.notes.strip())
+                new_notes = changes["notes"] if "notes" in changes else viewing.notes
+                notes_added = ("notes" in changed) and (not had_notes) and bool(new_notes and new_notes.strip())
+                watched_at_changed = "watched_at" in changed
+                pre_gap = True
+                if viewing.review_status == "confirmed" and watched_at_changed:
+                    from app.services.achievement_facts import long_gap_viewings
+                    pre_gap = viewing.film_id in long_gap_viewings(session, profile_id, film_id=viewing.film_id)[0]
                 # Event history records field names, never a second copy of personal review text.
                 for field, value in changes.items():
                     setattr(viewing, field, value)
@@ -215,6 +227,14 @@ class ViewingManager:
                 session.add(viewing)
                 event_store.append_in_session(session, "ViewingUpdated", "viewing", viewing.id,
                     {"changed_fields": changed}, actor_type="user")
+                if viewing.review_status == "confirmed":
+                    edit_badges = set()
+                    if notes_added:
+                        edit_badges.add("A17")
+                    if watched_at_changed and not pre_gap:
+                        edit_badges.add("A18")
+                    if edit_badges:
+                        session.info["achievement_viewing"] = (viewing.film_id, viewing.id, frozenset(edit_badges))
             self._remember(session, profile_id, idempotency_key, request_hash, viewing)
             session.commit()
             session.refresh(viewing)

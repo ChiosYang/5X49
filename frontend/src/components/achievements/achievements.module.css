@@ -346,6 +346,28 @@
 .theme > p, .reason p { font-size: 14px; color: var(--quiet); line-height: 1.75; }
 .theme .titleRow { margin-top: 8px; align-items: start; }
 .themeActions, .automatic { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 20px; }
+.milestone, .coverage {
+  margin: 14px 0;
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: #ffffff07;
+  border: 1px solid var(--edge);
+}
+.milestone h3 { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 600; color: var(--label); }
+.milestone p, .coverage p { font-size: 13px; color: var(--quiet); line-height: 1.65; margin: 4px 0 0; }
+.coverage strong { color: var(--copy); font-weight: 500; margin-right: 6px; }
+.coverage .themeActions { margin-top: 4px; }
+.tierTag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #ffffff12;
+  color: var(--copy);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .06em;
+}
 .reason { flex: 1 1 240px; min-width: 0; max-width: 600px; }
 .reason summary { cursor: pointer; color: var(--copy); font-size: 14px; padding: 12px 0; }
 .also { display: block; color: var(--quiet); font-size: 12px; line-height: 1.5; margin-top: 4px; text-wrap: balance; }

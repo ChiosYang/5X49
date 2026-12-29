@@ -633,16 +633,16 @@ Settings/密钥、Job/Workflow/Event、Read Model 或模型原始内容。v1 没
 
 ## 影迷成就 V1
 
-- `GET /profile/achievements`、`GET /profile/achievements/{badge_id}` 和 `GET /profile/achievements/{badge_id}/films?kind=earned|next` 查询 A01–A12、当前进度和影片。使用 limit、offset 分页，地域成就支持 country。隐藏项遵守服务端可见范围，503 不代表零进度。
+- `GET /profile/achievements`、`GET /profile/achievements/{badge_id}` 和 `GET /profile/achievements/{badge_id}/films?kind=earned|next` 查询 A01–A20、当前进度和影片。使用 limit、offset 分页，地域成就（A06–A09、A16）支持 country。A19 返回直接可见的电影间谱系关系 `path`。隐藏项 A12 遵守服务端可见范围，503 不代表零进度。
 - `GET /profile/achievement-directors` 可查本地导演。经用户选择后用 `PUT /profile/achievement-directors/{badge_id}` 确认 A03–A05 的 person_id。用 `PUT /profile/achievement-preferences` 修改 equipped 或 notifications。
 - `POST /profile/achievement-notifications/claim` 会消费通知。展馆外使用 `include_history=false` 保留历史汇总。只有主动查路成功时才用 `POST /profile/achievement-paths` 提交真实 nodes 和 edges ID。只读查询不要调用这两项。详见 [API 契约](../../docs/api.md#cinephile-achievements)。
 
 ## 片库专属成就 V2
 
-- `GET /profile/v2/achievements` 统一查询经典和专属徽章。接收 `scope`、`status`、`limit` 和 `offset`。沿用返回的 ID 打开 `/{key}` 或 `/{key}/films`。跨年代已看片单可按 `decade` 筛选。
-- 同前缀的 `GET /suggestions` 和 `GET /directors` 可预览候选。只在用户明确选择后提交 `POST /suggestions/{suggestion}/adopt`（原 revision 和可选 replace）、`PUT /directors/{person_id}`、`PUT /{key}/visibility` 或 `PUT /preferences`。
-- V2.1 的 `GET /screenings` 查询系列和选映，`GET /screenings/films?q=...` 搜索可选影片。用户选定三部后才用 `POST /screenings` 提交 film_ids、目录 revision 及可选 replace。系列按清单，组合按单片交集，5X49 须同时看部数和年代，以 unlocked 为准。推荐理由见 recommendation，低覆盖选项见 alternative。
-- 专属成就在后台自动生成。只读场景不要调用会消费两类通知的 `POST /notifications/claim`。参数及兼容边界见 [V2 API 契约](../../docs/api.md#library-achievements-v2)。
+- `GET /profile/v2/achievements` 统一查询经典（A01–A20）和专属徽章，并返回匿名片库覆盖计数 `coverage`。接收 `scope`、`status`、`limit` 和 `offset`。沿用返回的 ID 打开 `/{key}` 或 `/{key}/films`。跨年代已看片单可按 `decade` 筛选。
+- 同前缀的 `GET /suggestions` 和 `GET /directors` 可预览候选。只在用户明确选择后提交 `POST /suggestions/{suggestion}/adopt`（原 revision 和可选 replace）、`PUT /directors/{person_id}`、`PUT /{key}/visibility`、`PUT /{key}/milestone`（`{"action":"advance"|"cancel"}`，为已达标专属徽章开启或暂缓进阶里程碑，不修改原锁定目标或占用进行中名额）或 `PUT /preferences`。
+- V2.1/V2.3 的 `GET /screenings` 查询离线核验 JSON 目录中的系列和选映，`GET /screenings/films?q=...` 搜索可选影片。用户选定三部后才用 `POST /screenings` 提交 film_ids、目录 revision 及可选 replace。系列按清单，组合按单片交集，5X49 须同时看部数和年代，以 unlocked 为准。推荐理由见 recommendation，低覆盖选项见 alternative。
+- 专属成就在后台自动生成。只读场景不要调用会消费两类通知（含进阶达标通知）的 `POST /notifications/claim`。参数及兼容边界见 [V2 API 契约](../../docs/api.md#library-achievements-v2)。
 
 ## Cinema DNA
 

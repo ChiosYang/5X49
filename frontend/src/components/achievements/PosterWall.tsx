@@ -186,7 +186,8 @@ export default function PosterWall({ badge, query, navigate, catalog }: Pick<Hal
   const taste = useTasteText();
   const choosing = query.show === "next";
   const byDecade = badge.kind === "eras" || badge.kind === "signature";
-  const gap = !badge.unlocked && !!badge.candidate_count;
+  const advancing = Boolean(badge.milestone?.active_goal && !badge.milestone.waiting);
+  const gap = (!badge.unlocked || advancing) && !!badge.candidate_count;
   const limit = query.show === "summary" ? (gap ? 4 : 5) : choosing ? 3 : 20;
   const { data, error, mutate } = useSWR<BadgePage>(
     API.achievementFilms(badge.id, choosing ? "next" : "earned", limit, query.offset, query.country,
@@ -201,16 +202,25 @@ export default function PosterWall({ badge, query, navigate, catalog }: Pick<Hal
   const slot = gap && query.show === "summary";
   const { films: missing, eras } = progressGap(badge);
   const left = eras ? (missing ? t("curated.eraAndFilms", { films: missing, eras }) : t("curated.eraOnly", { count: eras }))
-    : t(badge.kind === "eras" ? "libraryPins.remainingEras" : badge.id === "A06" ? "countriesLeft" : "remaining", { count: missing });
+    : advancing && badge.milestone?.active_goal
+      ? t(badge.kind === "eras" ? "libraryPins.milestoneRemainingEras" : "libraryPins.milestoneRemaining", {
+        count: missing, goal: badge.milestone.active_goal,
+      })
+    : badge.id === "A19" ? t("echoRemaining")
+    : t(badge.kind === "eras" ? "libraryPins.remainingEras"
+      : badge.id === "A06" || badge.id === "A16" ? "countriesLeft"
+      : badge.id === "A17" ? "reviewsLeft"
+      : badge.id === "A18" ? "rewatchGapLeft"
+      : "remaining", { count: missing });
   const toDetail = () => navigate({ show: "summary", offset: 0 });
   const browse = badge.director ? collectionHref({ kind: "director", key: badge.director.id }) : "/explore";
   return (
     <section className={styles.wall} aria-label={t(choosing ? "choose" : "watched")}>
       <div className={styles.titleRow}>
-        <h3>{t(choosing ? "choose" : badge.id === "A12" ? "rewatch" : "watched")}
+        <h3>{t(choosing ? "choose" : badge.id === "A12" || badge.id === "A18" ? "rewatch" : "watched")}
           {byDecade && query.decade && " · " + formatExploreFacetLabel("decade", query.decade, query.decade, locale)}</h3>
         {query.show !== "summary" ? <button onClick={toDetail} className={`focus-ring ${styles.textButton}`}>{t("detail")}</button>
-          : <span className={styles.hint}>{badge.unlocked ? t("watchOrder") : left}</span>}
+          : <span className={styles.hint}>{badge.unlocked && !advancing ? t("watchOrder") : left}</span>}
       </div>
       {choosing && !!eras && <p className={styles.hint}>{left}</p>}
       {!choosing && (query.country || Object.keys(data.regions).length > 1) && (

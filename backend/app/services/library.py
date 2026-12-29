@@ -813,7 +813,8 @@ class LibraryManager:
 
     def clear_all_data(self) -> dict[str, int]:
         from app.canonical_models import (
-            AchievementAward, AchievementPreference, LibraryAchievement, LibraryAchievementState,
+            AchievementAward, AchievementPreference, AchievementRoster,
+            LibraryAchievement, LibraryAchievementMilestone, LibraryAchievementState,
         )
         from app.services.library_achievements import forget_library_index
         from app.services.projections import projection_coordinator
@@ -828,6 +829,8 @@ class LibraryManager:
             }
             session.exec(delete(AchievementAward))
             session.exec(delete(AchievementPreference))
+            session.exec(delete(AchievementRoster))
+            session.exec(delete(LibraryAchievementMilestone))
             session.exec(delete(LibraryAchievement))
             session.exec(delete(LibraryAchievementState))
             session.exec(delete(OperationSnapshot))

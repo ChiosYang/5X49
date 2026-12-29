@@ -1,0 +1,439 @@
+{
+  "schema_version": 1,
+  "rosters": [
+    {
+      "key": "series/godfather",
+      "zh": "教父三部曲",
+      "en": "The Godfather Trilogy",
+      "version": 1,
+      "source": "Paramount Pictures",
+      "source_url": "https://www.paramountmovies.com/collections/the-godfather-trilogy",
+      "reviewed_on": "2026-12-16",
+      "members": [
+        { "zh": "教父", "en": "The Godfather", "year": 1972, "tmdb": 238, "imdb": "tt0068646" },
+        { "zh": "教父2", "en": "The Godfather Part II", "year": 1974, "tmdb": 240, "imdb": "tt0071562" },
+        { "zh": "教父3", "en": "The Godfather Part III", "year": 1990, "tmdb": 242, "imdb": "tt0099674" }
+      ]
+    },
+    {
+      "key": "series/infernal",
+      "zh": "无间道三部曲",
+      "en": "Infernal Affairs Trilogy",
+      "version": 1,
+      "source": "Criterion",
+      "source_url": "https://www.criterion.com/boxsets/6276-the-infernal-affairs-trilogy",
+      "reviewed_on": "2026-12-16",
+      "members": [
+        { "zh": "无间道", "en": "Infernal Affairs", "year": 2002, "tmdb": 10775, "imdb": "tt0338564" },
+        { "zh": "无间道Ⅱ", "en": "Infernal Affairs II", "year": 2003, "tmdb": 11647, "imdb": "tt0369060" },
+        { "zh": "无间道Ⅲ：终极无间", "en": "Infernal Affairs III", "year": 2003, "tmdb": 14310, "imdb": "tt0374339" }
+      ]
+    },
+    {
+      "key": "series/rings",
+      "zh": "指环王三部曲",
+      "en": "The Lord of the Rings Trilogy",
+      "version": 1,
+      "source": "Fathom Entertainment",
+      "source_url": "https://www.fathomentertainment.com/series/the-lord-of-the-rings-trilogy/",
+      "reviewed_on": "2026-12-16",
+      "members": [
+        { "zh": "指环王1：护戒使者", "en": "The Lord of the Rings: The Fellowship of the Ring", "year": 2001, "tmdb": 120, "imdb": "tt0120737" },
+        { "zh": "指环王2：双塔奇兵", "en": "The Lord of the Rings: The Two Towers", "year": 2002, "tmdb": 121, "imdb": "tt0167261" },
+        { "zh": "指环王3：王者无敌", "en": "The Lord of the Rings: The Return of the King", "year": 2003, "tmdb": 122, "imdb": "tt0167260" }
+      ]
+    },
+    {
+      "key": "series/future",
+      "zh": "回到未来三部曲",
+      "en": "Back to the Future Trilogy",
+      "version": 1,
+      "source": "Universal Pictures",
+      "source_url": "https://www.universalpicturesathome.com/movies/back-to-the-future-trilogy",
+      "reviewed_on": "2026-12-16",
+      "members": [
+        { "zh": "回到未来", "en": "Back to the Future", "year": 1985, "tmdb": 105, "imdb": "tt0088763" },
+        { "zh": "回到未来2", "en": "Back to the Future Part II", "year": 1989, "tmdb": 165, "imdb": "tt0096874" },
+        { "zh": "回到未来3", "en": "Back to the Future Part III", "year": 1990, "tmdb": 196, "imdb": "tt0099088" }
+      ]
+    },
+    {
+      "key": "series/before",
+      "zh": "爱在三部曲",
+      "en": "The Before Trilogy",
+      "version": 1,
+      "source": "Criterion",
+      "source_url": "https://www.criterion.com/boxsets/1237-the-before-trilogy",
+      "reviewed_on": "2026-12-16",
+      "members": [
+        { "zh": "爱在黎明破晓前", "en": "Before Sunrise", "year": 1995, "tmdb": 76, "imdb": "tt0112471" },
+        { "zh": "爱在日落黄昏时", "en": "Before Sunset", "year": 2004, "tmdb": 80, "imdb": "tt0381681" },
+        { "zh": "爱在午夜降临前", "en": "Before Midnight", "year": 2013, "tmdb": 132344, "imdb": "tt2209418" }
+      ]
+    },
+    {
+      "key": "series/colors",
+      "zh": "蓝白红三部曲",
+      "en": "Three Colors Trilogy",
+      "version": 1,
+      "source": "Criterion",
+      "source_url": "https://www.criterion.com/boxsets/844-three-colors",
+      "reviewed_on": "2026-12-16",
+      "members": [
+        { "zh": "蓝白红三部曲之蓝", "en": "Three Colours: Blue", "year": 1993, "tmdb": 108, "imdb": "tt0108394" },
+        { "zh": "蓝白红三部曲之白", "en": "Three Colours: White", "year": 1994, "tmdb": 109, "imdb": "tt0111507" },
+        { "zh": "蓝白红三部曲之红", "en": "Three Colours: Red", "year": 1994, "tmdb": 110, "imdb": "tt0111495" }
+      ]
+    },
+    {
+      "key": "showcase/wave",
+      "zh": "法国新浪潮 · 三种目光",
+      "en": "French New Wave · Three Voices",
+      "version": 1,
+      "source": "Criterion",
+      "source_url": "https://www.criterion.com/shop/collection/4-french-new-wave/list",
+      "reviewed_on": "2026-12-16",
+      "members": [
+        { "zh": "四百击", "en": "The 400 Blows", "year": 1959, "tmdb": 147, "imdb": "tt0053198" },
+        { "zh": "精疲力尽", "en": "Breathless", "year": 1960, "tmdb": 269, "imdb": "tt0053472" },
+        { "zh": "五至七时的克莱奥", "en": "Cléo from 5 to 7", "year": 1962, "tmdb": 499, "imdb": "tt0055852" }
+      ]
+    },
+    {
+      "key": "series/dark-knight",
+      "zh": "黑暗骑士三部曲",
+      "en": "The Dark Knight Trilogy",
+      "version": 1,
+      "source": "Wikidata",
+      "source_url": "https://www.wikidata.org/wiki/Q12859908",
+      "reviewed_on": "2026-12-29",
+      "members": [
+        { "zh": "蝙蝠侠：侠影之谜", "en": "Batman Begins", "year": 2005, "tmdb": 272, "imdb": "tt0372784" },
+        { "zh": "蝙蝠侠：黑暗骑士", "en": "The Dark Knight", "year": 2008, "tmdb": 155, "imdb": "tt0468569" },
+        { "zh": "蝙蝠侠：黑暗骑士崛起", "en": "The Dark Knight Rises", "year": 2012, "tmdb": 49026, "imdb": "tt1345836" }
+      ]
+    },
+    {
+      "key": "series/matrix",
+      "zh": "黑客帝国三部曲",
+      "en": "The Matrix Trilogy (1999–2003)",
+      "version": 1,
+      "source": "Warner Bros.",
+      "source_url": "https://www.warnerbros.com/movies/matrix-trilogy",
+      "reviewed_on": "2026-12-29",
+      "members": [
+        { "zh": "黑客帝国", "en": "The Matrix", "year": 1999, "tmdb": 603, "imdb": "tt0133093" },
+        { "zh": "黑客帝国2：重装上阵", "en": "The Matrix Reloaded", "year": 2003, "tmdb": 604, "imdb": "tt0234215" },
+        { "zh": "黑客帝国3：矩阵革命", "en": "The Matrix Revolutions", "year": 2003, "tmdb": 605, "imdb": "tt0242653" }
+      ]
+    },
+    {
+      "key": "series/dollars",
+      "zh": "镖客三部曲",
+      "en": "The Dollars Trilogy",
+      "version": 1,
+      "source": "Wikidata",
+      "source_url": "https://www.wikidata.org/wiki/Q370180",
+      "reviewed_on": "2026-12-29",
+      "members": [
+        { "zh": "荒野大镖客", "en": "A Fistful of Dollars", "year": 1964, "tmdb": 391, "imdb": "tt0058461" },
+        { "zh": "黄昏双镖客", "en": "For a Few Dollars More", "year": 1965, "tmdb": 938, "imdb": "tt0059578" },
+        { "zh": "黄金三镖客", "en": "The Good, the Bad and the Ugly", "year": 1966, "tmdb": 429, "imdb": "tt0060196" }
+      ]
+    },
+    {
+      "key": "series/vengeance",
+      "zh": "复仇三部曲",
+      "en": "The Vengeance Trilogy",
+      "version": 1,
+      "source": "Wikidata",
+      "source_url": "https://www.wikidata.org/wiki/Q483605",
+      "reviewed_on": "2026-12-29",
+      "members": [
+        { "zh": "我要复仇", "en": "Sympathy for Mr. Vengeance", "year": 2002, "tmdb": 4689, "imdb": "tt0310775" },
+        { "zh": "老男孩", "en": "Oldboy", "year": 2003, "tmdb": 670, "imdb": "tt0364569" },
+        { "zh": "亲切的金子", "en": "Lady Vengeance", "year": 2005, "tmdb": 4550, "imdb": "tt0451094" }
+      ]
+    },
+    {
+      "key": "series/cornetto",
+      "zh": "血与冰淇淋三部曲",
+      "en": "Three Flavours Cornetto Trilogy",
+      "version": 1,
+      "source": "Wikidata",
+      "source_url": "https://www.wikidata.org/wiki/Q169604",
+      "reviewed_on": "2026-12-29",
+      "members": [
+        { "zh": "僵尸肖恩", "en": "Shaun of the Dead", "year": 2004, "tmdb": 747, "imdb": "tt0365748" },
+        { "zh": "热血警探", "en": "Hot Fuzz", "year": 2007, "tmdb": 4638, "imdb": "tt0425112" },
+        { "zh": "世界尽头", "en": "The World's End", "year": 2013, "tmdb": 107985, "imdb": "tt1213663" }
+      ]
+    },
+    {
+      "key": "series/apu",
+      "zh": "阿普三部曲",
+      "en": "The Apu Trilogy",
+      "version": 1,
+      "source": "Criterion / Wikidata",
+      "source_url": "https://www.wikidata.org/wiki/Q622284",
+      "reviewed_on": "2026-12-29",
+      "members": [
+        { "zh": "大地之歌", "en": "Pather Panchali", "year": 1955, "tmdb": 5801, "imdb": "tt0048473" },
+        { "zh": "大河之歌", "en": "Aparajito", "year": 1956, "tmdb": 897, "imdb": "tt0048956" },
+        { "zh": "大树之歌", "en": "Apur Sansar", "year": 1959, "tmdb": 896, "imdb": "tt0052572" }
+      ]
+    },
+    {
+      "key": "series/father-knows-best",
+      "zh": "父亲三部曲",
+      "en": "Father Knows Best Trilogy",
+      "version": 1,
+      "source": "Wikidata",
+      "source_url": "https://www.wikidata.org/wiki/Q96095963",
+      "reviewed_on": "2026-12-29",
+      "members": [
+        { "zh": "推手", "en": "Pushing Hands", "year": 1991, "tmdb": 25296, "imdb": "tt0105652" },
+        { "zh": "喜宴", "en": "The Wedding Banquet", "year": 1993, "tmdb": 9261, "imdb": "tt0107156" },
+        { "zh": "饮食男女", "en": "Eat Drink Man Woman", "year": 1994, "tmdb": 10451, "imdb": "tt0111797" }
+      ]
+    },
+    {
+      "key": "series/koker",
+      "zh": "科克尔三部曲",
+      "en": "The Koker Trilogy",
+      "version": 1,
+      "source": "Criterion / Wikidata",
+      "source_url": "https://www.wikidata.org/wiki/Q3539204",
+      "reviewed_on": "2026-12-29",
+      "members": [
+        { "zh": "何处是我朋友的家", "en": "Where Is the Friend's House?", "year": 1987, "tmdb": 49964, "imdb": "tt0093342" },
+        { "zh": "生生长流", "en": "And Life Goes On", "year": 1992, "tmdb": 83761, "imdb": "tt0105888" },
+        { "zh": "橄榄树下的情人", "en": "Through the Olive Trees", "year": 1994, "tmdb": 47104, "imdb": "tt0111845" }
+      ]
+    },
+    {
+      "key": "series/star-wars-original",
+      "zh": "星球大战正传三部曲",
+      "en": "Star Wars Original Trilogy",
+      "version": 1,
+      "source": "Lucasfilm",
+      "source_url": "https://www.starwars.com/films",
+      "reviewed_on": "2026-12-29",
+      "members": [
+        { "zh": "星球大战：新希望", "en": "Star Wars", "year": 1977, "tmdb": 11, "imdb": "tt0076759" },
+        { "zh": "星球大战：帝国反击战", "en": "The Empire Strikes Back", "year": 1980, "tmdb": 1891, "imdb": "tt0080684" },
+        { "zh": "星球大战：绝地归来", "en": "Return of the Jedi", "year": 1983, "tmdb": 1892, "imdb": "tt0086190" }
+      ]
+    },
+    {
+      "key": "series/toy-story-original",
+      "zh": "玩具总动员三部曲",
+      "en": "Toy Story Trilogy (1995–2010)",
+      "version": 1,
+      "source": "Pixar / Wikidata",
+      "source_url": "https://www.wikidata.org/wiki/Q2316015",
+      "reviewed_on": "2026-12-29",
+      "members": [
+        { "zh": "玩具总动员", "en": "Toy Story", "year": 1995, "tmdb": 862, "imdb": "tt0114709" },
+        { "zh": "玩具总动员2", "en": "Toy Story 2", "year": 1999, "tmdb": 863, "imdb": "tt0120363" },
+        { "zh": "玩具总动员3", "en": "Toy Story 3", "year": 2010, "tmdb": 10193, "imdb": "tt0435761" }
+      ]
+    },
+    {
+      "key": "series/indiana-jones-original",
+      "zh": "夺宝奇兵三部曲",
+      "en": "Indiana Jones Original Trilogy",
+      "version": 1,
+      "source": "Paramount / Wikidata",
+      "source_url": "https://www.wikidata.org/wiki/Q98018448",
+      "reviewed_on": "2026-12-29",
+      "members": [
+        { "zh": "夺宝奇兵", "en": "Raiders of the Lost Ark", "year": 1981, "tmdb": 85, "imdb": "tt0082971" },
+        { "zh": "夺宝奇兵2：魔宫传奇", "en": "Indiana Jones and the Temple of Doom", "year": 1984, "tmdb": 87, "imdb": "tt0087469" },
+        { "zh": "夺宝奇兵3：圣战奇兵", "en": "Indiana Jones and the Last Crusade", "year": 1989, "tmdb": 89, "imdb": "tt0097576" }
+      ]
+    },
+    {
+      "key": "series/bourne-original",
+      "zh": "谍影重重三部曲",
+      "en": "The Bourne Trilogy (2002–2007)",
+      "version": 1,
+      "source": "Universal Pictures",
+      "source_url": "https://www.universalpicturesathome.com/movies/the-bourne-complete-collection",
+      "reviewed_on": "2026-12-29",
+      "members": [
+        { "zh": "谍影重重", "en": "The Bourne Identity", "year": 2002, "tmdb": 2501, "imdb": "tt0258463" },
+        { "zh": "谍影重重2", "en": "The Bourne Supremacy", "year": 2004, "tmdb": 2502, "imdb": "tt0372183" },
+        { "zh": "谍影重重3", "en": "The Bourne Ultimatum", "year": 2007, "tmdb": 2503, "imdb": "tt0440963" }
+      ]
+    },
+    {
+      "key": "series/rossellini-war",
+      "zh": "罗西里尼战争三部曲",
+      "en": "Roberto Rossellini's War Trilogy",
+      "version": 1,
+      "source": "Criterion / Wikidata",
+      "source_url": "https://www.wikidata.org/wiki/Q167776",
+      "reviewed_on": "2026-12-29",
+      "members": [
+        { "zh": "罗马，不设防的城市", "en": "Rome, Open City", "year": 1945, "tmdb": 307, "imdb": "tt0038890" },
+        { "zh": "游击队", "en": "Paisan", "year": 1946, "tmdb": 8429, "imdb": "tt0038823" },
+        { "zh": "德意志零年", "en": "Germany, Year Zero", "year": 1948, "tmdb": 8016, "imdb": "tt0039417" }
+      ]
+    },
+    {
+      "key": "series/bergman-faith",
+      "zh": "伯格曼信仰三部曲",
+      "en": "A Film Trilogy by Ingmar Bergman",
+      "version": 1,
+      "source": "Criterion / Wikidata",
+      "source_url": "https://www.wikidata.org/wiki/Q98970250",
+      "reviewed_on": "2026-12-29",
+      "members": [
+        { "zh": "犹在镜中", "en": "Through a Glass Darkly", "year": 1961, "tmdb": 11602, "imdb": "tt0055499" },
+        { "zh": "冬日之光", "en": "Winter Light", "year": 1963, "tmdb": 29455, "imdb": "tt0057358" },
+        { "zh": "沉默", "en": "The Silence", "year": 1963, "tmdb": 11506, "imdb": "tt0057611" }
+      ]
+    },
+    {
+      "key": "series/oslo",
+      "zh": "奥斯陆三部曲",
+      "en": "The Oslo Trilogy",
+      "version": 1,
+      "source": "Wikidata",
+      "source_url": "https://www.wikidata.org/wiki/Q122396971",
+      "reviewed_on": "2026-12-29",
+      "members": [
+        { "zh": "重奏", "en": "Reprise", "year": 2006, "tmdb": 12197, "imdb": "tt0827517" },
+        { "zh": "奥斯陆，8月31日", "en": "Oslo, August 31st", "year": 2011, "tmdb": 75233, "imdb": "tt1736633" },
+        { "zh": "世界上最糟糕的人", "en": "The Worst Person in the World", "year": 2021, "tmdb": 660120, "imdb": "tt10370710" }
+      ]
+    },
+    {
+      "key": "showcase/italian-neorealism",
+      "zh": "意大利新现实主义 · 街头纪事",
+      "en": "Italian Neorealism · Three Portraits",
+      "version": 1,
+      "source": "Criterion",
+      "source_url": "https://www.criterion.com/shop/collection/111-italian-neorealism",
+      "reviewed_on": "2026-12-29",
+      "members": [
+        { "zh": "罗马，不设防的城市", "en": "Rome, Open City", "year": 1945, "tmdb": 307, "imdb": "tt0038890" },
+        { "zh": "偷自行车的人", "en": "Bicycle Thieves", "year": 1948, "tmdb": 5156, "imdb": "tt0040522" },
+        { "zh": "风烛泪", "en": "Umberto D.", "year": 1952, "tmdb": 833, "imdb": "tt0045274" }
+      ]
+    },
+    {
+      "key": "showcase/taiwan-new-cinema",
+      "zh": "台湾新电影 · 乡愁三章",
+      "en": "Taiwan New Cinema · Three Portraits",
+      "version": 1,
+      "source": "Wikidata",
+      "source_url": "https://www.wikidata.org/wiki/Q96105927",
+      "reviewed_on": "2026-12-29",
+      "members": [
+        { "zh": "恐怖分子", "en": "Terrorizers", "year": 1986, "tmdb": 78450, "imdb": "tt0091355" },
+        { "zh": "悲情城市", "en": "A City of Sadness", "year": 1989, "tmdb": 49982, "imdb": "tt0096908" },
+        { "zh": "牯岭街少年杀人事件", "en": "A Brighter Summer Day", "year": 1991, "tmdb": 15804, "imdb": "tt0101985" }
+      ]
+    },
+    {
+      "key": "showcase/japanese-golden",
+      "zh": "日本电影黄金年代 · 三位大师",
+      "en": "Golden Age of Japanese Cinema · Three Masters",
+      "version": 1,
+      "source": "Criterion",
+      "source_url": "https://www.criterion.com/shop/browse/list?country=japan",
+      "reviewed_on": "2026-12-29",
+      "members": [
+        { "zh": "东京物语", "en": "Tokyo Story", "year": 1953, "tmdb": 18148, "imdb": "tt0046438" },
+        { "zh": "雨月物语", "en": "Ugetsu", "year": 1953, "tmdb": 14696, "imdb": "tt0046478" },
+        { "zh": "七武士", "en": "Seven Samurai", "year": 1954, "tmdb": 346, "imdb": "tt0047478" }
+      ]
+    },
+    {
+      "key": "showcase/german-expressionism",
+      "zh": "德国表现主义 · 暗影三幕",
+      "en": "German Expressionism · Three Shadows",
+      "version": 1,
+      "source": "BFI",
+      "source_url": "https://www.bfi.org.uk/lists/10-great-german-expressionist-films",
+      "reviewed_on": "2026-12-29",
+      "members": [
+        { "zh": "卡里加里博士的小屋", "en": "The Cabinet of Dr. Caligari", "year": 1920, "tmdb": 234, "imdb": "tt0010323" },
+        { "zh": "诺斯费拉图", "en": "Nosferatu", "year": 1922, "tmdb": 653, "imdb": "tt0013442" },
+        { "zh": "大都会", "en": "Metropolis", "year": 1927, "tmdb": 19, "imdb": "tt0017136" }
+      ]
+    },
+    {
+      "key": "showcase/hk-city-echoes",
+      "zh": "香港电影 · 浮城三章",
+      "en": "Hong Kong Cinema · Three Echoes",
+      "version": 1,
+      "source": "Criterion",
+      "source_url": "https://www.criterion.com/shop/browse/list?country=hong-kong",
+      "reviewed_on": "2026-12-29",
+      "members": [
+        { "zh": "英雄本色", "en": "A Better Tomorrow", "year": 1986, "tmdb": 11471, "imdb": "tt0092263" },
+        { "zh": "重庆森林", "en": "Chungking Express", "year": 1994, "tmdb": 11104, "imdb": "tt0109424" },
+        { "zh": "甜蜜蜜", "en": "Comrades: Almost a Love Story", "year": 1996, "tmdb": 37185, "imdb": "tt0117905" }
+      ]
+    },
+    {
+      "key": "showcase/new-hollywood",
+      "zh": "新好莱坞 · 七十年代三幕",
+      "en": "New Hollywood · Three Portraits",
+      "version": 1,
+      "source": "BFI",
+      "source_url": "https://www.bfi.org.uk/lists/great-new-hollywood-film-every-year-1967-1982",
+      "reviewed_on": "2026-12-29",
+      "members": [
+        { "zh": "唐人街", "en": "Chinatown", "year": 1974, "tmdb": 829, "imdb": "tt0071315" },
+        { "zh": "出租车司机", "en": "Taxi Driver", "year": 1976, "tmdb": 103, "imdb": "tt0075314" },
+        { "zh": "现代启示录", "en": "Apocalypse Now", "year": 1979, "tmdb": 28, "imdb": "tt0078788" }
+      ]
+    },
+    {
+      "key": "showcase/czech-new-wave",
+      "zh": "捷克新浪潮 · 荒诞与诗",
+      "en": "Czech New Wave · Three Voices",
+      "version": 1,
+      "source": "Wikidata",
+      "source_url": "https://www.wikidata.org/wiki/Q2356541",
+      "reviewed_on": "2026-12-29",
+      "members": [
+        { "zh": "严密监视的列车", "en": "Closely Watched Trains", "year": 1966, "tmdb": 789, "imdb": "tt0060802" },
+        { "zh": "雏菊", "en": "Daisies", "year": 1966, "tmdb": 46919, "imdb": "tt0060959" },
+        { "zh": "消防员舞会", "en": "The Firemen's Ball", "year": 1967, "tmdb": 38442, "imdb": "tt0061781" }
+      ]
+    },
+    {
+      "key": "showcase/nordic-masters",
+      "zh": "北欧大师 · 冬日三幕",
+      "en": "Nordic Cinema · Three Masters",
+      "version": 1,
+      "source": "Criterion",
+      "source_url": "https://www.criterion.com/shop/browse/list?country=sweden",
+      "reviewed_on": "2026-12-29",
+      "members": [
+        { "zh": "词语", "en": "Ordet", "year": 1955, "tmdb": 48035, "imdb": "tt0048452" },
+        { "zh": "第七封印", "en": "The Seventh Seal", "year": 1957, "tmdb": 490, "imdb": "tt0050976" },
+        { "zh": "没有过去的男人", "en": "The Man Without a Past", "year": 2002, "tmdb": 7294, "imdb": "tt0311519" }
+      ]
+    }
+  ],
+  "combinations": [
+    { "key": "combo/hk-crime", "zh": "香港犯罪片", "en": "Hong Kong crime films", "country": "HK", "genre": "tmdb.movie.genre:80" },
+    { "key": "combo/it-western", "zh": "意大利西部片", "en": "Italian westerns", "country": "IT", "genre": "tmdb.movie.genre:37" },
+    { "key": "combo/jp-animation", "zh": "日本动画片", "en": "Japanese animation", "country": "JP", "genre": "tmdb.movie.genre:16" },
+    { "key": "combo/kr-thriller", "zh": "韩国惊悚片", "en": "Korean thrillers", "country": "KR", "genre": "tmdb.movie.genre:53" },
+    { "key": "combo/us-scifi", "zh": "美国科幻片", "en": "US science fiction", "country": "US", "genre": "tmdb.movie.genre:878" },
+    { "key": "combo/fr-sixties", "zh": "法国 · 1960 年代", "en": "France · 1960s", "country": "FR", "decade": 1960 },
+    { "key": "combo/tw-drama", "zh": "台湾剧情片", "en": "Taiwanese dramas", "country": "TW", "genre": "tmdb.movie.genre:18" },
+    { "key": "combo/uk-crime", "zh": "英国犯罪片", "en": "British crime films", "country": "GB", "genre": "tmdb.movie.genre:80" },
+    { "key": "combo/jp-horror", "zh": "日本恐怖片", "en": "Japanese horror films", "country": "JP", "genre": "tmdb.movie.genre:27" },
+    { "key": "combo/us-seventies", "zh": "美国 · 1970 年代", "en": "United States · 1970s", "country": "US", "decade": 1970 },
+    { "key": "combo/it-sixties", "zh": "意大利 · 1960 年代", "en": "Italy · 1960s", "country": "IT", "decade": 1960 },
+    { "key": "combo/hk-nineties", "zh": "香港 · 1990 年代", "en": "Hong Kong · 1990s", "country": "HK", "decade": 1990 }
+  ]
+}
