@@ -1297,14 +1297,18 @@ The Diary achievement gallery (`/diary?view=achievements`) uses the local profil
 No provider request, file scan or new Viewing is initiated by browsing this API.
 Schema v15 stores first attainment, minimal trigger references, notification
 receipts, an optional title, reminder preference and explicit director bindings.
-Current eligibility is computed from the existing read models. See the
-[rule and UX specification](features/cinephile-achievements.md) for A01–A12.
+Classic pins cover A01–A20 (original A01–A12 plus lower-threshold milestones,
+confirmed-director debut, written notes, one-year rewatch gap, direct genealogy
+echo, and pre-1960 golden age). Current eligibility is computed from the
+existing read models. See the
+[V1 specification](features/cinephile-achievements.md) and
+[V2.3 expansion notes](features/achievements-v23-depth.md) for A01–A20.
 
 | Method | Path | Behavior |
 | --- | --- | --- |
 | GET | `/profile/achievements` | Returns `version`, `items`, number of available and watched films, `recommended` ID or null, `notifications`, `selected` title and currently eligible `equipped` title or null. |
-| GET | `/profile/achievements/{badge_id}` | A single item. A11 rechecks path visibility. A12 can return a suggested `hint_film` without disclosing its goal while locked. |
-| GET | `/profile/achievements/{badge_id}/films` | `kind=earned\|next`, `limit=20` (1–100), `offset=0` (nonnegative), optional uppercase two-letter `country` on world badges. `preview=true` is for the first earned shelf only and may center its end on the trigger film. Use normal pages for the full sequence. |
+| GET | `/profile/achievements/{badge_id}` | A single item (`A01`–`A20`). A11 rechecks path visibility; A19 returns the primary visible direct film-to-film genealogy link under `path`. A12 can return a suggested `hint_film` without disclosing its goal while locked. |
+| GET | `/profile/achievements/{badge_id}/films` | `kind=earned\|next`, `limit=20` (1–100), `offset=0` (nonnegative), optional uppercase two-letter `country` on world badges (`A06`–`A09`, `A16`). `preview=true` is for the first earned shelf only and may center its end on the trigger film. Use normal pages for the full sequence. |
 | GET | `/profile/achievement-directors` | Search eligible local directors without TMDB identity by `q` (up to 80 characters), `limit=12` (1–40) and nonnegative `offset`. Items include the person ID, label, film count and example title. |
 | PUT | `/profile/achievement-directors/{badge_id}` | A03–A05 only. Pass `person_id` after the user confirms the local identity, or null to clear. Verified identities take precedence. |
 | PUT | `/profile/achievement-preferences` | Send at least one of `equipped` (eligible ID or null) and `notifications` (boolean). Muting suppresses outstanding and later notifications without changing eligibility. |
@@ -1336,12 +1340,13 @@ progress. The older graph GET endpoints remain read-only.
 
 ## Library achievements V2
 
-The V2 hall combines the existing 12 classic pins with personal topics. Schema
-v16 adds `library_achievement` and `library_achievement_state`. First attainment
-and the single equipped title are shared with V1. V1 returns only A01–A12 and
-never consumes personal notifications. Clearing a classic title through V1
-does not clear a personal title. Classic path recording and A03–A05 bindings
-continue to use their existing endpoints.
+The V2 hall combines the classic pins (`A01`–`A20`) with personal topics. Schema
+v16 adds `library_achievement` and `library_achievement_state`, schema v17 adds
+`achievement_roster`, and schema v18 adds `library_achievement_milestone`. First
+attainment and the single equipped title are shared with V1. V1 returns only
+classic pins (`A01`–`A20`) and never consumes personal notifications. Clearing a
+classic title through V1 does not clear a personal title. Classic path recording
+and A03–A05 bindings continue to use their existing endpoints.
 
 All paths below are relative to `/profile/v2/achievements`. The server resolves
 the local profile. GETs are read-only. Personal IDs are opaque `lib_` followed
@@ -1361,19 +1366,25 @@ by 32 lowercase hexadecimal characters. Never use them as artwork paths.
 | PUT | `/directors/{person_id}` | Send `{"confirmed":true}` or false. Applies only to the profile's personal achievements. A verified or conflicting identity cannot be overridden. |
 | PUT | `/preferences` | Send at least one of `enabled`, `notifications` (strict booleans), `tracked` (one playable pin ID or null) or `equipped` (unlocked pin ID or null). Returns enabled, notifications, tracked, selected. Disabling personal discovery leaves classic achievements available. |
 | PUT | `/{key}/visibility` | Send `{"shelved":true}` or false for a personal pin. Shelving preserves its goal and credits, suppresses reminders, and clears its tracking. |
-| POST | `/notifications/claim` | Atomically consumes both kinds of receipts. Returns `history` and `unlocked` arrays of IDs. Use `include_history=false` outside the hall. This is a mutation. |
+| PUT | `/{key}/milestone` | Send `{"action":"advance"}` or `{"action":"cancel"}` for an unlocked personal pin (`director`, `country`, `genre`, `decade`, `combo`, `eras`). Opts into the next reachable tier (`3→5→8→10→20→30→50` films or `3→5→10` decades) without modifying the frozen base goal, revoking unlock status, or consuming an active discovery slot. |
+| POST | `/notifications/claim` | Atomically consumes both kinds of receipts (including opt-in milestone completions). Returns `history` and `unlocked` arrays of IDs. Use `include_history=false` outside the hall. This is a mutation. |
 
 List endpoints accept a nonnegative `offset` and an optional `limit` from 1 to
 100. Suggestions, screenings, directors and film pages default to 20. V2 catalog fields
 extend the classic shape with `version=2`, `enabled`, `tracked`, `revision`,
 `unmatched` (available films lacking an identity match for new topics),
+`coverage` (anonymous library metadata coverage counts: `unmatched`,
+`missing_year`, `missing_country`, `missing_genre`, `unverified_directors`,
+`open_identity_reviews`),
 `syncing`, `incomplete`, `aliases` (old pin ID to surviving pin ID after an
 identity merge), `classic_earned`, `personal_earned`, `total`, and `next_offset`.
 The two earned counts and recommendation refer to the whole hall.
 
 A personal pin adds `kind` (director, country, genre, decade, eras or the V2.1 kinds below), `label`,
 `initial_size`, `variant`, `shelved`, `waiting`, `needs_confirmation`, `outside`,
-`option_count` and `covered`. The display templates are local. `count` and
+`option_count`, `covered`, and optional `milestone` (`level`, `active_goal`,
+`next_goal`, `can_advance`, `achieved_goals`, `waiting`, `awarded_at`) when
+eligible. The display templates are local. `count` and
 `option_count` count distinct release decades for eras. `film_count` and
 `candidate_count` always count distinct Films. Other pins count distinct Films
 for both measures. Confirmed viewings can contribute even if media is gone.

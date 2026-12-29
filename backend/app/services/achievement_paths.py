@@ -1,9 +1,19 @@
-"""Revalidate a bounded, explicitly submitted path on both award and replay."""
+"""Revalidate bounded genealogy paths and direct watched film echoes under current visibility."""
+from __future__ import annotations
+
+import json
+
+from sqlalchemy import and_, exists, func, or_
 from sqlmodel import Session, select
 
-from app.canonical_models import GraphEdgeReadModel as Edge
+from app.canonical_models import (
+    GraphEdgeReadModel as Edge, GraphNodeReadModel as Node,
+    HiddenGenealogyRelation as Hidden, LocalProfile,
+)
 from app.services.achievement_facts import poster_rows
 from app.services.global_graph import GraphReader, query_budget
+from app.services.graph_query import GENEALOGY_PREDICATES
+from app.services.projections import ProjectionUnavailable, projection_reader
 
 
 def visible_path(session: Session, evidence: dict) -> dict | None:
@@ -38,4 +48,118 @@ def visible_path(session: Session, evidence: dict) -> dict | None:
         "nodes": [{"id": key, "label": reader.nodes[key]["display_label"],
                    "film": posters.get(key)} for key in node_ids],
         "steps": steps,
+    }
+
+
+def _accepted_film_genealogy_policy(profile_id: str):
+    """Direct film-to-film factual or user-accepted genealogy links, excluding hidden relations."""
+    payload = Edge.payload
+    scope = payload["source_scope"].as_string()
+    status = payload["review_status"].as_string()
+    method = payload["review_method"].as_string()
+    hidden = exists(
+        select(Hidden.assertion_id).where(
+            Hidden.profile_id == profile_id,
+            Hidden.assertion_id == payload["assertion_id"].as_string(),
+            Hidden.film_id.in_([Edge.subject_entity_id, Edge.object_entity_id]),
+        )
+    )
+    accepted = or_(
+        and_(scope == "factual", status == "accepted"),
+        and_(scope.in_(("curated", "inferred")), status == "accepted", method == "user"),
+    )
+    return and_(
+        Edge.edge_kind == "assertion",
+        Edge.relation.in_(sorted(GENEALOGY_PREDICATES)),
+        Edge.subject_entity_id.like("film_%"),
+        Edge.object_entity_id.like("film_%"),
+        Edge.subject_entity_id != Edge.object_entity_id,
+        accepted,
+        ~hidden,
+    )
+
+
+def watched_echoes(
+    session: Session,
+    profile_id: str,
+    watched_ids: set[str],
+    available_ids: set[str] | None = None,
+) -> tuple[list[tuple[str, str]], list[Edge], list[str]]:
+    """Return watched film pairs linked by a visible genealogy edge and unwatched linked candidates."""
+    if not watched_ids:
+        return [], [], []
+    try:
+        projection_reader._require(session, "graph_edges")
+    except ProjectionUnavailable:
+        return [], [], []
+
+    watched_json = json.dumps(sorted(watched_ids))
+    left_ids = func.json_each(watched_json).table_valued("value")
+    right_ids = func.json_each(watched_json).table_valued("value")
+    statement = (
+        select(Edge)
+        .where(
+            _accepted_film_genealogy_policy(profile_id),
+            or_(
+                Edge.subject_entity_id.in_(select(left_ids.c.value)),
+                Edge.object_entity_id.in_(select(right_ids.c.value)),
+            ),
+        )
+        .order_by(Edge.priority, Edge.relation, Edge.edge_id)
+    )
+    pairs: list[tuple[str, str]] = []
+    pair_edges: list[Edge] = []
+    seen_pairs: set[tuple[str, str]] = set()
+    candidates: list[str] = []
+    seen_candidates: set[str] = set()
+
+    for edge in session.exec(statement):
+        left, right = edge.subject_entity_id, edge.object_entity_id
+        left_seen, right_seen = left in watched_ids, right in watched_ids
+        if left_seen and right_seen:
+            key = (left, right) if left < right else (right, left)
+            if key not in seen_pairs:
+                seen_pairs.add(key)
+                pairs.append(key)
+                pair_edges.append(edge)
+        elif available_ids is not None:
+            other = right if left_seen else left
+            if other in available_ids and other not in seen_candidates:
+                seen_candidates.add(other)
+                candidates.append(other)
+
+    return pairs, pair_edges, candidates
+
+
+def format_echo(session: Session, edges: list[Edge], preferred_film: str | None = None) -> dict | None:
+    """Format the primary visible film-to-film echo using the same structure as visible_path."""
+    if not edges:
+        return None
+    chosen = next(
+        (e for e in edges if preferred_film and preferred_film in (e.subject_entity_id, e.object_entity_id)),
+        edges[0],
+    )
+    endpoints = [chosen.subject_entity_id, chosen.object_entity_id]
+    posters = poster_rows(session, endpoints)
+    labels = {
+        node.entity_id: node.display_label
+        for node in session.exec(select(Node).where(Node.entity_id.in_(endpoints)))
+    }
+    scope = (chosen.payload or {}).get("source_scope")
+    return {
+        "nodes": [
+            {
+                "id": fid,
+                "label": labels.get(fid) or (posters.get(fid) or {}).get("title") or fid,
+                "film": posters.get(fid),
+            }
+            for fid in endpoints
+        ],
+        "steps": [
+            {
+                "relation": chosen.relation,
+                "forward": True,
+                "tier": "fact" if scope == "factual" else "reviewed",
+            }
+        ],
     }

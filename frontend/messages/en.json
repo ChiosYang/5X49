@@ -1117,7 +1117,33 @@
       "confirmed": "Confirmed",
       "waitReason": "Waiting for films · {missing} still needed, {available} available.",
       "waitEras": "Waiting for films · {missing} more decades needed, {available} available.",
-      "chooseReplacement": "Replace theme"
+      "chooseReplacement": "Replace theme",
+      "tierLabel": "Tier {tier}",
+      "milestoneTitle": "Next milestone",
+      "milestoneOffer": "Your library supports going further. Opt into a {goal}-film milestone without risking your earned pin.",
+      "milestoneOfferEras": "Your library covers more eras. Opt into a {goal}-decade milestone without risking your earned pin.",
+      "milestoneAdvance": "Start {goal}-film tier",
+      "milestoneAdvanceEras": "Start {goal}-decade tier",
+      "milestoneActive": "In progress · {count} of {goal} films watched. Your unlocked pin and title stay intact.",
+      "milestoneActiveEras": "In progress · {count} of {goal} decades covered. Your unlocked pin and title stay intact.",
+      "milestoneWaiting": "Milestone target is {goal} films. Add more eligible films to finish this tier.",
+      "milestoneWaitingEras": "Milestone target is {goal} decades. Add films from uncovered decades to finish this tier.",
+      "milestoneCancel": "Pause tier",
+      "milestoneReached": "Milestones reached · {goals} films",
+      "milestoneReachedEras": "Milestones reached · {goals} decades",
+      "milestoneRemaining": "{count, plural, one {# more film to reach {goal}} other {# more films to reach {goal}}}",
+      "milestoneRemainingEras": "{count, plural, one {# more decade to reach {goal}} other {# more decades to reach {goal}}}",
+      "coverageTitle": "Library coverage",
+      "coverageUnmatched": "{count, plural, one {# unmatched film} other {# unmatched films}}",
+      "coverageIdentityReviews": "{count, plural, one {# open identity review} other {# open identity reviews}}",
+      "coverageDirectors": "{count, plural, one {# local director to confirm} other {# local directors to confirm}}",
+      "coverageYear": "{count, plural, one {# missing year} other {# missing years}}",
+      "coverageCountry": "{count, plural, one {# missing region} other {# missing regions}}",
+      "coverageGenre": "{count, plural, one {# missing genre} other {# missing genres}}",
+      "coveragePartialSeries": "{count, plural, one {# incomplete list} other {# incomplete lists}}",
+      "coverageReview": "Review identities",
+      "coverageConfirmDirectors": "Review local directors",
+      "coverageSeries": "View incomplete lists"
     },
     "dismiss": "Dismiss achievement notification",
     "dismissHistory": "Dismiss historical summary",
@@ -1186,6 +1212,9 @@
     "rewatch": "Repeat viewings",
     "watchOrder": "In viewing order",
     "countriesLeft": "{count, plural, one {# more region} other {# more regions}}",
+    "reviewsLeft": "{count, plural, one {# more written review to unlock} other {# more written reviews to unlock}}",
+    "rewatchGapLeft": "Rewatch a film at least one year after an earlier viewing",
+    "echoRemaining": "Watch a directly connected pair of films to unlock",
     "remaining": "{count, plural, one {# more film to unlock} other {# more films to unlock}}",
     "openMemory": "View memories of {title}",
     "times": "Watched {count} times",
@@ -1211,6 +1240,7 @@
     "connections": "Connections",
     "findPath": "Find a path",
     "pathRule": "Choose two films and find a path. Only facts and reviewed links count.",
+    "echoRule": "Watch two films directly connected in the film genealogy. Only factual and reviewed links count.",
     "pathHidden": "This path is no longer visible. Your first discovery is preserved.",
     "wear": "Wear title",
     "remove": "Remove title",
@@ -1297,6 +1327,46 @@
         "name": "Groundhog Day",
         "rule": "Watch the same film 5 times",
         "art": "A marmot holds an alarm clock. At the sound of the bell, the story begins again."
+      },
+      "A13": {
+        "name": "Ten Reels In",
+        "rule": "Watch 10 different films",
+        "art": "A vintage 35mm reel loosens its pearlescent frames beneath twin golden stars."
+      },
+      "A14": {
+        "name": "Fifty Frames",
+        "rule": "Watch 50 different films",
+        "art": "A sapphire cinema canister tilts open as a luminous strip of film spirals skyward."
+      },
+      "A15": {
+        "name": "First Auteur",
+        "rule": "Watch 3 films directed by the same confirmed director",
+        "art": "A brass director’s viewfinder rests over three pearlescent film frames with an emerald lens glint."
+      },
+      "A16": {
+        "name": "Five Borders",
+        "rule": "Watch films from 5 countries or regions",
+        "art": "An antique mariner’s compass orbits within a ribbon of perforated celluloid."
+      },
+      "A17": {
+        "name": "Darkroom Notes",
+        "rule": "Write viewing notes for 10 different films",
+        "art": "A burgundy diary opens to mother-of-pearl pages, a gold fountain pen sparking at the nib."
+      },
+      "A18": {
+        "name": "Years Later",
+        "rule": "Rewatch the same film at least one year apart",
+        "art": "An open gold pocket watch frames a starry crescent while celluloid arcs across the seasons."
+      },
+      "A19": {
+        "name": "Cinematic Echoes",
+        "rule": "Watch two films directly linked in the film genealogy",
+        "art": "Indigo and ruby film frames overlap beneath a golden constellation bridge."
+      },
+      "A20": {
+        "name": "Golden Age",
+        "rule": "Watch 5 films released before 1960",
+        "art": "Crimson Art Deco theater curtains part before a silver screen crowned in gold rays."
       }
     }
   },

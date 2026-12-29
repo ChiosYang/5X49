@@ -1,7 +1,9 @@
 """Small, profile-scoped snapshots for the achievement gallery and poster wall."""
 from __future__ import annotations
 
-from collections import Counter
+import json
+from collections import Counter, defaultdict
+from datetime import date, datetime, timedelta, timezone
 from urllib.parse import quote, unquote
 
 from pydantic_core import from_json
@@ -10,12 +12,14 @@ from sqlmodel import Session, select
 
 from app.canonical_models import (
     CinemaDnaFilmReadModel as DNA, ExploreFacetReadModel as Facet,
-    ExploreFilmReadModel as Explore, ExternalIdentity, Film, LibraryFilmReadModel as Library,
-    LibraryItem, Person, Viewing,
+    ExploreFilmReadModel as Explore, ExternalIdentity, Film, IdentityReview,
+    LibraryFilmReadModel as Library, LibraryItem, Person, Viewing,
 )
 from app.services.achievement_rules import BADGES, DIRECTORS, REGIONS, FilmFacts
 from app.services.media_roots import relative_media_path
 from app.services.projections import projection_reader
+
+LONG_GAP_DAYS = 365
 
 
 def watched_films(session: Session, profile_id: str) -> dict[str, FilmFacts]:
@@ -53,8 +57,7 @@ def available_films(session: Session, profile_id: str, directors: dict[str, str]
     if films:
         roles = func.json_each(Facet.payload, "$.roles").table_valued("value")
         person = select(roles.c.value).where(roles.c.value == "director").exists()
-        if not all_topics:
-            person = Facet.facet_key.in_(list(directors.values())) & person
+        # Classic A15 (First Auteur) inspects any trusted director, so always load director facets.
         facets = select(Facet.film_id, Facet.dimension, Facet.facet_key, Facet.display_label).where(
             Facet.eligible.is_(True), or_(
                 Facet.dimension.in_(("country", "genre") if all_topics else ("country",)),
@@ -97,6 +100,242 @@ def director_identities(session: Session, selected: dict[str, str]) -> tuple[dic
                     identities[key] = pid
                     bindings[key] = {"id": pid, "label": label, "source": "provider" if automatic else "local"}
     return identities, bindings
+
+
+def trusted_directors(session: Session, ids: set[str], confirmed: set[str]) -> dict[str, dict]:
+    """All verified provider directors and explicitly confirmed local directors (including A03-A05)."""
+    if not ids:
+        return {}
+    wanted = func.json_each(json.dumps(sorted(ids))).table_valued("value")
+    rows = session.exec(
+        select(
+            Person.id, Person.canonical_name, Person.resolution_status,
+            ExternalIdentity.provider, ExternalIdentity.external_id, ExternalIdentity.identity_status,
+        )
+        .outerjoin(ExternalIdentity, ExternalIdentity.entity_id == Person.id)
+        .where(
+            Person.id.in_(select(wanted.c.value)),
+            Person.lifecycle_status == "active",
+            Person.resolution_status != "review_required",
+        )
+    )
+    people = {}
+    for pid, name, resolution, provider, external, status in rows:
+        person = people.setdefault(pid, {"label": name, "resolution": resolution, "ids": [], "blocked": False})
+        if status == "disputed":
+            person["blocked"] = True
+        if provider == "tmdb.person" and status != "deprecated":
+            person["ids"].append(external)
+    result = {}
+    for pid, person in people.items():
+        values = person["ids"]
+        if person["blocked"] or len(values) > 1:
+            continue
+        if values:
+            key = values[0]
+            if (person["resolution"] != "verified"
+                    or not key.isascii() or not key.isdecimal() or key.startswith("0")):
+                continue
+            result[pid] = {"id": pid, "label": person["label"], "source": "provider"}
+        elif pid in confirmed:
+            result[pid] = {"id": pid, "label": person["label"], "source": "local"}
+    return result
+
+
+def reviewed_film_ids(session: Session, profile_id: str) -> set[str]:
+    """Distinct films with at least one confirmed, non-empty diary review note."""
+    return set(
+        session.exec(
+            select(Viewing.film_id)
+            .where(
+                Viewing.profile_id == profile_id,
+                Viewing.deleted_at.is_(None),
+                Viewing.review_status == "confirmed",
+                Viewing.notes.is_not(None),
+                func.length(func.trim(Viewing.notes)) > 0,
+            )
+            .distinct()
+        ).all()
+    )
+
+
+def is_only_reviewed_viewing(session: Session, profile_id: str, film_id: str, viewing_id: str) -> bool:
+    """True when viewing_id carries non-empty notes and no other confirmed viewing for this film does."""
+    ids = list(
+        session.exec(
+            select(Viewing.id)
+            .where(
+                Viewing.profile_id == profile_id,
+                Viewing.film_id == film_id,
+                Viewing.deleted_at.is_(None),
+                Viewing.review_status == "confirmed",
+                Viewing.notes.is_not(None),
+                func.length(func.trim(Viewing.notes)) > 0,
+            )
+            .limit(2)
+        ).all()
+    )
+    return ids == [viewing_id]
+
+
+def _viewing_date(stamp: str | None, precision: str) -> tuple[date, bool] | None:
+    """Return (resolved_date, is_year_precision) for a dated viewing, or None when unknown/unparseable."""
+    if not stamp or precision == "unknown":
+        return None
+    try:
+        if precision == "year":
+            return date(int(stamp[:4]), 1, 1), True
+        if precision == "date":
+            return date.fromisoformat(stamp[:10]), False
+        if precision == "timestamp":
+            parsed = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+            day = parsed.astimezone(timezone.utc).date() if parsed.tzinfo else parsed.date()
+            return day, False
+    except (ValueError, OverflowError):
+        return None
+    return None
+
+
+def _has_long_gap(entries: list[tuple[date, bool]]) -> bool:
+    """True iff two viewings are >=365 days apart (exact), or >=2 calendar years apart when either is year-precision."""
+    if len(entries) < 2:
+        return False
+    exact = [day for day, is_year in entries if not is_year]
+    if len(exact) >= 2 and (max(exact) - min(exact)).days >= LONG_GAP_DAYS:
+        return True
+    years = [day.year for day, is_year in entries if is_year]
+    if years:
+        all_years = [day.year for day, _ in entries]
+        if max(all_years) - min(years) >= 2 or max(years) - min(all_years) >= 2:
+            return True
+    return False
+
+
+def _oldest_eligible_date(entries: list[tuple[date, bool]], ref_day: date) -> date | None:
+    """Earliest viewing date that would satisfy the long-gap rule if rewatched on ref_day."""
+    cutoff = ref_day - timedelta(days=LONG_GAP_DAYS)
+    eligible = [
+        day for day, is_year in entries
+        if ((ref_day.year - day.year >= 2) if is_year else (day <= cutoff))
+    ]
+    return min(eligible, default=None)
+
+
+def viewing_memory_facts(
+    session: Session,
+    profile_id: str,
+    *,
+    trigger_ids: set[str] | None = None,
+    today: date | None = None,
+) -> tuple[dict[str, str], set[str], set[str], list[str]]:
+    """Single-query scan for trigger films, reviewed films (A17), and >=365-day rewatch gaps (A18)."""
+    rows = session.exec(
+        select(
+            Viewing.film_id,
+            Viewing.id,
+            Viewing.watched_at,
+            Viewing.watched_at_precision,
+            func.length(func.trim(func.coalesce(Viewing.notes, ""))),
+        ).where(
+            Viewing.profile_id == profile_id,
+            Viewing.deleted_at.is_(None),
+            Viewing.review_status == "confirmed",
+        )
+    )
+    wanted_triggers = trigger_ids or set()
+    triggers: dict[str, str] = {}
+    reviewed: set[str] = set()
+    by_film: dict[str, list[tuple[date, bool]]] = defaultdict(list)
+    for fid, vid, stamp, precision, note_len in rows:
+        if vid in wanted_triggers:
+            triggers[vid] = fid
+        if note_len and note_len > 0:
+            reviewed.add(fid)
+        entry = _viewing_date(stamp, precision)
+        if entry is not None:
+            by_film[fid].append(entry)
+    qualified: set[str] = set()
+    candidates: list[tuple[date, str]] = []
+    ref_day = today or datetime.now(timezone.utc).date()
+    for fid, entries in by_film.items():
+        if _has_long_gap(entries):
+            qualified.add(fid)
+        else:
+            oldest = _oldest_eligible_date(entries, ref_day)
+            if oldest is not None:
+                candidates.append((oldest, fid))
+    candidates.sort()
+    return triggers, reviewed, qualified, [fid for _, fid in candidates]
+
+
+def long_gap_viewings(
+    session: Session,
+    profile_id: str,
+    *,
+    film_id: str | None = None,
+    exclude_viewing_id: str | None = None,
+    today: date | None = None,
+) -> tuple[set[str], list[str]]:
+    """Return (films with >=365-day rewatch gap, watched films eligible to rewatch for a 365-day gap)."""
+    statement = select(Viewing.film_id, Viewing.id, Viewing.watched_at, Viewing.watched_at_precision).where(
+        Viewing.profile_id == profile_id,
+        Viewing.deleted_at.is_(None),
+        Viewing.review_status == "confirmed",
+        Viewing.watched_at.is_not(None),
+        Viewing.watched_at_precision != "unknown",
+    )
+    if film_id is not None:
+        statement = statement.where(Viewing.film_id == film_id)
+    if exclude_viewing_id is not None:
+        statement = statement.where(Viewing.id != exclude_viewing_id)
+    by_film: dict[str, list[tuple[date, bool]]] = defaultdict(list)
+    for fid, _vid, stamp, precision in session.exec(statement):
+        entry = _viewing_date(stamp, precision)
+        if entry is not None:
+            by_film[fid].append(entry)
+    qualified: set[str] = set()
+    candidates: list[tuple[date, str]] = []
+    ref_day = today or datetime.now(timezone.utc).date()
+    for fid, entries in by_film.items():
+        if _has_long_gap(entries):
+            qualified.add(fid)
+        else:
+            oldest = _oldest_eligible_date(entries, ref_day)
+            if oldest is not None:
+                candidates.append((oldest, fid))
+    candidates.sort()
+    return qualified, [fid for _, fid in candidates]
+
+
+def library_coverage(
+    session: Session,
+    profile_id: str,
+    available: dict[str, FilmFacts],
+    unverified_directors: int,
+) -> dict[str, int]:
+    """Anonymous library coverage counts explaining why some themes or lists are absent."""
+    available_ids = list(available)
+    open_reviews = 0
+    if available_ids:
+        open_reviews = int(
+            session.exec(
+                select(func.count(func.distinct(IdentityReview.id)))
+                .join(LibraryItem, IdentityReview.library_item_id == LibraryItem.id)
+                .where(
+                    LibraryItem.profile_id == profile_id,
+                    LibraryItem.availability_status == "available",
+                    IdentityReview.status == "open",
+                )
+            ).one()
+        )
+    return {
+        "unmatched": sum(not f.matched for f in available.values()),
+        "missing_year": sum(f.matched and f.year is None for f in available.values()),
+        "missing_country": sum(f.matched and not f.countries for f in available.values()),
+        "missing_genre": sum(f.matched and not f.genres for f in available.values()),
+        "unverified_directors": unverified_directors,
+        "open_identity_reviews": open_reviews,
+    }
 
 
 def local_directors(session: Session, query: str, limit: int, offset: int, *, person_id: str | None = None) -> dict:
@@ -180,7 +419,7 @@ def film_page(session: Session, profile_id: str, key: str, films: dict[str, Film
               ids: list[str], *, earned: bool, trigger: str | None, limit: int, offset: int,
               country: str | None, preview: bool) -> dict:
     first, triggered = {}, None
-    if earned or key == "A12":
+    if earned or key in ("A12", "A17", "A18"):
         first, triggered = _first_viewings(session, profile_id, trigger)
     if earned:
         wanted = set(ids)
@@ -214,8 +453,6 @@ def film_page(session: Session, profile_id: str, key: str, films: dict[str, Film
 
 def library_directors(session: Session, ids: set[str], reserved: set[str], confirmed: set[str]) -> dict[str, dict]:
     """Separate trusted, locally confirmable and excluded directors, never matching by name."""
-    import json
-
     if not ids:
         return {}
     wanted = func.json_each(json.dumps(sorted(ids))).table_valued("value")

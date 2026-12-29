@@ -3,12 +3,12 @@
 import { useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import useSWR from "swr";
-import { ArrowLeft, Check, ChevronLeft, ChevronRight, Clapperboard, LockKeyhole, RotateCcw, Sparkles, X } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, Check, ChevronLeft, ChevronRight, Clapperboard, LockKeyhole, RotateCcw, Sparkles, X } from "lucide-react";
 import { Link } from "@/i18n/routing";
 import { API } from "@/lib/api";
 import { formatExploreFacetLabel } from "@/lib/explore";
 import { refreshAchievements, saveAchievement } from "@/lib/achievement-writes";
-import { isScreening, type Artwork, type Badge, type BadgePath, type DirectorOption } from "@/lib/achievements";
+import { isScreening, romanTier, type Artwork, type Badge, type BadgePath, type DirectorOption } from "@/lib/achievements";
 import { rememberFilmReturn } from "@/lib/navigation-context";
 import { Dialog } from "@/components/ui/Dialog";
 import { StateMessage } from "@/components/ui/Feedback";
@@ -18,6 +18,10 @@ import { useBadgeText } from "./badgeText";
 import PosterWall, { Poster } from "./PosterWall";
 import { ScreeningDetail } from "./Screening";
 import styles from "./achievements.module.css";
+
+function isFixedDirectorBadge(id: string) {
+  return id === "A03" || id === "A04" || id === "A05";
+}
 
 function DirectorPicker({ badge }: { badge: Badge }) {
   const t = useTranslations("Achievements");
@@ -109,22 +113,24 @@ function PathMemory({ badge }: { badge: Badge }) {
     }
   );
   const path = data?.path;
+  const echo = badge.id === "A19";
   return (
     <section className={styles.wall}>
       <div className={styles.titleRow}>
         <h3>{t("connections")}</h3>
         <Link className={`focus-ring ${styles.subButton}`} href="/explore/graph">{t("findPath")}</Link>
       </div>
-      {!badge.unlocked ? <p className={styles.lead}>{t("pathRule")}</p> :
+      {!badge.unlocked ? <p className={styles.lead}>{t(echo ? "echoRule" : "pathRule")}</p> :
         error ? <button className="focus-ring underline" onClick={() => void mutate()}>{t("loadError")}</button> :
           !verified || isValidating || !data ? <StateMessage state="loading">{t("loading")}</StateMessage> :
           !path ? <StateMessage>{t("pathHidden")}</StateMessage> :
           <div className={styles.route}>
             {[path.nodes[0], path.nodes[path.nodes.length - 1]].map((node, i) => {
               const artwork = node.film && <><Poster film={node.film} /><span className={styles.caption}>{node.label}</span></>;
+              const linkId = echo ? `path-film-link-${node.id}` : `film-link-${node.id}`;
               return node.film?.in_library ?
                 <Link key={node.id} style={{ order: 2 * i }} className={`focus-ring ${styles.ticket}`} href={`/library/${node.id}`}
-                  id={`film-link-${node.id}`} onClick={() => rememberFilmReturn(node.id)}>{artwork}</Link> :
+                  id={linkId} onClick={() => rememberFilmReturn(node.id, linkId)}>{artwork}</Link> :
                 <div key={node.id} style={{ order: 2 * i }}>{artwork || node.label}</div>;
             })}
             <ol>
@@ -177,6 +183,70 @@ export function ShelfAction({ badge, saving, onChange }: { badge: Badge; saving?
   </>;
 }
 
+function MilestoneControls({ badge, navigate, saving }: Pick<HallActions, "navigate" | "saving"> & { badge: Badge }) {
+  const t = useTranslations("Achievements.libraryPins");
+  const generic = useTranslations("Achievements");
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const milestone = badge.milestone;
+  if (!milestone) return null;
+  const eras = badge.kind === "eras";
+  const hasContent = milestone.active_goal !== null || milestone.can_advance || milestone.achieved_goals.length > 0;
+  if (!hasContent) return null;
+
+  async function run(action: "advance" | "cancel") {
+    setBusy(true);
+    setFailed(false);
+    try {
+      await saveAchievement(API.achievementMilestone(badge.id), { action });
+      await refreshAchievements();
+    } catch {
+      setFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <section className={styles.milestone} aria-label={t("milestoneTitle")}>
+    <div className={styles.titleRow}>
+      <div>
+        <h3>
+          {t("milestoneTitle")}
+          {milestone.level > 1 && <span className={styles.tierTag}>{t("tierLabel", { tier: romanTier(milestone.level) })}</span>}
+        </h3>
+        {milestone.active_goal ? (
+          <p>{milestone.waiting
+            ? t(eras ? "milestoneWaitingEras" : "milestoneWaiting", { goal: milestone.active_goal })
+            : t(eras ? "milestoneActiveEras" : "milestoneActive", { count: badge.count ?? 0, goal: milestone.active_goal })}</p>
+        ) : milestone.can_advance && milestone.next_goal ? (
+          <p>{t(eras ? "milestoneOfferEras" : "milestoneOffer", { goal: milestone.next_goal })}</p>
+        ) : (
+          <p>{t(eras ? "milestoneReachedEras" : "milestoneReached", { goals: milestone.achieved_goals.join(" · ") })}</p>
+        )}
+      </div>
+      <div className={styles.themeActions}>
+        {milestone.active_goal && !milestone.waiting && !!badge.candidate_count && (
+          <button className={`focus-ring ${styles.subButton}`} onClick={() => navigate({ show: "next", offset: 0 })}>
+            {generic("choose")} <ArrowUpRight size={15} />
+          </button>
+        )}
+        {milestone.active_goal && (
+          <button className={`focus-ring ${styles.textButton}`} disabled={busy || saving} onClick={() => void run("cancel")}>
+            {t("milestoneCancel")}
+          </button>
+        )}
+        {!milestone.active_goal && milestone.can_advance && milestone.next_goal && (
+          <button className={`focus-ring ${styles.subButton}`} disabled={busy || saving} onClick={() => void run("advance")}>
+            {t(eras ? "milestoneAdvanceEras" : "milestoneAdvance", { goal: milestone.next_goal })}
+          </button>
+        )}
+      </div>
+    </div>
+    {milestone.active_goal && <Progress badge={badge} />}
+    {failed && <p role="alert">{generic("writeError")}</p>}
+  </section>;
+}
+
 function ThemeControls({ badge, catalog, save, saving, navigate, query }: HallActions & { badge: Badge }) {
   const locale = useLocale();
   const t = useTranslations("Achievements.libraryPins");
@@ -207,6 +277,7 @@ function ThemeControls({ badge, catalog, save, saving, navigate, query }: HallAc
         <ShelfAction badge={badge} saving={saving} />
       </div>
     </div>
+    <MilestoneControls badge={badge} navigate={navigate} saving={saving} />
     {(eras || signature) && !!badge.covered?.length && <div className={styles.groups} role="group" aria-label={t("eraList")}>
       {badge.covered.map(year => <button key={year} className="focus-ring" aria-pressed={query.decade === year}
         onClick={() => navigate({ show: "earned", offset: 0, decade: query.decade === year ? "" : year })}>
@@ -234,6 +305,7 @@ export default function BadgeDetail({ badge, ...props }: HallActions & { badge: 
       {worn && <Check size={15} />} {t(worn ? "remove" : "wear")}
     </button>
   );
+  const fixedDirector = !badge.kind && isFixedDirectorBadge(badge.id);
   return <>
     <div className={styles.toolbar}>
       <button className={`focus-ring ${styles.textButton}`} onClick={() => navigate({ badge: "", show: "summary", offset: 0 })}>
@@ -247,9 +319,17 @@ export default function BadgeDetail({ badge, ...props }: HallActions & { badge: 
     <section className={styles.banner} data-badge={badge.id} data-earned={badge.unlocked}>
       <BadgeArt badge={badge} />
       <div>
-        <p className={styles.kicker}>{badge.kind ? t("libraryPins.personalTab") : t(`groups.${badge.group}`)} <Rarity badge={badge} /></p>
+        <p className={styles.kicker}>
+          {badge.kind ? t("libraryPins.personalTab") : t(`groups.${badge.group}`)} <Rarity badge={badge} />
+          {badge.milestone && badge.milestone.level > 1 && (
+            <span className={styles.tierTag}>{t("libraryPins.tierLabel", { tier: romanTier(badge.milestone.level) })}</span>
+          )}
+        </p>
         <h2>{title}</h2>
         <p className={styles.lead}>{rule}</p>
+        {badge.id === "A15" && badge.director && (
+          <p className={styles.hint}>{t("curated.director", { name: badge.director.label })}</p>
+        )}
         {badge.unlocked ? <p className={styles.date}><Check size={15} />{t("unlocked")} · {date}
           {badge.kind && " · " + t("libraryPins.totalWatched", { count: badge.film_count ?? 0 })}</p> :
           !badge.hidden && <Progress badge={badge} />}
@@ -258,10 +338,16 @@ export default function BadgeDetail({ badge, ...props }: HallActions & { badge: 
       {!badge.kind && <span className={styles.serial} aria-hidden="true">Nº {badge.id.slice(1)}</span>}
     </section>
     {badge.kind && <ThemeControls {...props} badge={badge} />}
-    {!badge.kind && badge.group === "directors" && <DirectorPicker badge={badge} />}
+    {fixedDirector && <DirectorPicker badge={badge} />}
     {badge.hidden ? <HiddenClue /> : badge.id === "A11" ? <PathMemory badge={badge} /> :
+      badge.id === "A19" ? <>
+        <PathMemory badge={badge} />
+        {(!badge.unlocked || query.show !== "summary") && (
+          <PosterWall key={query.show + query.offset + query.country + query.decade} badge={badge} {...props} />
+        )}
+      </> :
       isScreening(badge.kind) && query.show === "summary" ? <ScreeningDetail badge={badge} navigate={navigate} /> :
-      badge.kind || badge.group !== "directors" || badge.director ?
+      badge.kind || !fixedDirector || badge.director ?
         <PosterWall key={query.show + query.offset + query.country + query.decade} badge={badge} {...props} /> : null}
     {(badge.unlocked || worn) && <div className={styles.actions}>
       {badge.unlocked && <button className={`focus-ring ${styles.primaryButton}`} onClick={() => setReplay(true)}>

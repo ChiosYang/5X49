@@ -49,8 +49,8 @@ class RuleTests(unittest.TestCase):
         watched["0"].views = 5
         watched["99"] = FilmFacts("99", 1927, 1)
         updated = Progress(watched, {}, True)
-        self.assertEqual(len(BADGES), 12)
-        for k in ("A01", "A02", "A10", "A11", "A12"):
+        self.assertEqual(len(BADGES), 20)
+        for k in ("A01", "A02", "A10", "A11", "A12", "A13", "A14", "A16", "A20"):
             self.assertTrue(updated.unlocked(k))
         self.assertTrue(updated.crossed("A12", "0"))
         self.assertFalse(updated.crossed("A02", "0"))
@@ -106,7 +106,7 @@ class AchievementTests(unittest.TestCase):
     def test_live_fifth_undo_title_and_retry_exactly_once(self):
         self._four()
         self.assertEqual(self._bind().status_code, 200)
-        self.assertEqual(service.claim(), {"history": ["A01"], "unlocked": []})
+        self.assertEqual(service.claim(), {"history": ["A01", "A15"], "unlocked": []})
         self.assertEqual(service.detail("A03")["count"], 4)  # Beta is an actor credit.
         self.assertEqual(service.catalog()["recommended"], "A03")
         self.assertEqual([f["film_id"] for f in service.films("A03", "next", 5, 0)["items"]], [self.alpha])
@@ -383,10 +383,10 @@ class AchievementTests(unittest.TestCase):
             self.assertEqual(s.exec(select(AchievementAward)).all(), [])
 
     def test_api_validation_projection_failure_and_reconciliation(self):
-        for url in ("A13", "A3", "A01/films?kind=private", "A01/films?offset=-1", "A01/films?limit=101"):
+        for url in ("A21", "A3", "A01/films?kind=private", "A01/films?offset=-1", "A01/films?limit=101"):
             self.assertEqual(self.client.get("/profile/achievements/"+url).status_code, 422)
         self.assertEqual(self.client.get("/profile/achievement-directors?offset=9223372036854775808").status_code, 422)
-        for body in ({}, {"notifications": None}, {"notifications": "true"}, {"equipped": "A14"}, {"profile": "other"}):
+        for body in ({}, {"notifications": None}, {"notifications": "true"}, {"equipped": "A21"}, {"profile": "other"}):
             self.assertEqual(self.client.put("/profile/achievement-preferences", json=body).status_code, 422)
         with Session(self.engine) as s:
             film = s.get(Film, self.alpha)
@@ -415,5 +415,250 @@ class AchievementTests(unittest.TestCase):
                 self.assertEqual(len(page["items"]), limit)
                 self.assertEqual(page["next_offset"], limit)
                 self.assertLessEqual(len(statements), 11)
+            for badge_id in ("A15", "A17", "A18", "A19"):
+                statements.clear()
+                service.films(badge_id, "earned", 20, 0)
+                self.assertLessEqual(len(statements), 13)
         finally:
             event.remove(self.engine, "before_cursor_execute", track)
+
+    def test_batch2_milestones_auteur_regions_and_golden_age(self):
+        from app.canonical_models import ExternalIdentity, Person
+
+        movies = self._extra_films(10, start=20)
+        countries = ["JP", "FR", "IT", "DE", "KR"]
+        with Session(self.engine) as s:
+            person = s.get(Person, self.director)
+            person.resolution_status = "verified"
+            s.add(ExternalIdentity(
+                id="identity_" + "a" * 32, entity_id=self.director,
+                provider="tmdb.person", external_id="47325", provenance_kind="nfo",
+            ))
+            for i, fid in enumerate(movies):
+                film = s.get(Film, fid)
+                film.release_year = 1950 + i if i < 5 else 1990 + i
+                if i < 5:
+                    self._add_country(s, fid, countries[i], f"batch2-{i}", f"c{i}")
+                if i < 3:
+                    self._add_credit(s, fid, self.director, "Directing", "Director", f"{i:02x}")
+            s.commit()
+
+        # Re-read counts across A13 (10 films), A15 (3 by confirmed director), A16 (5 regions), A20 (5 pre-1960)
+        self.assertTrue(service.detail("A13")["unlocked"])
+        self.assertEqual(service.detail("A13")["count"], 11)  # Beta (seeded watched) + 10 extra watched
+        self.assertFalse(service.detail("A14")["unlocked"])
+        self.assertTrue(service.detail("A15")["unlocked"])
+        self.assertEqual(service.detail("A15")["director"]["id"], self.director)
+        self.assertTrue(service.detail("A16")["unlocked"])
+        self.assertEqual(service.detail("A16")["count"], 5)
+        self.assertEqual(len(service.films("A16", "earned", 20, 0, country="IT")["items"]), 1)
+        self.assertTrue(service.detail("A20")["unlocked"])
+        self.assertEqual(service.detail("A20")["count"], 5)
+
+    def test_a17_darkroom_notes_unlocks_on_tenth_written_review_and_revokes_on_clear(self):
+        movies = self._extra_films(10, start=40)
+        self.assertFalse(service.detail("A17")["unlocked"])
+        # Blank notes do not count; writing notes on 9 films stays at 9/10.
+        for i, fid in enumerate(movies[:9]):
+            viewing_manager.create(fid, "2026-01-01", notes=f"Thoughtful reflection {i}")
+        blank = viewing_manager.create(movies[9], "2026-01-01", notes="   ")
+        self.assertEqual(service.detail("A17")["count"], 9)
+        self.assertFalse(service.detail("A17")["unlocked"])
+        service.claim(True)
+
+        # Updating an existing viewing with notes crosses the 10-film threshold live.
+        updated = viewing_manager.update(
+            blank["id"],
+            changes={"notes": "Finally wrote down a review."},
+            revision=blank["revision"],
+            idempotency_key="a17-note-unlock-0001",
+        )
+        self.assertTrue(service.detail("A17")["unlocked"])
+        self.assertEqual(service.claim(False)["unlocked"], ["A17"])
+
+        # Clearing the note drops count back to 9 and suspends unlock.
+        viewing_manager.update(
+            updated["id"],
+            changes={"notes": None},
+            revision=updated["revision"],
+            idempotency_key="a17-note-clear-0002",
+        )
+        self.assertFalse(service.detail("A17")["unlocked"])
+        self.assertEqual(service.detail("A17")["count"], 9)
+
+    def test_a18_years_later_enforces_conservative_365_day_gap_and_suggests_old_viewings(self):
+        # Non-leap 364 days apart (2025-01-02 to 2026-01-01) does not qualify.
+        v1 = viewing_manager.create(self.alpha, "2025-01-02")
+        v2 = viewing_manager.create(self.alpha, "2026-01-01")
+        self.assertFalse(service.detail("A18")["unlocked"])
+        # Year precision 2025 vs 2026 is ambiguous (< 365 days possible) and must not qualify.
+        viewing_manager.create(self.beta, "2025")
+        viewing_manager.create(self.beta, "2026")
+        self.assertFalse(service.detail("A18")["unlocked"])
+        # Unknown date never counts.
+        viewing_manager.create(self.alpha, None)
+        self.assertFalse(service.detail("A18")["unlocked"])
+        # Alpha's 2025-01-02 viewing is > 1 year old relative to today (2026-12), so Alpha appears as an A18 candidate.
+        candidates = [f["film_id"] for f in service.films("A18", "next", 10, 0)["items"]]
+        self.assertIn(self.alpha, candidates)
+        service.claim(True)
+
+        # Updating v2 to 2026-01-02 (exact 365-day gap from 2025-01-02) triggers A18 live.
+        viewing_manager.update(
+            v2["id"],
+            watched_at="2026-01-02",
+            revision=v2["revision"],
+            idempotency_key="a18-gap-unlock-0001",
+        )
+        self.assertTrue(service.detail("A18")["unlocked"])
+        self.assertEqual(service.claim(False)["unlocked"], ["A18"])
+
+        # Deleting the earlier viewing removes the gap and revokes unlock.
+        viewing_manager.delete(v1["id"], revision=v1["revision"])
+        self.assertFalse(service.detail("A18")["unlocked"])
+
+        # Year-only precision qualifies when years differ by >= 2 (2024 vs 2026).
+        viewing_manager.create(self.beta, "2024")
+        self.assertTrue(service.detail("A18")["unlocked"])
+
+    def test_a18_rejects_adjacent_year_mixed_precision_and_overflow_timestamps(self):
+        from app.services.achievement_facts import _viewing_date
+        from app.services.viewings import ViewingDateError, normalize_watched_at
+
+        # Adjacent year mixed precision (2023 + 2024-12-31) must NOT qualify despite leap-year 366 days.
+        viewing_manager.create(self.alpha, "2023")
+        viewing_manager.create(self.alpha, "2024-12-31")
+        self.assertFalse(service.detail("A18")["unlocked"])
+
+        # Two calendar years apart (2023 + 2025-01-01) qualifies.
+        viewing_manager.create(self.alpha, "2025-01-01")
+        self.assertTrue(service.detail("A18")["unlocked"])
+
+        # Out-of-UTC-range timestamps are rejected on ingestion and handled defensively on reads.
+        with self.assertRaises(ViewingDateError):
+            normalize_watched_at("0001-01-01T00:00:00+01:00")
+        self.assertIsNone(_viewing_date("0001-01-01T00:00:00+01:00", "timestamp"))
+
+    def test_a15_director_lock_persists_across_codirector_and_historical_counts(self):
+        from app.canonical_models import ExternalIdentity, GraphEntity, Person
+
+        codir_a = "person_" + "0" * 32  # Lexicographically smaller than codir_b
+        codir_b = "person_" + "f" * 32
+        movies = [f"film_{index:032x}" for index in range(60, 65)]
+        with Session(self.engine) as s:
+            for index, fid in enumerate(movies, 60):
+                s.add(GraphEntity(id=fid, entity_type="film"))
+                s.flush()
+                s.add(Film(id=fid, canonical_title=f"Auteur {index}", release_year=2005))
+            for pid, name, tmdb_id in ((codir_a, "Co-Director A", "910001"), (codir_b, "Co-Director B", "910002")):
+                s.add(GraphEntity(id=pid, entity_type="person"))
+                s.flush()
+                s.add(Person(
+                    id=pid, canonical_name=name, normalized_name=name.lower(),
+                    resolution_status="verified",
+                ))
+                s.flush()
+                s.add(ExternalIdentity(
+                    id="identity_" + tmdb_id.zfill(32), entity_id=pid,
+                    provider="tmdb.person", external_id=tmdb_id, provenance_kind="nfo",
+                ))
+            s.flush()
+            # First 3 films directed by codir_b; 3rd film is co-directed by codir_a.
+            for i in range(3):
+                self._add_credit(s, movies[i], codir_b, "Directing", "Director", f"b{i}")
+            self._add_credit(s, movies[2], codir_a, "Directing", "Director", "a2")
+            # Next 2 films directed by codir_a so codir_a later also reaches 3 films.
+            self._add_credit(s, movies[3], codir_a, "Directing", "Director", "a3")
+            self._add_credit(s, movies[4], codir_a, "Directing", "Director", "a4")
+            s.commit()
+
+        # Watching movies 0, 1, 2 unlocks A15 for codir_b and persists codir_b.
+        for fid in movies[:3]:
+            viewing_manager.create(fid, "2026-01-02")
+        self.assertEqual(service.detail("A15")["director"]["id"], codir_b)
+        self.assertEqual(service.claim(False)["unlocked"], ["A15"])
+
+        # Watching movies 3 and 4 brings codir_a to 3 films (smaller ID), but A15 stays locked on codir_b.
+        for fid in movies[3:]:
+            viewing_manager.create(fid, "2026-01-03")
+        self.assertEqual(service.detail("A15")["director"]["id"], codir_b)
+
+    def test_diary_note_edit_does_not_create_unrelated_live_awards_and_a17_reachability_includes_unwatched(self):
+        from app.services.achievement_rules import FilmFacts, Progress
+
+        # Seed 9 extra watched films (10 total with Beta) directly via ORM, leaving A13 unclaimed.
+        movies = self._extra_films(9, start=80)
+        first_v = viewing_manager.list_profile(film_id=movies[0])["items"][0]["viewing"]
+
+        # Editing notes on one of the 10 films must NOT trigger a live A13 award.
+        viewing_manager.update(
+            first_v["id"],
+            changes={"notes": "A reflective diary note."},
+            revision=first_v["revision"],
+            idempotency_key="diary-edit-no-a13-0001",
+        )
+        self.assertEqual(service.claim(False)["unlocked"], [])
+        self.assertIn("A13", service.claim(True)["history"])
+
+        # A17 reachability: 7 reviewed + 1 watched without note + 3 unwatched = 11 >= 10 -> reachable.
+        watched = {f"f{i}": FilmFacts(f"f{i}", 2000, 1) for i in range(8)}
+        available = {**watched, **{f"u{i}": FilmFacts(f"u{i}", 2000, 0) for i in range(3)}}
+        prog = Progress(watched, {}, False, reviewed_films={f"f{i}" for i in range(7)})
+        cands = prog.candidates(available, {})
+        self.assertEqual(cands["A17"][0], "f7")
+        self.assertTrue(prog.reachable("A17", available, cands))
+
+    def test_a19_cinematic_echoes_requires_accepted_visible_genealogy_edge(self):
+        # Beta is already watched in setUp; Alpha is unwatched.
+        stamp = "2026-12-01T00:00:00+00:00"
+        aid = "assert_" + "e" * 32
+        qualifier_hash = assertion_qualifier_hash({})
+        assertion_key = assertion_semantic_key(
+            subject_entity_id=self.alpha, object_entity_id=self.beta,
+            predicate="INFLUENCED_BY", qualifier_hash=qualifier_hash,
+        )
+        service.claim(True)
+        with Session(self.engine) as s:
+            # Proposed AI edge must never qualify or suggest candidates.
+            s.add(Assertion(
+                id=aid, subject_entity_id=self.alpha, object_entity_id=self.beta,
+                predicate="INFLUENCED_BY", qualifiers={}, qualifier_hash=qualifier_hash,
+                assertion_key=assertion_key, source_scope="inferred",
+                review_status="proposed", review_method="none",
+                first_seen_at=stamp, last_seen_at=stamp,
+            ))
+            s.add(AssertionProvenance(
+                id="aprov_" + "e" * 32, assertion_id=aid, origin_kind="rule",
+                origin_scope="inferred", origin_ref="test:echo",
+                first_observed_at=stamp, last_observed_at=stamp,
+            ))
+            s.commit()
+        self.assertEqual(service.films("A19", "next", 10, 0)["items"], [])
+
+        # Accept the genealogy assertion as user-reviewed.
+        with Session(self.engine) as s:
+            row = s.get(Assertion, aid)
+            row.review_status = "accepted"
+            row.review_method = "user"
+            row.reviewed_by_profile_id = self.profile_id
+            row.reviewed_at = stamp
+            s.add(row)
+            s.commit()
+
+        # Alpha (unwatched) now shows up as the A19 candidate linked to watched Beta.
+        next_ids = [f["film_id"] for f in service.films("A19", "next", 10, 0)["items"]]
+        self.assertEqual(next_ids, [self.alpha])
+
+        # Watching Alpha unlocks A19 live and returns the formatted direct link.
+        viewing_manager.create(self.alpha, "2026-01-03")
+        detail = service.detail("A19")
+        self.assertTrue(detail["unlocked"])
+        self.assertEqual(detail["path"]["steps"][0]["relation"], "INFLUENCED_BY")
+        self.assertEqual(service.claim(False)["unlocked"], ["A19"])
+
+        # Hiding the relation immediately revokes A19.
+        with Session(self.engine) as s:
+            s.add(HiddenGenealogyRelation(profile_id=self.profile_id, film_id=self.alpha, assertion_id=aid))
+            s.commit()
+        self.assertFalse(service.detail("A19")["unlocked"])
+        self.assertIsNone(service.detail("A19").get("path"))

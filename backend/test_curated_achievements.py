@@ -528,3 +528,66 @@ class CuratedHallTests(unittest.TestCase):
         self.assertEqual([f["film_id"] for f in v2], films[1::-1])
         self.client.put(ROOT + "/preferences", json={"enabled": False})
         self.assertFalse(self._catalog()["has_preferences"])
+
+    def test_versioned_catalog_json_loads_30_rosters_12_combos_and_rejects_invalid_entries(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from app.services.achievement_catalog import (
+            CATALOG_SCHEMA_VERSION, COMBINATIONS, ROSTERS, TRUSTED_SOURCE_HOSTS, load_catalog,
+        )
+
+        self.assertEqual(CATALOG_SCHEMA_VERSION, 1)
+        self.assertEqual(len(ROSTERS), 30)
+        self.assertEqual(len(COMBINATIONS), 12)
+        for key in (
+            "series/godfather", "series/infernal", "series/rings", "series/future",
+            "series/before", "series/colors", "showcase/wave",
+            "series/dark-knight", "series/matrix", "series/apu", "series/koker",
+            "showcase/taiwan-new-cinema", "showcase/german-expressionism", "showcase/nordic-masters",
+        ):
+            self.assertIn(key, ROSTERS)
+            roster = ROSTERS[key]
+            self.assertTrue(roster.source_url.startswith("https://"))
+            host = roster.source_url.split("/")[2]
+            self.assertIn(host, TRUSTED_SOURCE_HOSTS)
+            self.assertGreaterEqual(len(roster.members), 3)
+
+        # Verify new combination unlocks cleanly (Taiwanese dramas).
+        tw_films = self._add([1989, 1991, 1994, 1996, 2000], "TW")
+        self._facts(tw_films, country="TW", genre=18)
+        self._settle()
+        combos = [b for b in self._pins("combo") if b.get("country") == "TW"]
+        self.assertEqual(len(combos), 1)
+        self.assertEqual(combos[0]["goal"], 5)
+
+        # Verify validator rejects untrusted source URLs, malformed dates, empty userinfo, port 0, or boolean IDs.
+        def write_case(tmp_dir: str, roster_override: dict) -> Path:
+            base = {
+                "key": "series/bad", "zh": "坏", "en": "Bad", "version": 1,
+                "source": "Criterion", "source_url": "https://www.criterion.com/list",
+                "reviewed_on": "2026-12-29",
+                "members": [
+                    {"zh": "一", "en": "One", "year": 2000, "tmdb": 1, "imdb": "tt0000001"},
+                    {"zh": "二", "en": "Two", "year": 2001, "tmdb": 2, "imdb": "tt0000002"},
+                ],
+                **roster_override,
+            }
+            p = Path(tmp_dir) / "bad.json"
+            p.write_text(json.dumps({"schema_version": 1, "rosters": [base], "combinations": []}), encoding="utf-8")
+            return p
+
+        with tempfile.TemporaryDirectory() as tmp:
+            for bad_case in (
+                {"source_url": "https://evil.example/list"},
+                {"source_url": "https://@www.criterion.com/list"},
+                {"source_url": "https://www.criterion.com:0/list"},
+                {"reviewed_on": "2026-02-30"},
+                {"version": True},
+                {"members": [
+                    {"zh": "一", "en": "One", "year": 2000, "tmdb": True, "imdb": "tt0000001"},
+                    {"zh": "二", "en": "Two", "year": 2001, "tmdb": 2, "imdb": "tt0000002"},
+                ]},
+            ):
+                with self.assertRaises(ValueError):
+                    load_catalog(write_case(tmp, bad_case))

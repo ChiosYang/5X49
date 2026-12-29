@@ -366,6 +366,22 @@ class AchievementRoster(SQLModel, table=True):
     manifest: dict[str, Any] = Field(sa_column=Column(JSON, nullable=False))
 
 
+class LibraryAchievementMilestone(SQLModel, table=True):
+    """Opt-in next-tier progression for an already-unlocked personal achievement."""
+    __tablename__ = "library_achievement_milestone"
+    __table_args__ = (
+        CheckConstraint("active_goal IS NULL OR active_goal > 0", name="ck_library_milestone_active_goal"),
+    )
+
+    entry_id: str = Field(primary_key=True, foreign_key="library_achievement.id", ondelete="CASCADE")
+    active_goal: int | None = None
+    achieved_goals: list[int] = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
+    trigger_viewing_id: str | None = Field(default=None, foreign_key="viewing.id", ondelete="SET NULL")
+    awarded_at: str | None = None
+    claimed: bool = True
+    updated_at: str = Field(default_factory=canonical_utc_now_iso)
+
+
 class LibraryAchievementState(SQLModel, table=True):
     __tablename__ = "library_achievement_state"
 

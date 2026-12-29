@@ -34,6 +34,8 @@ export function achievementLibraryEvent(event: Event) {
   }
   if (reason === "analysis_review_updated") {
     void mutate(API.achievement("A11"), undefined, { revalidate: true });
+    void mutate(API.achievement("A19"), undefined, { revalidate: true });
+    void mutate(API.achievements(), undefined, { revalidate: true });
   }
   if (["viewing_created", "viewing_updated", "viewing_deleted", "profile_state_updated"].includes(reason)) {
     if (/^film_[a-f0-9]{32}$/.test(filmId)) void mutate(API.filmViewings(filmId));

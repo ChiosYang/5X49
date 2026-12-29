@@ -9,7 +9,7 @@ import { Dialog } from "@/components/ui/Dialog";
 import { StateMessage } from "@/components/ui/Feedback";
 import { Link } from "@/i18n/routing";
 import { API } from "@/lib/api";
-import { classicGroups, filterBadges, hallHref, hallQuery, progressGap,
+import { classicGroups, filterBadges, hallHref, hallQuery, progressGap, romanTier,
   type Badge, type Catalog, type HallQuery, type PreferenceChange } from "@/lib/achievements";
 import { HISTORY_MESSAGE, dismissAwards, notifyAchievements, refreshAchievements, saveAchievement } from "@/lib/achievement-writes";
 import { BadgeArt, Progress, Rarity } from "./BadgeArt";
@@ -127,6 +127,9 @@ function BadgeTile({ badge, open, preview = false }: { badge: Badge; open: () =>
       {badge.shelved || badge.waiting ? <span className={styles.hint}>{t(badge.shelved ? "libraryPins.shelved" :
         badge.needs_confirmation ? "libraryPins.directors" : "libraryPins.wait")}</span> :
         badge.hidden ? <span className={styles.hint}>{t("clue")}</span> :
+        badge.milestone?.active_goal ? <Progress badge={badge} /> :
+        badge.milestone && badge.milestone.level > 1 ?
+          <span className={styles.tierTag}>{t("libraryPins.tierLabel", { tier: romanTier(badge.milestone.level) })}</span> :
         preview || badge.unlocked ? <Rarity badge={badge} /> : <Progress badge={badge} />}
     </button>
   );

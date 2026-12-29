@@ -12,20 +12,26 @@ from sqlmodel import Session, and_, func, select
 
 from app import database
 from app.canonical_models import (
-    AchievementAward as Award, LibraryAchievement as Entry, LibraryAchievementState as Settings,
-    Concept, LibraryFilmReadModel as Library, LibraryItem, Person, ProjectionState, Setting, Viewing, canonical_utc_now_iso,
+    AchievementAward as Award, LibraryAchievement as Entry,
+    LibraryAchievementMilestone as Milestone, LibraryAchievementState as Settings,
+    Concept, LibraryFilmReadModel as Library, LibraryItem, Person, ProjectionState,
+    Setting, Viewing, canonical_utc_now_iso,
 )
-from app.services.achievement_facts import available_films, film_page, library_directors, poster_rows, watched_films
+from app.services.achievement_facts import (
+    available_films, film_page, library_coverage, library_directors, poster_rows, watched_films,
+)
 from app.services import achievement_recommendations as dna
 from app.services.achievement_catalog import COMBINATIONS, ROSTERS
-from app.services.achievement_rules import BADGES, RULE_VERSION, FilmFacts
+from app.services.achievement_rules import BADGES, COUNTRY_COUNT_BADGES, RULE_VERSION, FilmFacts
 from app.services.achievement_screenings import (
     Screening, frozen_rosters, personal_key, personal_roster, publish, resolve_screenings, screening_rows,
 )
 from app.services.achievements import (
     AchievementError, _session, _Snapshot, achievement_service, claim_classic, set_notifications,
 )
-from app.services.library_achievement_rules import SIGNATURE_ERAS, Topic, collect_topics, memberships, select_topics
+from app.services.library_achievement_rules import (
+    MILESTONE_KINDS, SIGNATURE_ERAS, Topic, collect_topics, memberships, next_milestone_goal, select_topics,
+)
 from app.services.read_cache import sqlite_read_version
 
 GROUPS = {"director": "directors", "country": "world", "genre": "genres", "decade": "history", "eras": "history",
@@ -39,7 +45,7 @@ def _genres(session: Session) -> dict[str, str]:
         Concept.canonical_key.in_([c.genre for c in COMBINATIONS.values() if c.genre]))).all())
 
 
-def _published(session: Session, profile: str, matching: set[str] | None = None):
+def _published(session: Session, profile: str, matching: set[str] | None = None, *, include_awarded: bool = False):
     """Follow explicit canonical merges only. Keep all stored IDs, but surface one pin per subject."""
     aliases = {}
     for kind, model in (("director", Person), ("genre", Concept)):
@@ -69,7 +75,7 @@ def _published(session: Session, profile: str, matching: set[str] | None = None)
         key = aliases.get(row.topic, row.topic)
         # A viewing can never create a second first-attainment receipt. Reconciliation
         # and reads still consider all entries, including temporarily revoked ones.
-        if matching is not None:
+        if matching is not None and not include_awarded:
             if award_id:
                 settled.add(key)
             if key in settled:
@@ -112,7 +118,7 @@ class Hall(_Snapshot):
         # These stamps are committed with the facts. Lost browser events and restarts cannot lose work.
         stamps = session.exec(select(ProjectionState).where(ProjectionState.name.in_(
             ("library", "explore_films", "explore_facets", "cinema_dna"))).order_by(ProjectionState.name))
-        signature = ["library-v2.1-r1", self.profile, self.settings.changed_at,
+        signature = ["library-v2.3-r1", self.profile, self.settings.changed_at,
                      self.settings.directors, self.preferences.directors,
                      [(s.name, s.digest, s.status, s.projection_version, s.updated_at) for s in stamps]]
         self.revision = hashlib.sha256(json.dumps(signature, sort_keys=True).encode()).hexdigest()
@@ -139,6 +145,27 @@ class Hall(_Snapshot):
     def personal_awards(self) -> dict[str, Award]:
         return {a.badge_id: a for a in self.session.exec(select(Award).where(
             Award.profile_id == self.profile, Award.rule_version == RULE_VERSION, Award.badge_id.notin_(list(BADGES))))}
+
+    @cached_property
+    def all_milestones(self) -> dict[str, Milestone]:
+        entry_ids = list(self.entries) + list(self.links)
+        if not entry_ids:
+            return {}
+        return {
+            m.entry_id: m
+            for m in self.session.exec(
+                select(Milestone).where(Milestone.entry_id.in_(entry_ids))
+            )
+        }
+
+    @cached_property
+    def milestones(self) -> dict[str, Milestone]:
+        return {eid: ms for eid, ms in self.all_milestones.items() if eid in self.entries}
+
+    def milestone_rows(self, entry_id: str) -> list[Milestone]:
+        """Return canonical winner's milestone row followed by any merged alias rows."""
+        ids = [entry_id, *sorted(alias for alias, winner in self.links.items() if winner == entry_id)]
+        return [self.all_milestones[eid] for eid in ids if eid in self.all_milestones]
 
     @cached_property
     def index(self) -> _Index:
@@ -187,6 +214,12 @@ class Hall(_Snapshot):
         return self.index.people
 
     @cached_property
+    def progress(self):
+        # Ensure classic A15/A19 candidate discovery sees the current available library snapshot.
+        self.load_candidate_context(self.available)
+        return super().progress
+
+    @cached_property
     def eligible_directors(self) -> set[str]:
         return {pid for pid, row in self.people.items() if row["source"] != "pending"}
 
@@ -218,6 +251,8 @@ class Hall(_Snapshot):
             award = self.personal_awards.get(entry.id)
             if award:
                 award.claimed = True
+            for milestone in self.milestone_rows(entry.id):
+                milestone.claimed = True
         entry.shelved = shelved
         self.invalidate()
 
@@ -232,10 +267,55 @@ class Hall(_Snapshot):
             return {"name": {"zh": screening.roster.zh, "en": screening.roster.en}}
         return {}
 
+    def milestone_summary(self, entry: Entry, topic: Topic) -> dict | None:
+        if topic.kind not in MILESTONE_KINDS or not topic.done(entry.goal):
+            return None
+        rows = self.milestone_rows(entry.id)
+        achieved = sorted({
+            g for row in rows for g in (row.achieved_goals or ())
+            if g > entry.goal and topic.done(g)
+        })
+        active_goals = [row.active_goal for row in rows if row.active_goal and row.active_goal > entry.goal]
+        remaining_active = []
+        for goal in active_goals:
+            if topic.done(goal):
+                achieved = sorted({*achieved, goal})
+            else:
+                remaining_active.append(goal)
+        active = remaining_active[0] if remaining_active else None
+        highest = max([entry.goal, *achieved])
+        if active is not None:
+            can_advance = False
+            next_goal = active
+            waiting = not topic.reachable(active)
+        else:
+            candidate = next_milestone_goal(topic.kind, highest)
+            reachable = bool(candidate and topic.reachable(candidate))
+            can_advance = reachable and not entry.shelved
+            next_goal = candidate if reachable else None
+            waiting = False
+        awarded_at = max(
+            (
+                row.awarded_at for row in rows
+                if row.awarded_at and any(g > entry.goal and topic.done(g) for g in (row.achieved_goals or ()))
+            ),
+            default=None,
+        )
+        return {
+            "level": len(achieved) + 1,
+            "active_goal": active,
+            "next_goal": next_goal,
+            "can_advance": can_advance,
+            "achieved_goals": achieved,
+            "waiting": waiting,
+            "awarded_at": awarded_at if achieved else None,
+        }
+
     def personal_summary(self, entry: Entry) -> dict:
         topic = self.topic(entry)
         done = topic.done(entry.goal)
         award = self.personal_awards.get(entry.id) if done else None
+        milestone = self.milestone_summary(entry, topic)
         return {
             "id": entry.id, "group": GROUPS[topic.kind], "kind": topic.kind,
             "label": topic.label or entry.label, "initial_size": entry.initial_size, **self.name(topic),
@@ -249,6 +329,7 @@ class Hall(_Snapshot):
             "covered": sorted(topic.covered) if topic.kind in ("eras", "signature") else [],
             "source": award.source if award else "history" if done else None,
             "awarded_at": award.awarded_at if award else None,
+            "milestone": milestone,
         }
 
     @cached_property
@@ -273,11 +354,10 @@ class Hall(_Snapshot):
         for badge in self.items:
             if badge["unlocked"] or badge["hidden"] or badge.get("shelved") or badge.get("waiting") or not badge["candidate_count"]:
                 continue
-            if badge["id"] == "A06":
-                covered = set(self.progress.countries)
-                for fid in self.choices["A06"]:
-                    covered.update(self.available[fid].countries)
-                if len(covered) < badge["goal"]:
+            if badge["id"] in BADGES:
+                if badge["id"] in ("A12", "A17", "A18"):
+                    continue
+                if not self.progress.reachable(badge["id"], self.available, self.choices):
                     continue
             elif badge["count"] + badge.get("option_count", badge["candidate_count"]) < badge["goal"]:
                 continue
@@ -292,7 +372,7 @@ class Hall(_Snapshot):
     def recommendations(self) -> dict:
         default = {"recommended": None, "recommendation": {"reason": "progress"}, "alternative": None}
         if not self.settings.enabled:
-            return {**default, "recommended": self.progress.recommend(self.choices)}
+            return {**default, "recommended": self.progress.recommend(self.choices, self.available)}
         if self.blocked or not self.playable:
             return default
         tracked = self.links.get(self.settings.tracked, self.settings.tracked)
@@ -319,7 +399,7 @@ class Hall(_Snapshot):
 
     def order_choices(self, key: str) -> tuple[list[str], dict[str, list[str]]]:
         ids = self.next_films(key)
-        if key == "A12":
+        if key in ("A12", "A17", "A18"):
             return ids, {}
         overlaps = {}
         allowed = set(ids)
@@ -337,7 +417,7 @@ class Hall(_Snapshot):
 
         def order(fid: str):
             preference = dna.film_preference(self.index.scores, self.available[fid], subject)
-            regions = len(self.available[fid].countries - self.progress.countries) if key == "A06" else 0
+            regions = len(self.available[fid].countries - self.progress.countries) if key in COUNTRY_COUNT_BADGES else 0
             return bool(needs_eras and not topic.new_era(fid)), -len(overlaps.get(fid, ())), -regions, -dna.rank(preference)
 
         ordered = sorted(ids, key=order)
@@ -354,9 +434,15 @@ class Hall(_Snapshot):
         items = self.items
         selected = self.links.get(self.preferences.equipped, self.preferences.equipped)
         unlocked = {b["id"] for b in items if b["unlocked"]}
+        pending_directors = sum(
+            1 for pid, person in self.people.items()
+            if person["source"] == "pending" and self.topics["director/" + pid].size >= 3
+        )
+        coverage = library_coverage(self.session, self.profile, self.available, pending_directors)
         return {
             "version": 2, "items": items, "available": len(self.available), "watched": len(self.watched),
-            "unmatched": sum(not f.matched for f in self.available.values()),
+            "unmatched": coverage["unmatched"],
+            "coverage": coverage,
             "has_preferences": bool(self.index.scores),
             "partial_screenings": 0 if self.blocked else sum(s.partial for s in self.index.screenings.values()),
             **self.recommendations(),
@@ -393,9 +479,47 @@ def capture_library_viewing(state: _Snapshot, film_id: str, viewing_id: str) -> 
         entry = entries.pop(key)
         if screenings[key].topic.crossed(film_id, entry.goal):
             state.record(entry.id, "viewing", trigger=viewing_id, silent=entry.shelved)
-    if not entries:
+
+    # Also check already-unlocked personal themes with an opt-in active milestone target,
+    # following canonical topic merges through the same deterministic _published winner selection.
+    active_milestones: list[tuple[str, Entry, Milestone]] = []
+    if units:
+        winners, winner_subjects, alias_links = _published(
+            state.session, state.profile, set(units), include_awarded=True
+        )
+        winner_by_id = {entry.id: (winner_subjects[entry.id], entry) for entry in winners.values()}
+        entry_map: dict[str, tuple[str, Entry]] = dict(winner_by_id)
+        for alias_id, winner_id in alias_links.items():
+            if winner_id in winner_by_id:
+                entry_map[alias_id] = winner_by_id[winner_id]
+        if entry_map:
+            ms_rows = state.session.exec(
+                select(Milestone)
+                .where(
+                    Milestone.entry_id.in_(list(entry_map)),
+                    Milestone.active_goal.is_not(None),
+                )
+                .order_by(Milestone.entry_id)
+            ).all()
+            for milestone in ms_rows:
+                target_key, winner_entry = entry_map[milestone.entry_id]
+                if target_key in units:
+                    active_milestones.append((target_key, winner_entry, milestone))
+
+    if not entries and not active_milestones:
         return
-    nominees = {key: Topic(key, e.label) for key, e in entries.items()}
+
+    all_targets = {key: e.goal for key, e in entries.items()}
+    milestone_labels: dict[str, str] = {}
+    for key, winner_entry, milestone in active_milestones:
+        milestone_labels.setdefault(key, winner_entry.label)
+        if milestone.active_goal:
+            all_targets[key] = max(all_targets.get(key, 0), milestone.active_goal)
+
+    nominees = {
+        key: Topic(key, entries[key].label if key in entries else milestone_labels[key])
+        for key in all_targets
+    }
     if any(t.kind == "director" for t in nominees.values()):
         people = library_directors(state.session, film.directors, set(state.directors.values()), set(settings.directors))
         allowed = {pid for pid, info in people.items() if info["source"] != "pending"}
@@ -408,12 +532,24 @@ def capture_library_viewing(state: _Snapshot, film_id: str, viewing_id: str) -> 
             if topic:
                 topic.watched[seen.id] = unit
                 already_covered = key == "eras/all" and seen.id != film_id and unit == units[key]
-                if already_covered or (key not in ("eras/all", "signature/5x49") and len(topic.watched) > entries[key].goal):
+                if already_covered or (key not in ("eras/all", "signature/5x49") and len(topic.watched) > all_targets[key]):
                     del nominees[key]
     for key, entry in entries.items():
         topic = nominees.get(key)
         if topic and topic.crossed(film_id, entry.goal):
             state.record(entry.id, "viewing", trigger=viewing_id, silent=entry.shelved)
+    for key, winner_entry, milestone in active_milestones:
+        topic = nominees.get(key)
+        target = milestone.active_goal
+        if topic and target and topic.crossed(film_id, target):
+            now = canonical_utc_now_iso()
+            milestone.achieved_goals = sorted({*(milestone.achieved_goals or ()), target})
+            milestone.active_goal = None
+            milestone.trigger_viewing_id = viewing_id
+            milestone.awarded_at = now
+            milestone.claimed = winner_entry.shelved or not state.preferences.notifications
+            milestone.updated_at = now
+            state.session.add(milestone)
 
 
 class LibraryAchievementService:
@@ -442,6 +578,8 @@ class LibraryAchievementService:
                 settings.enabled = changes["enabled"]
                 for award in state.personal_awards.values():
                     award.claimed = True
+                for milestone in state.all_milestones.values():
+                    milestone.claimed = True
                 if settings.enabled:
                     for entry in state.entries.values():
                         if entry.id not in state.personal_awards and state.topic(entry).done(entry.goal):
@@ -476,6 +614,64 @@ class LibraryAchievementService:
             state.shelve(state.require_entry(key), shelved)
             return {"id": key, "shelved": shelved}
 
+    def milestone(self, key: str, action: str) -> dict:
+        with _session(write=True) as session:
+            state = Hall(session)
+            entry = state.require_entry(key)
+            topic = state.topic(entry)
+            if topic.kind not in MILESTONE_KINDS or not topic.done(entry.goal):
+                raise AchievementError("milestone_unavailable")
+            rows = state.milestone_rows(entry.id)
+            row = state.all_milestones.get(entry.id)
+            now = canonical_utc_now_iso()
+            if action == "cancel":
+                changed = False
+                for item in rows:
+                    if item.active_goal is not None:
+                        item.active_goal = None
+                        item.updated_at = now
+                        session.add(item)
+                        changed = True
+                if changed:
+                    state.invalidate()
+                return {"id": entry.id, "milestone": state.milestone_summary(entry, topic)}
+
+            if entry.shelved:
+                raise AchievementError("milestone_unavailable")
+            achieved = sorted({
+                g for item in rows for g in (item.achieved_goals or ())
+                if g > entry.goal and topic.done(g)
+            })
+            for item in rows:
+                if item.active_goal and item.active_goal > entry.goal:
+                    if topic.done(item.active_goal):
+                        achieved = sorted({*achieved, item.active_goal})
+                        item.achieved_goals = sorted({*(item.achieved_goals or ()), item.active_goal})
+                        item.active_goal = None
+                        item.updated_at = now
+                        session.add(item)
+                    else:
+                        raise AchievementError("milestone_already_active")
+            highest = max([entry.goal, *achieved])
+            target = next_milestone_goal(topic.kind, highest)
+            if target is None or not topic.reachable(target):
+                raise AchievementError("milestone_unavailable")
+            if row is None:
+                row = Milestone(entry_id=entry.id, achieved_goals=achieved, claimed=True, updated_at=now)
+                state.all_milestones[entry.id] = row
+                state.milestones[entry.id] = row
+            if topic.done(target):
+                row.achieved_goals = sorted({*achieved, target})
+                row.active_goal = None
+                row.claimed = True
+            else:
+                row.achieved_goals = achieved
+                row.active_goal = target
+            row.updated_at = now
+            session.add(row)
+            state.invalidate()
+            return {"id": entry.id, "milestone": state.milestone_summary(entry, topic)}
+
     def claim(self, include_history: bool = True) -> dict:
         with _session(write=True) as session:
             state = Hall(session)
@@ -500,6 +696,51 @@ class LibraryAchievementService:
                     if topic.done(entry.goal) and (award.source == "history" or trigger_film in topic.watched):
                         result["history" if award.source == "history" else "unlocked"].append(entry.id)
                 award.claimed = True
+
+            # Reconcile and claim opt-in milestone completions (including merged alias entries),
+            # validating the actual pending tier and its confirmed, undeleted trigger viewing.
+            all_entry_ids = list(state.entries) + list(state.links)
+            if state.settings.enabled and all_entry_ids:
+                ms_receipts = (
+                    select(Milestone, Viewing.film_id)
+                    .outerjoin(
+                        Viewing,
+                        and_(
+                            Viewing.id == Milestone.trigger_viewing_id,
+                            Viewing.profile_id == state.profile,
+                            Viewing.deleted_at.is_(None),
+                            Viewing.review_status == "confirmed",
+                        ),
+                    )
+                    .where(Milestone.entry_id.in_(all_entry_ids))
+                    .order_by(Milestone.entry_id)
+                )
+                for ms, trigger_film in session.exec(ms_receipts):
+                    winner_id = state.links.get(ms.entry_id, ms.entry_id)
+                    entry = state.entries.get(winner_id)
+                    if not entry:
+                        continue
+                    topic = state.topic(entry)
+                    if include_history and ms.active_goal and topic.done(ms.active_goal):
+                        ms.achieved_goals = sorted({*(ms.achieved_goals or ()), ms.active_goal})
+                        ms.active_goal = None
+                        ms.claimed = True
+                        ms.updated_at = canonical_utc_now_iso()
+                        session.add(ms)
+                    if not ms.claimed:
+                        pending_goal = max(ms.achieved_goals, default=0)
+                        trigger_ok = trigger_film is not None and trigger_film in topic.watched
+                        if (
+                            state.preferences.notifications
+                            and not entry.shelved
+                            and pending_goal > entry.goal
+                            and topic.done(pending_goal)
+                            and trigger_ok
+                        ):
+                            if entry.id not in result["unlocked"]:
+                                result["unlocked"].append(entry.id)
+                        ms.claimed = True
+                        session.add(ms)
             return result
 
     def detail(self, key: str) -> dict:
@@ -517,7 +758,7 @@ class LibraryAchievementService:
     def films(self, key, kind, limit, offset, country, preview, decade=None) -> dict:
         if decade and (key in BADGES or kind != "earned" or preview):
             raise AchievementError("invalid_achievement_filter", 422)
-        if key in BADGES and (kind == "earned" or key == "A12"):
+        if key in BADGES and (kind == "earned" or key in ("A12", "A17", "A18")):
             return achievement_service.films(key, kind, limit, offset, country, preview)
         earned = kind == "earned"
         if country or (preview and (offset or not earned)):
@@ -535,6 +776,11 @@ class LibraryAchievementService:
                     ids = [fid for fid in ids if topic.watched[fid] == decade]
                 if entry.id in state.personal_awards and topic.done(entry.goal):
                     trigger = state.personal_awards[entry.id].trigger_viewing_id
+                for ms in state.milestone_rows(entry.id):
+                    top_goal = max(ms.achieved_goals, default=0)
+                    if ms.trigger_viewing_id and top_goal > entry.goal and topic.done(top_goal):
+                        trigger = ms.trigger_viewing_id
+                        break
             else:
                 ids, overlaps = state.order_choices(key)
                 films = state.available

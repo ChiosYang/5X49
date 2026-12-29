@@ -8,6 +8,23 @@ export type LibraryKind = "director" | "country" | "genre" | "decade" | "eras" |
 export type Name = { zh: string; en: string };
 export type Taste = { reason: "preference"; dimension: "country" | "genre" | "decade" | "director";
   label: string; rated_count: number; average: number };
+export type Milestone = {
+  level: number;
+  active_goal: number | null;
+  next_goal: number | null;
+  can_advance: boolean;
+  achieved_goals: number[];
+  waiting: boolean;
+  awarded_at?: string | null;
+};
+export type Coverage = {
+  unmatched: number;
+  missing_year: number;
+  missing_country: number;
+  missing_genre: number;
+  unverified_directors: number;
+  open_identity_reviews: number;
+};
 export type Screening = {
   name: Name; kind: ScreeningKind; version: number; source: string; source_url: string; reviewed_on: string;
   count: number; goal: number; badge_id: string | null; suggestion_id?: string | null;
@@ -30,14 +47,14 @@ export type Badge = TopicFields & {
   candidate_count?: number; film_count?: number;
   kind?: LibraryKind; label?: string; initial_size?: number; outside?: number; screening?: Screening;
   shelved?: boolean; waiting?: boolean; needs_confirmation?: boolean; option_count?: number;
-  variant?: number;
+  variant?: number; milestone?: Milestone | null;
 };
 export type Catalog = {
   items: Badge[]; recommended: string | null; available: number; watched: number;
   notifications: boolean; selected: string | null; equipped: string | null;
   tracked: string | null; enabled: boolean; syncing: boolean; incomplete: boolean; revision: string;
   aliases?: Record<string, string>;
-  unmatched: number; partial_screenings?: number; has_preferences?: boolean;
+  unmatched: number; coverage?: Coverage; partial_screenings?: number; has_preferences?: boolean;
   recommendation?: Taste | { reason: "progress" | "tracked" };
   alternative?: { id: string; available: number; watched: number } | null;
 };
@@ -71,7 +88,7 @@ export const hallDefaults: HallQuery = {
 
 export function hallQuery(params: Pick<URLSearchParams, "get">): HallQuery {
   const shelf = params.get("shelf"), status = params.get("status"), show = params.get("show");
-  const validId = (key: string) => /^(?:A(?:0[1-9]|1[0-2])|lib_[0-9a-f]{32})$/.test(params.get(key) ?? "") ? params.get(key)! : "";
+  const validId = (key: string) => /^(?:A(?:0[1-9]|1[0-9]|20)|lib_[0-9a-f]{32})$/.test(params.get(key) ?? "") ? params.get(key)! : "";
   const personal = params.get("scope") === "personal";
   const badge = validId("badge"), rawOffset = params.get("offset") ?? "";
   const section = badge && (show === "earned" || show === "next") ? show : "summary";
@@ -82,7 +99,7 @@ export function hallQuery(params: Pick<URLSearchParams, "get">): HallQuery {
     scope: personal ? "personal" : "classic",
     badge, pick: validId("pick"), category: groups.find(g => g === params.get("category")) ?? "",
     status: status === "unlocked" || status === "locked" || (personal && status === "shelved") ? status : "all",
-    country: /^A0[6789]$/.test(badge) && section === "earned" && /^[A-Z]{2}$/.test(country) ? country : "",
+    country: /^(?:A0[6789]|A16)$/.test(badge) && section === "earned" && /^[A-Z]{2}$/.test(country) ? country : "",
     decade: badge.startsWith("lib_") && section === "earned" && /^[1-9][0-9]{2}0$/.test(decade) ? decade : "",
     show: section, offset: section !== "summary" && /^\d{1,7}$/.test(rawOffset) ? Number(rawOffset) : 0,
   };
@@ -109,7 +126,8 @@ export function isScreening(kind?: LibraryKind): kind is ScreeningKind {
 }
 
 export function progressGap(badge: Badge | Suggestion) {
-  const films = Math.max(0, (badge.goal ?? 0) - (badge.count ?? 0));
+  const goal = "milestone" in badge && badge.milestone?.active_goal ? badge.milestone.active_goal : (badge.goal ?? 0);
+  const films = Math.max(0, goal - (badge.count ?? 0));
   const eras = Math.max(0, (badge.era_goal ?? 0) - (badge.covered?.length ?? 0));
   return { films, eras, total: Math.max(films, eras) };
 }
@@ -118,7 +136,20 @@ export function needsSlot(item: Suggestion) {
   return !(item.unlocked ?? (progressGap(item).total === 0));
 }
 
-const publishers = new Set(["www.criterion.com", "www.paramountmovies.com", "www.fathomentertainment.com", "www.universalpicturesathome.com"]);
+export function romanTier(level: number) {
+  return ["", "I", "II", "III", "IV", "V", "VI", "VII"][level] ?? String(level);
+}
+
+const publishers = new Set([
+  "www.criterion.com",
+  "www.paramountmovies.com",
+  "www.fathomentertainment.com",
+  "www.universalpicturesathome.com",
+  "www.warnerbros.com",
+  "www.bfi.org.uk",
+  "www.starwars.com",
+  "www.wikidata.org",
+]);
 
 export function screeningSource(value: string) {
   try {

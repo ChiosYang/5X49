@@ -1117,7 +1117,33 @@
       "confirmed": "已确认",
       "waitReason": "等待片源 · 目标还差 {missing} 部，当前有 {available} 部可选。",
       "waitEras": "等待片源 · 还差 {missing} 个年代，当前可覆盖 {available} 个。",
-      "chooseReplacement": "换下这个专题"
+      "chooseReplacement": "换下这个专题",
+      "tierLabel": "{tier} 阶",
+      "milestoneTitle": "进阶里程碑",
+      "milestoneOffer": "当前片库支持继续深入，可自选开启 {goal} 部进阶目标。原徽章荣誉永久保留。",
+      "milestoneOfferEras": "当前片库支持继续探索，可自选开启 {goal} 个年代的进阶目标。原徽章荣誉永久保留。",
+      "milestoneAdvance": "开启 {goal} 部进阶",
+      "milestoneAdvanceEras": "开启 {goal} 个年代进阶",
+      "milestoneActive": "进阶进行中 · 当前 {count} / {goal} 部，原徽章荣誉与称号保持不变。",
+      "milestoneActiveEras": "进阶进行中 · 当前 {count} / {goal} 个年代，原徽章荣誉与称号保持不变。",
+      "milestoneWaiting": "进阶目标为 {goal} 部，当前片库暂缺足够未看影片。",
+      "milestoneWaitingEras": "进阶目标为 {goal} 个年代，当前片库暂缺更多未覆盖年代。",
+      "milestoneCancel": "暂缓进阶",
+      "milestoneReached": "已完成进阶目标 · {goals} 部",
+      "milestoneReachedEras": "已完成进阶目标 · {goals} 个年代",
+      "milestoneRemaining": "距 {goal} 部进阶还差 {count} 部",
+      "milestoneRemainingEras": "距 {goal} 个年代进阶还差 {count} 个年代",
+      "coverageTitle": "片库覆盖提示",
+      "coverageUnmatched": "{count} 部未匹配身份",
+      "coverageIdentityReviews": "{count} 项待核对身份",
+      "coverageDirectors": "{count} 位本地导演待确认",
+      "coverageYear": "{count} 部缺上映年",
+      "coverageCountry": "{count} 部缺制作地区",
+      "coverageGenre": "{count} 部缺类型",
+      "coveragePartialSeries": "{count} 个片单待补齐",
+      "coverageReview": "核对影片身份",
+      "coverageConfirmDirectors": "去确认本地导演",
+      "coverageSeries": "查看待补齐片单"
     },
     "dismiss": "关闭成就提醒",
     "dismissHistory": "关闭历史成就汇总",
@@ -1186,6 +1212,9 @@
     "rewatch": "重看记录",
     "watchOrder": "按观影顺序排列",
     "countriesLeft": "还差 {count} 个国家或地区",
+    "reviewsLeft": "再写 {count} 部短评即可解锁",
+    "rewatchGapLeft": "间隔满一年重看同一部电影即可解锁",
+    "echoRemaining": "看过一对直接关联的影片即可解锁",
     "remaining": "再看 {count} 部即可解锁",
     "openMemory": "回看《{title}》的观影记录",
     "times": "已看 {count} 次",
@@ -1211,6 +1240,7 @@
     "connections": "关联路径",
     "findPath": "查找路径",
     "pathRule": "在电影谱系中选择两部电影并查找路径。只计入事实与已审核关系。",
+    "echoRule": "看过两部在电影谱系中直接相连的电影。只计入事实与已审核关系，隐藏或仅 AI 提议的关系不计。",
     "pathHidden": "这条路径当前不可见。首次探索记录已保留。",
     "wear": "佩戴称号",
     "remove": "卸下称号",
@@ -1297,6 +1327,46 @@
         "name": "土拨鼠之日",
         "rule": "同一部电影累计看过 5 次",
         "art": "土拨鼠把闹钟抱在怀里。铃声响起，今天的故事又从头放映。"
+      },
+      "A13": {
+        "name": "初入光影",
+        "rule": "看过 10 部不同的电影",
+        "art": "银金色 35mm 胶片卷轴微微松开，几格母贝胶片在星光下展开。"
+      },
+      "A14": {
+        "name": "半百胶片",
+        "rule": "看过 50 部不同的电影",
+        "art": "宝石蓝胶片铁盒半启，一圈流动的光影丝带旋出盒外。"
+      },
+      "A15": {
+        "name": "初识作者",
+        "rule": "看过同一位已确认导演执导的 3 部电影",
+        "art": "铜金色取景器斜倚在三格珠光胶片上，镜片映出翡翠与琥珀光晕。"
+      },
+      "A16": {
+        "name": "越过国界",
+        "rule": "看过来自 5 个国家或地区的电影",
+        "art": "复古指南针与一圈穿孔胶片交缠，指向五方银幕。"
+      },
+      "A17": {
+        "name": "暗房手记",
+        "rule": "为 10 部不同的电影写下观影短评",
+        "art": "酒红色精装日记摊开珠光书页，钢笔尖亮起一颗金星。"
+      },
+      "A18": {
+        "name": "多年以后",
+        "rule": "间隔至少一年重看同一部电影",
+        "art": "打开的金壳怀表映着夜空与弯月，胶片沿着表缘绕过漫长时光。"
+      },
+      "A19": {
+        "name": "光影回响",
+        "rule": "看过两部在电影谱系中直接相连的电影",
+        "art": "一蓝一红两张胶片帧交错重叠，金色星轨桥连彼此。"
+      },
+      "A20": {
+        "name": "黄金时代",
+        "rule": "看过 5 部 1960 年以前上映的电影",
+        "art": "装饰艺术影院帷幕向两侧拉开，银幕上方亮起金色放射光芒。"
       }
     }
   },

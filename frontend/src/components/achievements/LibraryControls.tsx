@@ -4,7 +4,8 @@ import { useState, type ReactNode } from "react";
 import { ArrowRight, SlidersHorizontal, X } from "lucide-react";
 import { useTranslations } from "next-intl";
 import useSWR from "swr";
-import { needsSlot, type LocalDirector, type Suggestion } from "@/lib/achievements";
+import { Link } from "@/i18n/routing";
+import { needsSlot, type Coverage, type LocalDirector, type Suggestion } from "@/lib/achievements";
 import { refreshAchievements, saveAchievement } from "@/lib/achievement-writes";
 import { API } from "@/lib/api";
 import { Dialog } from "@/components/ui/Dialog";
@@ -17,6 +18,46 @@ import styles from "./achievements.module.css";
 
 type Section = "suggestions" | "directors" | "series" | "personal";
 type Choices = { items: (LocalDirector | Suggestion)[]; total: number; revision?: string };
+
+function CoverageBanner({ coverage, onOpenDirectors, onOpenSeries, partialScreenings, onClose }: {
+  coverage?: Coverage;
+  onOpenDirectors: () => void;
+  onOpenSeries: () => void;
+  partialScreenings?: number;
+  onClose?: () => void;
+}) {
+  const t = useTranslations("Achievements.libraryPins");
+  if (!coverage) return null;
+  const gaps: string[] = [];
+  if (coverage.unmatched > 0) gaps.push(t("coverageUnmatched", { count: coverage.unmatched }));
+  if (coverage.open_identity_reviews > 0) gaps.push(t("coverageIdentityReviews", { count: coverage.open_identity_reviews }));
+  if (coverage.unverified_directors > 0) gaps.push(t("coverageDirectors", { count: coverage.unverified_directors }));
+  if (coverage.missing_year > 0) gaps.push(t("coverageYear", { count: coverage.missing_year }));
+  if (coverage.missing_country > 0) gaps.push(t("coverageCountry", { count: coverage.missing_country }));
+  if (coverage.missing_genre > 0) gaps.push(t("coverageGenre", { count: coverage.missing_genre }));
+  if (partialScreenings && partialScreenings > 0) gaps.push(t("coveragePartialSeries", { count: partialScreenings }));
+  if (!gaps.length) return null;
+  return <aside className={styles.coverage} aria-label={t("coverageTitle")}>
+    <p><strong>{t("coverageTitle")}</strong> {gaps.join(" · ")}</p>
+    <div className={styles.themeActions}>
+      {coverage.unverified_directors > 0 && (
+        <button type="button" className={`focus-ring ${styles.textButton}`} onClick={onOpenDirectors}>
+          {t("coverageConfirmDirectors")} <ArrowRight size={14} />
+        </button>
+      )}
+      {(coverage.open_identity_reviews > 0 || coverage.unmatched > 0) && (
+        <Link className={`focus-ring ${styles.textButton}`} href="/library/identity-review" onClick={onClose}>
+          {t("coverageReview")} <ArrowRight size={14} />
+        </Link>
+      )}
+      {!!partialScreenings && (
+        <button type="button" className={`focus-ring ${styles.textButton}`} onClick={onOpenSeries}>
+          {t("coverageSeries")} <ArrowRight size={14} />
+        </button>
+      )}
+    </div>
+  </aside>;
+}
 
 function Discover({ catalog, navigate, close, save, saving, initial }: HallActions & { close: () => void; initial: Section }) {
   const t = useTranslations("Achievements");
@@ -97,6 +138,10 @@ function Discover({ catalog, navigate, close, save, saving, initial }: HallActio
           {t(key === "series" || key === "personal" ? `curated.${key}` : `libraryPins.${key}`)}
         </button>)}
     </div>
+    {tab === "suggestions" && (
+      <CoverageBanner coverage={catalog.coverage} partialScreenings={catalog.partial_screenings}
+        onOpenDirectors={() => switchTab("directors")} onOpenSeries={() => switchTab("series")} onClose={close} />
+    )}
     {directors && <p>{t("libraryPins.directorHint")}</p>}
     {replaceRequired && <Replacement {...{ current, replace, setReplace }} />}
     {errorKey && <p role="alert">{t(errorKey)}</p>}
@@ -179,6 +224,9 @@ export default function LibraryControls({ children, ...props }: HallActions & { 
           category: "", pick: "" })}>{t("browse")} <ArrowRight size={15} /></button>}
       {!!catalog.partial_screenings && <button className={`focus-ring ${styles.textButton}`} onClick={() => setOpen("series")}>
         {actions("curated.partial", { count: catalog.partial_screenings })} <ArrowRight size={15} />
+      </button>}
+      {!!catalog.coverage?.unverified_directors && <button className={`focus-ring ${styles.textButton}`} onClick={() => setOpen("directors")}>
+        {t("coverageDirectors", { count: catalog.coverage.unverified_directors })} <ArrowRight size={15} />
       </button>}
     </div>
     <Dialog open={!!open} onClose={() => setOpen(null)} ariaLabel={t("manage")} closeLabel={actions("close")}
