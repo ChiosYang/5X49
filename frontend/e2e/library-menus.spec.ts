@@ -26,7 +26,7 @@ test.beforeEach(async ({ context }) => {
 });
 
 for (const locale of ['en', 'zh'] as const) {
-  for (const width of [1440, 390, 320]) {
+  for (const width of [1440, 820, 768, 390, 320]) {
     test(`${locale} Library omits More, Settings maintenance owns identity review and sidebar omits Search at ${width}px`, async ({ page, request }) => {
       const copy = locale === 'en' ? en : zh;
       const writes: string[] = [];
@@ -43,6 +43,13 @@ for (const locale of ['en', 'zh'] as const) {
       const sidebar = page.getByRole('dialog', { name: copy.Navigation.menu, exact: true });
       await expect(sidebar.getByRole('button', { name: copy.Navigation.search, exact: true })).toHaveCount(0);
       await expect(sidebar.getByRole('link', { name: copy.Navigation.search, exact: true })).toHaveCount(0);
+      expect(await sidebar.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      const sidebarBox = (await sidebar.boundingBox())!;
+      for (const link of await sidebar.getByRole('link').all()) {
+        const box = (await link.boundingBox())!;
+        expect(box.x).toBeGreaterThanOrEqual(sidebarBox.x - 1);
+        expect(box.x + box.width).toBeLessThanOrEqual(sidebarBox.x + sidebarBox.width + 1);
+      }
       await capture(page, `sidebar-${locale}-${width}`);
       await page.keyboard.press('Escape');
       await expect(sidebarTrigger).toBeFocused();

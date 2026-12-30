@@ -10,7 +10,7 @@ colors:
   surface-hover: '#262626'
   ink: '#ffffff'
   ink-muted: '#a3a3a3'
-  ink-subtle: '#737373'
+  ink-subtle: '#969696'
   ink-disabled: '#525252'
   line: '#171717'
   line-strong: '#404040'
@@ -63,30 +63,30 @@ typography:
     fontStyle: italic
   body:
     fontFamily: Inter
-    fontSize: 14px
+    fontSize: 15px
     fontWeight: '400'
-    lineHeight: 24px
+    lineHeight: '1.65'
     letterSpacing: '0'
   label:
     fontFamily: Inter
-    fontSize: 12px
+    fontSize: 13px
     fontWeight: '500'
-    lineHeight: 16px
-    letterSpacing: '0.15em'
+    lineHeight: '1.35'
+    letterSpacing: '0.1em'
     textTransform: uppercase
   meta:
     fontFamily: Inter
-    fontSize: 11px
-    fontWeight: '700'
-    lineHeight: 16px
-    letterSpacing: '0.15em'
+    fontSize: 12px
+    fontWeight: '600'
+    lineHeight: '1.4'
+    letterSpacing: '0.08em'
     textTransform: uppercase
   badge:
     fontFamily: Inter
-    fontSize: 10px
-    fontWeight: '900'
-    lineHeight: 10px
-    letterSpacing: '0.08em'
+    fontSize: 11px
+    fontWeight: '800'
+    lineHeight: '1.2'
+    letterSpacing: '0.06em'
     textTransform: uppercase
   mono:
     fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, Liberation Mono, Courier New, monospace'
@@ -283,7 +283,7 @@ Depth is conveyed through tonal layering and glass, not conventional card shadow
 - Grain: SVG fractal noise at 0.045 opacity.
 - Shadow: `0 18px 60px rgba(0, 0, 0, 0.58)` only when separation from the canvas is required.
 
-Use standard glass for dropdowns, inspector sheets, sidebars, and modal panels.
+Use standard glass for dropdowns, inspector sheets, and modal panels. The primary navigation sidebar uses a deeper frosted liquid-glass sheet (`22px` blur, `180%` saturation, `108%` contrast, specular diagonal highlight, right hairline, and fractal noise grain) over a lighter `45%` backdrop scrim so underlying film imagery subtly refracts behind the large navigation links.
 
 ### Overlay backdrop
 

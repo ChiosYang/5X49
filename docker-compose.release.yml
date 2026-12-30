@@ -22,9 +22,15 @@ services:
       - WATCH_LIBRARY=${WATCH_LIBRARY:-false}
       - PYTHON_DOTENV_DISABLED=1
       - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-http://localhost:5549}
+      - HTTP_PROXY=${HTTP_PROXY:-}
+      - HTTPS_PROXY=${HTTPS_PROXY:-}
+      - NO_PROXY=localhost,127.0.0.1,backend${NO_PROXY:+,${NO_PROXY}}
+      - http_proxy=${HTTP_PROXY:-}
+      - https_proxy=${HTTPS_PROXY:-}
+      - no_proxy=localhost,127.0.0.1,backend${NO_PROXY:+,${NO_PROXY}}
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.build_opener(urllib.request.ProxyHandler({})).open('http://localhost:8000/health', timeout=3)"]
       interval: 5s
       timeout: 5s
       retries: 12

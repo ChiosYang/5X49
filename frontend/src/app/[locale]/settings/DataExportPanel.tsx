@@ -79,7 +79,7 @@ export default function DataExportPanel() {
                 <Package className="h-4 w-4 text-ink-muted" aria-hidden="true" />
                 {t("portableButton")}
               </p>
-              <p className="text-xs leading-5 text-ink-subtle">{t("portableHelp")}</p>
+              <p className="text-sm leading-6 text-ink-muted">{t("portableHelp")}</p>
             </div>
             <div>
               <Button
@@ -101,7 +101,7 @@ export default function DataExportPanel() {
                 <FileSpreadsheet className="h-4 w-4 text-ink-muted" aria-hidden="true" />
                 {t("csvButton")}
               </p>
-              <p className="text-xs leading-5 text-ink-subtle">{t("csvHelp")}</p>
+              <p className="text-sm leading-6 text-ink-muted">{t("csvHelp")}</p>
             </div>
             <div>
               <Button
@@ -118,7 +118,7 @@ export default function DataExportPanel() {
           </div>
         </div>
 
-        <div aria-live="polite" className="mt-4 min-h-5 text-xs">
+        <div aria-live="polite" className="mt-4 min-h-5 text-sm">
           {notice ? (
             <p role="status" className={notice.tone === "error" ? "text-danger" : "text-amber-200"}>
               {notice.text}

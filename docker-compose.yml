@@ -21,6 +21,12 @@ services:
       - API_BASE_URL=${API_BASE_URL:-https://openrouter.ai/api/v1}
       - MEDIA_DIR=/media
       - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-http://localhost:5549}
+      - HTTP_PROXY=${HTTP_PROXY:-}
+      - HTTPS_PROXY=${HTTPS_PROXY:-}
+      - NO_PROXY=localhost,127.0.0.1,backend${NO_PROXY:+,${NO_PROXY}}
+      - http_proxy=${HTTP_PROXY:-}
+      - https_proxy=${HTTPS_PROXY:-}
+      - no_proxy=localhost,127.0.0.1,backend${NO_PROXY:+,${NO_PROXY}}
     restart: unless-stopped
     logging:
       driver: json-file
@@ -28,7 +34,7 @@ services:
         max-size: "10m"
         max-file: "3"
     healthcheck:
-      test: ["CMD", "python", "-c", "import requests; requests.get('http://localhost:8000/health', timeout=5).raise_for_status()"]
+      test: ["CMD", "python", "-c", "import requests; s = requests.Session(); s.trust_env = False; s.get('http://localhost:8000/health', timeout=5).raise_for_status()"]
       interval: 30s
       timeout: 10s
       retries: 3

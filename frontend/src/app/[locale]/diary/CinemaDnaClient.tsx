@@ -84,7 +84,7 @@ export default function CinemaDnaClient() {
                 type="button"
                 aria-pressed={active}
                 onClick={() => navigate({ metric })}
-                className={`focus-ring duration-standard inline-flex min-h-10 items-center px-4 text-xs font-semibold tracking-wider transition-colors ${
+                className={`focus-ring duration-standard inline-flex min-h-10 items-center px-4 text-sm font-semibold transition-colors ${
                   active ? "bg-inverse text-inverse-ink" : "text-ink-subtle hover:text-ink"
                 }`}
               >
@@ -103,7 +103,7 @@ export default function CinemaDnaClient() {
                 type="button"
                 aria-pressed={active}
                 onClick={() => navigate({ dimension })}
-                className={`focus-ring duration-fast inline-flex min-h-10 items-center border-b-2 text-xs font-medium tracking-wider transition-colors ${
+                className={`focus-ring duration-fast inline-flex min-h-10 items-center border-b-2 text-sm font-medium transition-colors ${
                   active ? "border-ink text-ink" : "border-transparent text-ink-subtle hover:text-ink"
                 }`}
               >
@@ -134,14 +134,14 @@ export default function CinemaDnaClient() {
                     <div className="flex items-start justify-between gap-4">
                       <div className="min-w-0">
                         <span className="break-words text-lg font-semibold">{label(facet)}</span>
-                        {facet.roles.length > 0 ? <span className="mt-1 block text-xs text-ink-subtle">{facet.roles.map((role) => t(`roles.${role}`)).join(" · ")}</span> : null}
+                        {facet.roles.length > 0 ? <span className="mt-1 block text-sm text-ink-muted">{facet.roles.map((role) => t(`roles.${role}`)).join(" · ")}</span> : null}
                       </div>
                       <span className="shrink-0 text-lg tabular-nums">{query.metric === "exposure" ? percent(facet.share) : `${stars(facet.preference!)} / 5`}</span>
                     </div>
                     <div className="my-3 h-0.5 w-full bg-line" aria-hidden>
                       <div className="h-full bg-ink-muted" style={{ width: `${Math.min(100, (query.metric === "exposure" ? facet.share || 0 : (facet.preference || 0) / 5) * 100)}%` }} />
                     </div>
-                    <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2 text-xs leading-6 text-ink-subtle">
+                    <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2 text-sm leading-6 text-ink-muted">
                       <span>{t("basis", { count: facet.film_count, total: facet.denominator, rated: facet.rated_count })}</span>
                       <span className="inline-flex items-center gap-2">{t("contributors")}<ArrowDownRight className="h-3 w-3" aria-hidden /></span>
                     </div>
@@ -177,10 +177,10 @@ export default function CinemaDnaClient() {
                   {contribution.items.map((film) => <li key={film.film_id} className="flex flex-col gap-3 py-5 sm:flex-row sm:items-center sm:justify-between">
                     <div className="min-w-0">
                       <p className="break-words font-semibold">{film.title}</p>
-                      <p className="mt-1 text-xs leading-6 text-ink-subtle">{film.year ?? t("unknownYear")} · {t("records", { count: film.viewing_count })} · {film.rating === null ? t("unrated") : `${film.rating} / 5`}</p>
-                      <p className="text-xs leading-6 text-ink-subtle">{sourceLabel(film.fact.source.source_kind)}{!film.in_library ? ` · ${t("outsideLibrary")}` : ""}</p>
+                      <p className="mt-1 text-sm leading-6 text-ink-muted">{film.year ?? t("unknownYear")} · {t("records", { count: film.viewing_count })} · {film.rating === null ? t("unrated") : `${film.rating} / 5`}</p>
+                      <p className="text-sm leading-6 text-ink-subtle">{sourceLabel(film.fact.source.source_kind)}{!film.in_library ? ` · ${t("outsideLibrary")}` : ""}</p>
                     </div>
-                    <Link href={`/diary?film=${film.film_id}`} className="focus-ring inline-flex min-h-11 shrink-0 items-center gap-2 self-start border border-line px-4 text-xs font-bold sm:self-auto">{t("viewDiary")}<ArrowUpRight className="h-3 w-3" aria-hidden /></Link>
+                    <Link href={`/diary?film=${film.film_id}`} className="focus-ring inline-flex min-h-11 shrink-0 items-center gap-2 self-start border border-line px-4 text-sm font-medium sm:self-auto">{t("viewDiary")}<ArrowUpRight className="h-3.5 w-3.5" aria-hidden /></Link>
                   </li>)}
                 </ul>
               )}
@@ -195,7 +195,7 @@ export default function CinemaDnaClient() {
 
       <details className="border-t border-line py-5 text-sm leading-7 text-ink-subtle">
         <summary className="focus-ring cursor-pointer font-semibold text-ink-muted">{t("methodTitle")}</summary>
-        <div className="mt-4 max-w-3xl space-y-2.5 text-xs leading-6">
+        <div className="mt-4 max-w-3xl space-y-2.5 text-sm leading-6 text-ink-muted">
           <p className="type-meta text-ink-subtle">{t("allTime")}</p>
           <p>{t(query.metric === "exposure" ? "exposureBasis" : "preferenceBasis", {
             global: summary.thresholds.global_rated_films, category: summary.thresholds.category_rated_films,

@@ -30,7 +30,7 @@ export function SettingsPanel({
           {title}
         </h3>
         {description && (
-          <p className="mt-2 text-xs leading-5 text-ink-subtle">{description}</p>
+          <p className="mt-2 text-sm leading-6 text-ink-muted">{description}</p>
         )}
       </div>
       <div className="space-y-6">{children}</div>
@@ -57,10 +57,10 @@ export function SettingRow({
     <div className="border-b border-line pb-6">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0 flex-1">
-          <p className="mb-1 text-sm font-medium tracking-widest text-ink uppercase">
+          <p className="mb-1 text-sm font-medium tracking-wider text-ink uppercase">
             {title}
           </p>
-          {description && <p className="max-w-2xl text-xs leading-5 text-ink-subtle">{description}</p>}
+          {description && <p className="max-w-2xl text-sm leading-6 text-ink-muted">{description}</p>}
         </div>
         {control && <div className="shrink-0 sm:max-w-[60%]">{control}</div>}
       </div>
@@ -98,14 +98,14 @@ export function DisclosurePanel({
     <details className="group border-b border-line pb-6">
       <summary className="focus-ring flex min-h-11 cursor-pointer list-none items-center justify-between gap-5 py-1">
         <span className="min-w-0">
-          <span className="block text-sm font-medium tracking-widest text-ink uppercase">
+          <span className="block text-sm font-medium tracking-wider text-ink uppercase">
             {title}
           </span>
-          {description && <span className="mt-1 block text-xs leading-5 text-ink-muted">{description}</span>}
+          {description && <span className="mt-1 block text-sm leading-6 text-ink-muted">{description}</span>}
         </span>
         <span className="flex shrink-0 items-center gap-3">
           {summary && (
-            <span className="hidden max-w-56 truncate text-[11px] font-bold tracking-widest text-ink-subtle uppercase sm:inline lg:max-w-80">
+            <span className="hidden max-w-56 truncate text-xs font-semibold tracking-wider text-ink-subtle uppercase sm:inline lg:max-w-80">
               {summary}
             </span>
           )}
@@ -143,11 +143,11 @@ export function ActionCard({
       }`}
     >
       <div className="flex-1">
-        <h3 className={`text-sm font-medium tracking-widest uppercase ${danger ? "text-danger" : "text-ink"}`}>
+        <h3 className={`text-sm font-medium tracking-wider uppercase ${danger ? "text-danger" : "text-ink"}`}>
           {title}
         </h3>
-        <p className="mt-2 text-xs leading-5 text-ink-subtle">{description}</p>
-        {meta && <div className="mt-3 text-xs leading-5 text-ink-subtle">{meta}</div>}
+        <p className="mt-2 text-sm leading-6 text-ink-muted">{description}</p>
+        {meta && <div className="mt-3 text-sm leading-6 text-ink-subtle">{meta}</div>}
       </div>
       <div className="mt-5 min-h-5" aria-live="polite">
         <InlineFeedback tone={statusTone}>{status}</InlineFeedback>
@@ -172,15 +172,15 @@ export function StatusTile({
 }) {
   return (
     <div className="border-l border-line-strong py-1 pl-4">
-      <p className="text-[10px] font-medium tracking-widest text-ink-subtle uppercase">{label}</p>
+      <p className="type-label text-ink-subtle">{label}</p>
       <p
-        className={`mt-3 text-sm font-semibold ${
+        className={`mt-2.5 text-base font-semibold ${
           error ? "text-danger" : active ? "text-success" : "text-ink"
         }`}
       >
         {value}
       </p>
-      {detail && <p className="mt-1 truncate text-xs text-ink-subtle">{detail}</p>}
+      {detail && <p className="mt-1 truncate text-xs leading-5 text-ink-muted">{detail}</p>}
     </div>
   );
 }

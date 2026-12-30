@@ -86,7 +86,7 @@ export function LibraryQuickFilters({ state }: { state: LibraryQueryState }) {
               key={value}
               href={href}
               aria-current={active ? "true" : undefined}
-              className={`focus-ring duration-fast inline-flex min-h-9 items-center rounded-pill px-2.5 text-xs font-medium transition-colors sm:px-3.5 ${
+              className={`focus-ring duration-fast inline-flex min-h-9 items-center rounded-pill px-3 text-sm font-medium transition-colors sm:px-3.5 ${
                 active
                   ? "bg-inverse text-inverse-ink"
                   : "text-ink-muted hover:text-ink"
@@ -104,7 +104,7 @@ export function LibraryQuickFilters({ state }: { state: LibraryQueryState }) {
           "all",
         )}
         aria-current={currentFavorite ? "true" : undefined}
-        className={`focus-ring duration-fast inline-flex min-h-11 items-center gap-1.5 rounded-pill border px-3 text-xs font-medium transition-colors sm:px-3.5 ${
+        className={`focus-ring duration-fast inline-flex min-h-11 items-center gap-1.5 rounded-pill border px-3.5 text-sm font-medium transition-colors sm:px-4 ${
           currentFavorite
             ? "border-ink bg-inverse text-inverse-ink"
             : "border-line bg-surface/40 text-ink-muted hover:border-line-strong hover:text-ink"
@@ -147,7 +147,7 @@ export function LibraryFilterSummary({ state }: { state: LibraryQueryState }) {
   return (
     <div
       role="group"
-      className="mt-4 flex min-w-0 flex-wrap items-center gap-2 text-xs"
+      className="mt-4 flex min-w-0 flex-wrap items-center gap-2 text-sm"
       aria-label={t("applied")}
     >
       {chips.map(({ target, label }) => (
@@ -335,7 +335,7 @@ export default function LibraryFilters({ state, locale }: { state: LibraryQueryS
                     return (
                       <label
                         key={value}
-                        className={`relative focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ink duration-fast flex min-h-10 cursor-pointer items-center justify-center rounded-control px-2 text-xs font-medium transition-colors ${
+                        className={`relative focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ink duration-fast flex min-h-10 cursor-pointer items-center justify-center rounded-control px-2 text-sm font-medium transition-colors ${
                           checked
                             ? "bg-inverse text-inverse-ink"
                             : "text-ink-muted hover:text-ink"
@@ -392,7 +392,7 @@ export default function LibraryFilters({ state, locale }: { state: LibraryQueryS
                           type="button"
                           aria-pressed={active}
                           onClick={() => togglePreset(group, preset)}
-                          className={`focus-ring duration-fast inline-flex min-h-9 items-center rounded-pill border px-3.5 text-xs font-medium transition-colors ${
+                          className={`focus-ring duration-fast inline-flex min-h-9 items-center rounded-pill border px-3.5 text-sm font-medium transition-colors ${
                             active
                               ? "border-ink bg-inverse text-inverse-ink"
                               : "border-line bg-surface/40 text-ink-muted hover:border-line-strong hover:text-ink"
@@ -429,7 +429,7 @@ export default function LibraryFilters({ state, locale }: { state: LibraryQueryS
               onToggle={(event) => setCustomOpen(event.currentTarget.open)}
               className="group rounded-control border border-line bg-surface/30"
             >
-              <summary className="focus-ring flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 px-3.5 text-xs font-medium tracking-wider text-ink-muted uppercase hover:text-ink [&::-webkit-details-marker]:hidden">
+              <summary className="focus-ring flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 px-3.5 text-sm font-medium text-ink-muted hover:text-ink [&::-webkit-details-marker]:hidden">
                 <span className="flex items-center gap-2">
                   <SlidersHorizontal className="h-3.5 w-3.5 shrink-0 text-ink-subtle" aria-hidden="true" />
                   <span>{t("customRanges")}</span>
@@ -478,12 +478,12 @@ export default function LibraryFilters({ state, locale }: { state: LibraryQueryS
             </details>
 
             {/* 5. Collapsible technical rules note */}
-            <details className="group text-xs text-ink-subtle">
+            <details className="group text-sm text-ink-subtle">
               <summary className="focus-ring inline-flex min-h-9 cursor-pointer list-none items-center gap-1.5 text-ink-subtle hover:text-ink-muted [&::-webkit-details-marker]:hidden">
                 <Info className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 <span>{t("rulesToggle")}</span>
               </summary>
-              <p className="mt-2 max-w-4xl leading-6 text-ink-subtle">{t("help")}</p>
+              <p className="mt-2 max-w-4xl leading-6 text-ink-muted">{t("help")}</p>
             </details>
           </div>
 

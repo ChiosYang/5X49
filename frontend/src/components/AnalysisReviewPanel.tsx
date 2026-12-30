@@ -200,7 +200,7 @@ export default function AnalysisReviewPanel({ film, analysis }: {
       <article key={row.id} className="min-w-0 space-y-3.5 rounded-media border border-line bg-surface/40 p-5 transition-colors duration-fast hover:border-line-strong/80">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0 space-y-1.5">
-            <p className="flex flex-wrap items-center gap-x-1.5 text-xs text-ink-subtle">
+            <p className="flex flex-wrap items-center gap-x-1.5 text-sm text-ink-subtle">
               <span>{t(attribution)}</span>
               {showStatusBadge && (
                 <>
@@ -222,7 +222,7 @@ export default function AnalysisReviewPanel({ film, analysis }: {
             </MoreActions>}
         </div>
         {row.source_scope === "inferred" && row.target.entity_type === "film" && row.analysis_film_ids.includes(row.target.entity_id) &&
-          <p className="break-words text-xs text-ink-subtle">{t(row.analysis_film_ids.includes(filmId) ? "fromBothFilms" : "fromFilm", { film: target })}</p>}
+          <p className="break-words text-sm text-ink-subtle">{t(row.analysis_film_ids.includes(filmId) ? "fromBothFilms" : "fromFilm", { film: target })}</p>}
         {row.rationale && <p className="break-words text-sm leading-relaxed text-ink-muted">{displayText("relation:" + row.id, row.rationale)}</p>}
         <div className="border-t border-line/80 pt-3">
           {row.evidence.length ? (
@@ -240,12 +240,12 @@ export default function AnalysisReviewPanel({ film, analysis }: {
                         <span className="text-xs text-ink-subtle">{item.stances.map(stance => t(`stances.${stance}`)).join(" · ")}</span>
                       ) : null}
                     </div>
-                    {item.claim && <p className="mt-1 text-xs leading-relaxed text-ink-muted">{displayText("claim:" + item.id, item.claim)}</p>}
+                    {item.claim && <p className="mt-1 text-sm leading-relaxed text-ink-muted">{displayText("claim:" + item.id, item.claim)}</p>}
                   </li>
                 ))}
               </ul>
             </div>
-          ) : <p className="text-xs text-ink-subtle">{t("noSource")}</p>}
+          ) : <p className="text-sm text-ink-subtle">{t("noSource")}</p>}
         </div>
         {row.review_status === "rejected"
           ? <Button size="sm" className="rounded-pill px-4" disabled={busy} onClick={() => void submit(API.assertionReview(filmId, row.id), { revision: row.revision, decision: "accepted" })}>{t("acceptPreviouslyRejected")}</Button>
@@ -270,7 +270,7 @@ export default function AnalysisReviewPanel({ film, analysis }: {
           <div className="min-w-0 space-y-1.5">
             <h4 className="break-words text-base font-semibold text-ink">{question
               ? t(row.candidate_summary.target?.entity_type === "film" ? "whichFilm" : "whichTarget", { name }) : name}</h4>
-            <p className="text-xs text-ink-subtle">{t(`reasons.${row.reason_code}`)}{!question && <> · {t(`states.${row.status}`)}</>}</p>
+            <p className="text-sm text-ink-subtle">{t(`reasons.${row.reason_code}`)}{!question && <> · {t(`states.${row.status}`)}</>}</p>
             {row.candidate_summary.rationale && <p className="break-words text-sm leading-relaxed text-ink-muted">{displayText("review:" + row.id, row.candidate_summary.rationale)}</p>}
           </div>
           <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -304,7 +304,7 @@ export default function AnalysisReviewPanel({ film, analysis }: {
           {analysis?.summary && (
             <p className="max-w-4xl break-words type-editorial-lead text-ink-muted">{displayText("summary", analysis.summary)}</p>
           )}
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-ink-subtle">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-ink-subtle">
             {analysis?.summary && (
               <span className="type-meta break-words text-ink-subtle">{g("generatedBy", { model: analysis.run.model })}</span>
             )}
@@ -369,7 +369,7 @@ export default function AnalysisReviewPanel({ film, analysis }: {
               <summary className="focus-ring flex min-h-11 w-fit cursor-pointer list-none items-center gap-2.5 text-sm text-ink-muted transition-colors hover:text-ink [&::-webkit-details-marker]:hidden">
                 <ChevronDown aria-hidden="true" className="h-4 w-4 text-ink-subtle transition-transform duration-fast group-open:rotate-180" />
                 <span>{t("hiddenHistory")}</span>
-                <span className="rounded-pill border border-line px-2 py-0.5 font-mono text-[11px] tabular-nums text-ink-subtle">{hidden.length}</span>
+                <span className="rounded-pill border border-line px-2 py-0.5 font-mono text-xs tabular-nums text-ink-subtle">{hidden.length}</span>
               </summary>
               <div className="mt-3 mb-4 grid gap-4 lg:grid-cols-2">{hidden.map(relationCard)}</div>
             </details>
@@ -379,7 +379,7 @@ export default function AnalysisReviewPanel({ film, analysis }: {
               <summary className="focus-ring flex min-h-11 w-fit cursor-pointer list-none items-center gap-2.5 text-sm text-ink-muted transition-colors hover:text-ink [&::-webkit-details-marker]:hidden">
                 <ChevronDown aria-hidden="true" className="h-4 w-4 text-ink-subtle transition-transform duration-fast group-open:rotate-180" />
                 <span>{t("analysisNotes")}</span>
-                <span className="rounded-pill border border-line px-2 py-0.5 font-mono text-[11px] tabular-nums text-ink-subtle">{otherReviews.length}</span>
+                <span className="rounded-pill border border-line px-2 py-0.5 font-mono text-xs tabular-nums text-ink-subtle">{otherReviews.length}</span>
               </summary>
               <div className="mt-3 mb-4 grid gap-4 lg:grid-cols-2">{otherReviews.map(reviewCard)}</div>
             </details>
@@ -389,7 +389,7 @@ export default function AnalysisReviewPanel({ film, analysis }: {
               <summary className="focus-ring flex min-h-11 w-fit cursor-pointer list-none items-center gap-2.5 text-sm text-ink-muted transition-colors hover:text-ink [&::-webkit-details-marker]:hidden">
                 <ChevronDown aria-hidden="true" className="h-4 w-4 text-ink-subtle transition-transform duration-fast group-open:rotate-180" />
                 <span>{t("rejectedHistory")}</span>
-                <span className="rounded-pill border border-line px-2 py-0.5 font-mono text-[11px] tabular-nums text-ink-subtle">{rejected.length}</span>
+                <span className="rounded-pill border border-line px-2 py-0.5 font-mono text-xs tabular-nums text-ink-subtle">{rejected.length}</span>
               </summary>
               <div className="mt-3 mb-4 grid gap-4 lg:grid-cols-2">{rejected.map(relationCard)}</div>
             </details>
