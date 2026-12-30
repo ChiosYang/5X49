@@ -68,6 +68,37 @@ OPENROUTER_API_KEY=
 两项都可留空。本地扫描和资料库浏览不依赖它们；TMDB Key 启用在线元数据与
 图片刮削，OpenRouter Key 启用 AI 谱系分析。
 
+## 代理配置（NAS / 软路由）
+
+如果 5X49 部署在 NAS 上，需要让后端访问 TMDB、OpenRouter 或在线海报时经由局域网软路由代理，在 `.env` 中配置软路由的 **HTTP / 混合代理端口**（例如 Clash/Mihomo 常见的 `7890`）：
+
+```dotenv
+HTTP_PROXY=http://192.168.1.2:7890
+HTTPS_PROXY=http://192.168.1.2:7890
+# 可选：额外不走代理的域名/网段（Compose 会始终保留 localhost,127.0.0.1,backend）
+# NO_PROXY=.lan
+```
+
+说明：
+
+- 请使用软路由提供的 `http://` 代理端口（镜像默认未打包 SOCKS5 客户端依赖）。
+- Compose 始终会在 `NO_PROXY` / `no_proxy` 前缀保留 `localhost,127.0.0.1,backend`，且容器健康检查显式绕过代理，确保自定义 `NO_PROXY` 不会影响健康检查或容器间通信。
+- Compose 插值同时读取 `.env` 与宿主机当前 shell 导出的 `HTTP_PROXY` / `HTTPS_PROXY` 环境变量；此外 `openrouter_embeddings.py` 出于安全隔离设计不继承环境代理。
+- 前端容器只通过内部网络访问 `http://backend:8000`，不需要配置外部代理。
+
+修改 `.env` 后重新创建后端容器使其生效：
+
+```bash
+docker compose up -d --force-recreate backend
+```
+
+检查代理变量是否已生效（仅输出布尔状态，不打印含凭据的代理地址）与容器健康状态：
+
+```bash
+docker compose exec backend python -c "import os; print({k: bool(os.getenv(k)) for k in ('HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY')})"
+docker compose ps
+```
+
 ## 持久化与维护
 
 - `backend_data`：SQLite 数据库、设置和运行状态。

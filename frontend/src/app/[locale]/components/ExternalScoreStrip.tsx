@@ -64,7 +64,7 @@ export default function ExternalScoreStrip({
         {visibleScores.map((score) => (
           <span
             key={score.source}
-            className="inline-flex h-5 max-w-full items-center gap-1 rounded-control border border-ink/20 bg-ink/[0.07] px-1.5 text-[10px] leading-none font-black text-ink uppercase"
+            className="inline-flex min-h-5 max-w-full items-center gap-1 rounded-control border border-ink/20 bg-ink/[0.07] px-2 py-0.5 text-[11px] leading-none font-bold text-ink uppercase"
             title={[score.list_name, score.edition].filter(Boolean).join(" ")}
           >
             <span className="truncate text-ink-muted">{shortLabel(score)}</span>
@@ -83,11 +83,11 @@ export default function ExternalScoreStrip({
         const content = (
           <div className="duration-standard min-w-0 border border-line-strong bg-surface px-4 py-3 transition-colors hover:border-ink-disabled">
             <div className="flex items-center justify-between gap-4">
-              <span className="truncate text-[10px] font-bold tracking-widest text-ink-subtle uppercase">
+              <span className="truncate text-xs font-semibold tracking-wider text-ink-subtle uppercase">
                 {score.label || score.source}
               </span>
               {score.edition && (
-                <span className="shrink-0 text-[10px] font-bold tracking-widest text-ink-subtle uppercase">
+                <span className="shrink-0 text-xs font-semibold tracking-wider text-ink-subtle uppercase">
                   {score.edition}
                 </span>
               )}
@@ -95,13 +95,13 @@ export default function ExternalScoreStrip({
             <div className="mt-2 flex items-baseline gap-2">
               <span className="text-2xl leading-none font-black text-ink uppercase">{value}</span>
               {delta && (
-                <span className="text-xs font-bold tracking-widest text-ink-muted uppercase">
+                <span className="text-xs font-bold tracking-wider text-ink-muted uppercase">
                   {delta}
                 </span>
               )}
             </div>
             {score.list_name && (
-              <p className="mt-2 truncate text-xs font-medium text-ink-subtle">{score.list_name}</p>
+              <p className="mt-2 truncate text-sm font-medium text-ink-muted">{score.list_name}</p>
             )}
           </div>
         );

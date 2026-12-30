@@ -125,7 +125,7 @@ export default async function MovieDetailView({ film, routeFilmId }: { film: Lib
             <span
               key={pill.label}
               title={pill.label}
-              className="rounded-pill border border-line-strong px-2.5 py-1 font-mono text-[11px] tracking-wider tabular-nums text-ink-muted"
+              className="rounded-pill border border-line-strong px-3 py-1 font-mono text-xs tracking-wider tabular-nums text-ink-muted"
             >
               {pill.value}
             </span>
@@ -153,11 +153,11 @@ export default async function MovieDetailView({ film, routeFilmId }: { film: Lib
           <div key={edition.id} className="flex min-w-0 flex-col items-start justify-between gap-4 border border-line bg-white/[0.015] p-4 sm:flex-row sm:items-center">
             <div className="min-w-0 max-w-full sm:flex-1">
               <p className="truncate font-semibold text-ink">{editionLabel(edition, t("edition", { index: index + 1 }))}</p>
-              <p className="type-meta mt-1 truncate font-mono text-ink-subtle">{edition.video?.file_name || sourceLabel[edition.source_type] || edition.source_type}</p>
-              {(edition.video?.part_files?.length || 0) > 1 && <p className="type-meta mt-1 break-words text-ink-subtle">{t("splitParts", {count: edition.video!.part_files!.length})}</p>}
+              <p className="mt-1 truncate font-mono text-xs text-ink-muted">{edition.video?.file_name || sourceLabel[edition.source_type] || edition.source_type}</p>
+              {(edition.video?.part_files?.length || 0) > 1 && <p className="mt-1 break-words text-xs text-ink-subtle">{t("splitParts", {count: edition.video!.part_files!.length})}</p>}
             </div>
             <div className="flex shrink-0 items-center gap-3">
-              <span className="rounded-pill border border-line px-3 py-1 type-badge text-ink-muted">{statusLabel[edition.status]}</span>
+              <span className="rounded-pill border border-line px-3 py-1 text-xs font-medium text-ink-muted">{statusLabel[edition.status]}</span>
               <LibraryEditionActions filmId={film.id} itemId={edition.id} primary={edition.id === film.primary_item.id} available={edition.status === "available"} />
             </div>
           </div>
@@ -202,7 +202,7 @@ export default async function MovieDetailView({ film, routeFilmId }: { film: Lib
             {film.genres.length > 0 && (
               <div className="flex flex-wrap gap-2">
                 {film.genres.map((genre) => (
-                  <span key={genre} className="rounded-pill border border-line px-3 py-1 type-meta text-ink-muted">{genre}</span>
+                  <span key={genre} className="rounded-pill border border-line px-3 py-1 text-xs font-medium text-ink-muted">{genre}</span>
                 ))}
               </div>
             )}

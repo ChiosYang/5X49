@@ -140,7 +140,7 @@ export function ResultStage({
               <div key={item.film.id} className="min-w-0">
                 <LibraryMovieCard movie={item.film} />
                 {showMatchedFacts && item.matched_facts.length > 0 ? (
-                  <p className="mt-2 line-clamp-2 text-[10px] leading-4 text-ink-subtle">
+                  <p className="mt-2 line-clamp-2 text-xs leading-5 text-ink-muted">
                     {item.matched_facts
                       .map((fact) =>
                         formatExploreFacetLabel(
@@ -177,7 +177,7 @@ export function ResultStage({
             <ChevronLeft className="h-4 w-4" />
             {t("previous")}
           </Button>
-          <span className="text-xs text-ink-subtle">
+          <span className="text-sm text-ink-muted">
             {pageStart}–{pageEnd} / {total}
           </span>
           <Button

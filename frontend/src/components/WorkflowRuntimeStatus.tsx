@@ -207,8 +207,8 @@ export default function WorkflowRuntimeStatus() {
       <div id="workflow-status-panel" hidden={!open} className="z-popover absolute top-full right-0 w-[min(24rem,calc(100vw-2rem))] pt-3">
         <div className="liquid-glass-popover scrollbar-minimal relative max-h-80 overflow-y-auto border border-line/80 p-2">
           <div className="border-b border-line px-3 py-2">
-            <p className="text-xs font-bold tracking-widest text-ink-muted uppercase">{t("title")}</p>
-            <p className="mt-1 truncate text-xs text-ink-subtle">
+            <p className="type-label text-ink-muted">{t("title")}</p>
+            <p className="mt-1 truncate text-sm text-ink-subtle">
               {latestWorkflow
                 ? `${workflowLabel(latestWorkflow.type, (key) => t(key as never))} - ${resultSummary(latestWorkflow)}`
                 : t("noRecent")}
@@ -226,12 +226,12 @@ export default function WorkflowRuntimeStatus() {
                   <span className="mt-0.5">{statusIcon(workflow)}</span>
                   <span className="min-w-0">
                     <span className="flex min-w-0 items-center justify-between gap-3">
-                      <span className="truncate text-xs font-bold uppercase tracking-widest">{workflowLabel(workflow.type, (key) => t(key as never))}</span>
-                      <span className="shrink-0 text-[10px] font-bold tracking-widest text-ink-subtle uppercase">
+                      <span className="truncate text-sm font-semibold">{workflowLabel(workflow.type, (key) => t(key as never))}</span>
+                      <span className="shrink-0 text-xs font-medium text-ink-subtle">
                         {(pendingCancel === workflow.id || (workflow.cancel_requested && !TERMINAL_STATUSES.has(workflow.status))) ? t("cancelling") : t(`states.${workflow.status}`)}
                       </span>
                     </span>
-                    <span className={`mt-1 block truncate text-xs ${workflow.status === "failed" ? "text-danger" : "text-ink-subtle"}`}>
+                    <span className={`mt-1 block truncate text-xs leading-5 ${workflow.status === "failed" ? "text-danger" : "text-ink-muted"}`}>
                       {resultSummary(workflow)}
                     </span>
                     {progressPercent(workflow) !== null && (

@@ -383,10 +383,10 @@ function CardInspector({ movie, profileState, touchControl, actionsOpen, preserv
               key={badge.label}
               className={
                 badge.kind
-                  ? "inline-flex h-5 items-center text-ink"
+                  ? "inline-flex min-h-5 items-center text-ink"
                   : badge.variant === "solid"
-                  ? "inline-flex h-5 items-center rounded-control border border-ink/60 bg-ink/90 px-1.5 text-[10px] leading-none font-black text-line-strong uppercase shadow-[inset_0_1px_0_rgba(255,255,255,0.8),0_1px_6px_rgba(255,255,255,0.08)]"
-                  : "inline-flex h-5 items-center rounded-control border border-ink/35 bg-ink/[0.06] px-1.5 text-[10px] leading-none font-black text-ink uppercase shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]"
+                  ? "inline-flex min-h-5 items-center rounded-control border border-ink/60 bg-ink/90 px-2 py-0.5 text-[11px] leading-none font-black text-line-strong uppercase shadow-[inset_0_1px_0_rgba(255,255,255,0.8),0_1px_6px_rgba(255,255,255,0.08)]"
+                  : "inline-flex min-h-5 items-center rounded-control border border-ink/35 bg-ink/[0.06] px-2 py-0.5 text-[11px] leading-none font-bold text-ink uppercase shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]"
               }
             >
               {badge.kind === "dolby-vision" ? (
@@ -412,14 +412,14 @@ function CardInspector({ movie, profileState, touchControl, actionsOpen, preserv
           ))}
           {country && (
             <span
-              className="inline-flex h-5 items-center gap-1 rounded-control border border-ink/35 bg-ink/[0.06] px-1.5 text-[10px] leading-none font-black text-ink uppercase shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]"
+              className="inline-flex min-h-5 items-center gap-1 rounded-control border border-ink/35 bg-ink/[0.06] px-2 py-0.5 text-[11px] leading-none font-bold text-ink uppercase shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]"
               title={movie.countries?.join(", ")}
               aria-label={movie.countries?.join(", ")}
             >
               <Globe2 className="h-3 w-3 shrink-0 text-ink-subtle" aria-hidden="true" />
               <span className="max-w-20 truncate">{countryCode || country}</span>
               {extraCountryCount > 0 && (
-                <span className="text-[10px] font-bold text-ink-muted">+{extraCountryCount}</span>
+                <span className="text-[11px] font-bold text-ink-muted">+{extraCountryCount}</span>
               )}
             </span>
           )}
@@ -431,7 +431,7 @@ function CardInspector({ movie, profileState, touchControl, actionsOpen, preserv
           {tags.map((tag) => (
             <span
               key={tag}
-              className="max-w-full truncate rounded-pill border border-ink/10 bg-ink/5 px-2.5 py-1 text-[10px] font-black tracking-widest text-ink-muted uppercase"
+              className="max-w-full truncate rounded-pill border border-ink/10 bg-ink/5 px-2.5 py-1 text-[11px] font-bold tracking-wider text-ink-muted uppercase"
             >
               {tag}
             </span>
@@ -516,7 +516,7 @@ function LibraryMovieCard({ movie, profile = movie.profile_state, priority = fal
         </div>
       )}
       {metadataBadge && (
-        <span className="z-raised absolute top-3 left-3 rounded-small bg-canvas/80 px-2 py-1 text-[10px] font-black tracking-widest text-ink uppercase">
+        <span className="z-raised absolute top-3 left-3 rounded-small bg-canvas/80 px-2 py-1 type-badge text-ink">
           {t(metadataBadge)}
         </span>
       )}
@@ -531,7 +531,7 @@ function LibraryMovieCard({ movie, profile = movie.profile_state, priority = fal
         <h3 className="line-clamp-1 text-2xl leading-tight font-black text-ink uppercase">
           {title}
         </h3>
-        <p className="line-clamp-1 text-xs font-bold tracking-wide text-ink uppercase">
+        <p className="line-clamp-1 text-sm font-medium tracking-wide text-ink/90 uppercase">
           {movie.directors?.[0] || movie.title} {movie.year}
         </p>
       </div>
@@ -589,7 +589,7 @@ function LibraryMovieCard({ movie, profile = movie.profile_state, priority = fal
               {title}
             </h3>
             {metadataBadge && (
-              <p className="text-[10px] font-black tracking-widest text-ink-subtle uppercase">
+              <p className="type-badge text-ink-subtle">
                 {t(metadataBadge)}
               </p>
             )}

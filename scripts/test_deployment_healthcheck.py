@@ -26,6 +26,11 @@ def get(url, timeout):
     assert url == "http://localhost:8000/health"
     assert 0 < timeout < 10
     return Response()
+class Session:
+    trust_env = True
+    def get(self, url, timeout):
+        assert self.trust_env is False
+        return get(url, timeout)
 ''')
             for command in commands:
                 for status in (200, 404, 500, 503):
@@ -33,6 +38,14 @@ def get(url, timeout):
                         result = subprocess.run([sys.executable, "-c", command], cwd=directory,
                                                 env={"STATUS": str(status)}, capture_output=True)
                         self.assertEqual(result.returncode == 0, status == 200, result.stderr)
+
+    def test_compose_healthchecks_bypass_environment_proxies(self):
+        compose = (ROOT / "docker-compose.yml").read_text()
+        release = (ROOT / "docker-compose.release.yml").read_text()
+        compose_cmd = ast.literal_eval(re.search(r'test: (\["CMD", "python", "-c", .*\])', compose).group(1))[3]
+        release_cmd = ast.literal_eval(re.search(r'test: (\["CMD", "python", "-c", .*\])', release).group(1))[3]
+        self.assertIn("trust_env = False", compose_cmd)
+        self.assertIn("ProxyHandler({})", release_cmd)
 
     def test_templates_do_not_advertise_removed_read_source(self):
         for relative in (".env.example", "backend/.env.example"):

@@ -78,6 +78,16 @@ for (const locale of ["zh", "en"] as const) {
     await expect(first.locator("img")).toBeVisible();
     await expect.poll(() => first.locator("img").evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
     await expect(wall.getByRole("button", { name: /Falls/ })).toBeVisible();
+    await expect(page.locator("h1")).toHaveClass(/type-display-editorial/);
+    const posterBox = await first.locator("img").boundingBox();
+    expect(posterBox).not.toBeNull();
+    if (locale === "zh") {
+      expect(posterBox!.width).toBeGreaterThanOrEqual(96);
+      expect(posterBox!.width).toBeLessThanOrEqual(160);
+    } else {
+      expect(posterBox!.width).toBeGreaterThanOrEqual(90);
+      expect(posterBox!.width).toBeLessThanOrEqual(140);
+    }
     await page.screenshot({ path: `e2e-artifacts/achievements-wall-${locale}.png`, fullPage: true, animations: "disabled" });
     await fits(page);
     expect(reviews).toHaveLength(0);

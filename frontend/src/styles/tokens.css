@@ -11,7 +11,7 @@
   --color-surface-hover: var(--color-neutral-800);
   --color-ink: #ffffff;
   --color-ink-muted: var(--color-neutral-400);
-  --color-ink-subtle: #858585;
+  --color-ink-subtle: #969696;
   --color-ink-disabled: var(--color-neutral-600);
   --color-line: var(--color-neutral-900);
   --color-line-strong: var(--color-neutral-700);
@@ -138,36 +138,36 @@
 
 @utility type-body {
   font-family: var(--font-sans);
-  font-size: 0.875rem;
+  font-size: 0.9375rem;
   font-weight: 400;
-  line-height: 1.5rem;
+  line-height: 1.65;
   letter-spacing: 0;
 }
 
 @utility type-label {
   font-family: var(--font-sans);
-  font-size: 0.75rem;
+  font-size: 0.8125rem;
   font-weight: 500;
-  line-height: 1rem;
-  letter-spacing: 0.15em;
+  line-height: 1.35;
+  letter-spacing: 0.1em;
   text-transform: uppercase;
 }
 
 @utility type-meta {
   font-family: var(--font-sans);
-  font-size: 0.6875rem;
-  font-weight: 700;
-  line-height: 1rem;
-  letter-spacing: 0.15em;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
 }
 
 @utility type-badge {
   font-family: var(--font-sans);
-  font-size: 0.625rem;
-  font-weight: 900;
-  line-height: 0.625rem;
-  letter-spacing: 0.08em;
+  font-size: 0.6875rem;
+  font-weight: 800;
+  line-height: 1.2;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
 }
 
@@ -270,6 +270,22 @@
     contrast(var(--glass-contrast));
   transform: translateZ(0);
   will-change: transform, opacity, backdrop-filter;
+}
+
+.liquid-glass-sidebar {
+  background:
+    linear-gradient(
+      125deg,
+      rgb(255 255 255 / 11%) 0%,
+      rgb(24 24 28 / 54%) 34%,
+      rgb(6 6 8 / 80%) 100%
+    );
+  border-right: 1px solid rgb(255 255 255 / 14%);
+  box-shadow:
+    inset -1px 0 0 rgb(255 255 255 / 6%),
+    20px 0 64px rgb(0 0 0 / 62%);
+  -webkit-backdrop-filter: blur(22px) saturate(180%) contrast(1.08);
+  backdrop-filter: blur(22px) saturate(180%) contrast(1.08);
 }
 
 .scrim-backdrop {

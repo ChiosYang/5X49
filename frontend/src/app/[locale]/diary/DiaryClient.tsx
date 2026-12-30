@@ -230,7 +230,7 @@ function ViewingDiaryClient() {
                 aria-label={t("filterYearLabel")}
                 value={filters.year ?? ""}
                 onChange={(event) => applyFilters({ year: event.target.value ? Number(event.target.value) : null })}
-                className="focus-ring h-10 border border-line bg-surface-raised/60 px-3 text-xs text-ink"
+                className="focus-ring h-10 border border-line bg-surface-raised/60 px-3 text-sm text-ink"
               >
                 <option value="">{t("filterAllYears")}</option>
                 {yearOptions.map((y) => <option key={y} value={y}>{y}</option>)}
@@ -241,7 +241,7 @@ function ViewingDiaryClient() {
               aria-label={t("filterRatingLabel")}
               value={filters.minRating ?? ""}
               onChange={(event) => applyFilters({ minRating: event.target.value ? Number(event.target.value) : null })}
-              className="focus-ring h-10 border border-line bg-surface-raised/60 px-3 text-xs text-ink"
+              className="focus-ring h-10 border border-line bg-surface-raised/60 px-3 text-sm text-ink"
             >
               <option value="">{t("filterAllRatings")}</option>
               {[5, 4, 3, 2, 1].map((stars) => (
@@ -253,7 +253,7 @@ function ViewingDiaryClient() {
               type="button"
               aria-pressed={filters.hasNotes}
               onClick={() => applyFilters({ hasNotes: !filters.hasNotes })}
-              className={`focus-ring duration-fast inline-flex min-h-10 items-center rounded-pill border px-3.5 text-xs transition-colors ${
+              className={`focus-ring duration-fast inline-flex min-h-10 items-center rounded-pill border px-3.5 text-sm transition-colors ${
                 filters.hasNotes ? "border-ink bg-inverse text-inverse-ink" : "border-line text-ink-muted hover:border-line-strong hover:text-ink"
               }`}
             >
@@ -264,7 +264,7 @@ function ViewingDiaryClient() {
               type="button"
               aria-pressed={filters.rewatchOnly}
               onClick={() => applyFilters({ rewatchOnly: !filters.rewatchOnly })}
-              className={`focus-ring duration-fast inline-flex min-h-10 items-center rounded-pill border px-3.5 text-xs transition-colors ${
+              className={`focus-ring duration-fast inline-flex min-h-10 items-center rounded-pill border px-3.5 text-sm transition-colors ${
                 filters.rewatchOnly ? "border-ink bg-inverse text-inverse-ink" : "border-line text-ink-muted hover:border-line-strong hover:text-ink"
               }`}
             >
@@ -278,7 +278,7 @@ function ViewingDiaryClient() {
                   setQueryDraft({ committed: "", value: "" });
                   applyFilters(EMPTY_DIARY_FILTERS);
                 }}
-                className="focus-ring inline-flex min-h-10 items-center gap-1 px-2 text-xs text-ink-subtle hover:text-ink"
+                className="focus-ring inline-flex min-h-10 items-center gap-1 px-2 text-sm text-ink-subtle hover:text-ink"
               >
                 <X className="h-3.5 w-3.5" aria-hidden="true" />
                 {t("filterClear")}
@@ -288,7 +288,7 @@ function ViewingDiaryClient() {
 
           <div className="flex shrink-0 items-center gap-3">
             {activeFilterCount > 0 && data ? (
-              <span role="status" className="text-xs tabular-nums text-ink-subtle">
+              <span role="status" className="text-sm tabular-nums text-ink-muted">
                 {t("filteredCount", { count: data.total })}
               </span>
             ) : null}
@@ -369,7 +369,7 @@ function ViewingDiaryClient() {
                             {entry.film.year || t("yearUnknown")}
                           </span>
                         </div>
-                        <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 type-meta text-ink-subtle">
+                        <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-ink-muted">
                           <span className="tabular-nums">{formatViewingDate(entry, locale, t("unknownDate"))}</span>
                           <span>·</span>
                           <span>{t("sourceLabel", {
@@ -391,7 +391,7 @@ function ViewingDiaryClient() {
                         {view === "recent" ? (
                           <Link
                             href={`/diary?film=${entry.film.id}`}
-                            className="focus-ring duration-fast mt-3 inline-flex min-h-9 items-center rounded-pill border border-line px-3.5 type-badge text-ink-muted transition-colors hover:border-line-strong hover:text-ink"
+                            className="focus-ring duration-fast mt-3 inline-flex min-h-9 items-center rounded-pill border border-line px-3.5 text-xs font-medium text-ink-muted transition-colors hover:border-line-strong hover:text-ink"
                           >
                             {t("viewAll")}
                           </Link>
@@ -462,24 +462,23 @@ export default function DiaryClient() {
   const film = params.get("film") || undefined;
   const view = diaryViewFromQuery(params.get("view"), film);
   const showingAwards = view === "achievements";
-  return <div className={showingAwards ? "-mt-10 space-y-4 md:-mt-12" : "space-y-10"}>
-    <div className={showingAwards ? "flex flex-wrap items-center gap-x-8 gap-y-3" : "space-y-10"}>
-    <header className={showingAwards ? "contents" : "flex flex-wrap items-center justify-between gap-4"}>
-      <h1 className={showingAwards ? "text-2xl font-semibold tracking-tight text-ink sm:text-4xl" : "type-display-editorial text-ink"}>
+  return <div className="space-y-10">
+    <div className="space-y-10">
+    <header className="flex flex-wrap items-center justify-between gap-4">
+      <h1 className="type-display-editorial text-ink">
         {showingAwards ? awards("title") : view === "dna" ? dna("title") : t("title")}
       </h1>
-      {!film && !showingAwards && <EquippedTitle />}
+      {!film && <EquippedTitle />}
     </header>
-    {!film ? <nav aria-label={t("viewMode")} className="flex flex-wrap items-center gap-x-4 border-b border-line sm:gap-x-6 max-lg:order-last">
+    {!film ? <nav aria-label={t("viewMode")} className="flex flex-wrap items-center gap-x-4 border-b border-line sm:gap-x-6">
       {(["timeline", "recent", "dna", "achievements"] as const).map((mode) => <Link
         key={mode}
         href={mode === "timeline" ? "/diary" : `/diary?view=${mode}`}
         aria-current={view === mode ? "page" : undefined}
         scroll={false}
-        className={`focus-ring duration-fast -mb-px inline-flex min-h-11 shrink-0 items-center border-b-2 type-label transition-colors ${showingAwards ? "" : "pb-3"} ${view === mode ? "border-ink text-ink" : "border-transparent text-ink-subtle hover:text-ink"}`}
+        className={`focus-ring duration-fast -mb-px inline-flex min-h-11 shrink-0 items-center border-b-2 pb-3 type-label transition-colors ${view === mode ? "border-ink text-ink" : "border-transparent text-ink-subtle hover:text-ink"}`}
       >{mode === "achievements" ? awards("title") : mode === "dna" ? dna("title") : t(mode === "recent" ? "recentView" : "timelineView")}</Link>)}
     </nav> : null}
-    {showingAwards && <EquippedTitle />}
     </div>
     {showingAwards ? <Achievements /> : view === "dna" ? <CinemaDnaClient /> : <ViewingDiaryClient />}
   </div>;
