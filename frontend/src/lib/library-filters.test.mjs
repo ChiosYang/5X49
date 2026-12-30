@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readLibraryRanges, invalidLibraryRanges, clearLibraryFilters, libraryFilterCount } from './library-filters.ts';
+import {
+  readLibraryRanges,
+  invalidLibraryRanges,
+  clearLibraryFilters,
+  libraryFilterCount,
+  removeLibraryFilter,
+  LIBRARY_RANGE_PRESETS,
+  matchesRangePreset,
+  hasAnyLibraryRange,
+} from './library-filters.ts';
 import { buildLibraryHref, appendLibraryFilters } from './library-care.ts';
 import { filmPageHref } from './film-pagination.ts';
 import { matchesLibraryFilter } from './library-interactions.ts';
@@ -71,4 +80,45 @@ test('active indicator counts committed condition groups, legacy favorites and i
   assert.equal(libraryFilterCount(state), 6);
   assert.equal(libraryFilterCount({...clearLibraryFilters(state),filter:'favorite'}), 1);
   assert.equal(libraryFilterCount({...clearLibraryFilters(state),duration_min:'oops'}), 1);
+});
+
+test('removeLibraryFilter clears only the targeted condition and resets page while preserving sort and peers', () => {
+  const withoutQuery = removeLibraryFilter(state, 'query');
+  assert.equal(withoutQuery.query, '');
+  assert.equal(withoutQuery.page, 1);
+  assert.equal(withoutQuery.filter, 'watched');
+  assert.equal(withoutQuery.favorite, true);
+  assert.equal(withoutQuery.duration_min, '90');
+  assert.equal(withoutQuery.sort, 'duration');
+
+  const withoutWatched = removeLibraryFilter(state, 'watched');
+  assert.equal(withoutWatched.filter, 'all');
+  assert.equal(withoutWatched.favorite, true);
+  assert.equal(withoutWatched.query, state.query);
+
+  const withoutFav = removeLibraryFilter({...clearLibraryFilters(state), filter: 'favorite'}, 'favorite');
+  assert.equal(withoutFav.filter, 'all');
+  assert.equal(withoutFav.favorite, false);
+
+  const withoutDuration = removeLibraryFilter(state, 'duration');
+  assert.equal(withoutDuration.duration_min, '');
+  assert.equal(withoutDuration.duration_max, '');
+  assert.equal(withoutDuration.year_min, '1999');
+  assert.equal(withoutDuration.rating_min, '3');
+});
+
+test('preset matching recognizes exact presets, 5-star upper bound equivalence, and range presence', () => {
+  const fiveStar = LIBRARY_RANGE_PRESETS.rating[0];
+  assert.equal(matchesRangePreset({rating_min: '5', rating_max: ''}, 'rating', fiveStar), true);
+  assert.equal(matchesRangePreset({rating_min: '5', rating_max: '5'}, 'rating', fiveStar), true);
+  assert.equal(matchesRangePreset({rating_min: '4', rating_max: '5'}, 'rating', fiveStar), false);
+
+  const standardDuration = LIBRARY_RANGE_PRESETS.duration[1];
+  assert.equal(matchesRangePreset({duration_min: '90', duration_max: '120'}, 'duration', standardDuration), true);
+  assert.equal(matchesRangePreset({duration_min: '90', duration_max: '121'}, 'duration', standardDuration), false);
+
+  const nineties = LIBRARY_RANGE_PRESETS.year[3];
+  assert.equal(matchesRangePreset({year_min: '1990', year_max: '1999'}, 'year', nineties), true);
+  assert.equal(hasAnyLibraryRange({}), false);
+  assert.equal(hasAnyLibraryRange({year_max: '1989'}), true);
 });

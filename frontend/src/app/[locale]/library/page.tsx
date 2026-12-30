@@ -37,7 +37,7 @@ import { Disclosure } from "@/components/ui/Disclosure";
 import LibraryFilmGrid from "./LibraryFilmGrid";
 import LibraryActions from "./LibraryActions";
 import { LibraryInboxCare, LibraryMetadataCare, LibraryOfflineCare, LibraryOnboarding } from "./LibraryCarePanels";
-import LibraryFilters, { LibraryFilterSummary } from "./LibraryFilters";
+import LibraryFilters, { LibraryFilterSummary, LibraryQuickFilters } from "./LibraryFilters";
 import LibraryRandomPick from "./LibraryRandomPick";
 
 interface LibraryPageProps {
@@ -179,6 +179,9 @@ export default async function LibraryPage({ searchParams }: LibraryPageProps) {
           </div>
         </header>
 
+        {view === "all" && (filmPage.library_total > 0 || invalidRanges.length > 0) ? (
+          <LibraryQuickFilters state={queryState} />
+        ) : null}
         {view === "all" ? <LibraryFilterSummary state={queryState} /> : null}
         {view === "all" && !invalidRanges.length && filmPage.library_total > 0 ? <p role="status" className="mt-4 text-xs text-ink-subtle md:hidden">{t("filmsCount", {count:filmPage.total})}</p> : null}
 

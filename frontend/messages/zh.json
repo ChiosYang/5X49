@@ -779,6 +779,45 @@
     "searchPlaceholder": "片名、影人、年份或关键词",
     "watched": "观看状态",
     "favorite": "仅收藏",
+    "quickBarLabel": "快捷筛选",
+    "quickFavorite": "收藏",
+    "removeChip": "移除筛选条件：{condition}",
+    "customRanges": "自定义精确范围",
+    "rulesToggle": "筛选规则说明",
+    "ratingShort": "个人评分",
+    "durationShort": "片长",
+    "yearShort": "上映年代",
+    "presets": {
+      "rating": {
+        "5": "5★",
+        "4plus": "4★+",
+        "3plus": "3★+"
+      },
+      "duration": {
+        "short": "≤ 90 分钟",
+        "standard": "90–120 分钟",
+        "long": "120+ 分钟"
+      },
+      "year": {
+        "2020s": "2020s",
+        "2010s": "2010s",
+        "2000s": "2000s",
+        "1990s": "1990s",
+        "classic": "1990 年前"
+      }
+    },
+    "chipRatingMin": "{min}★+",
+    "chipRatingMax": "≤ {max}★",
+    "chipRatingExact": "{value}★",
+    "chipRatingRange": "{min}–{max}★",
+    "chipDurationMin": "{min}+ 分钟",
+    "chipDurationMax": "≤ {max} 分钟",
+    "chipDurationExact": "{value} 分钟",
+    "chipDurationRange": "{min}–{max} 分钟",
+    "chipYearMin": "{min} 年及以后",
+    "chipYearMax": "{max} 年及以前",
+    "chipYearExact": "{value} 年",
+    "chipYearRange": "{min}–{max} 年",
     "duration": "片长 · 分钟",
     "durationMin": "最短片长",
     "durationMax": "最长片长",
