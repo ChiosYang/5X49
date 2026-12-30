@@ -24,12 +24,22 @@ async function openFilters(page: Page) {
     await page.getByRole('button', {name:'Filter',exact:true}).click();
 }
 
+async function openCustomRanges(page: Page) {
+  const details = page.getByRole('dialog', {name:'Library filters',exact:true}).locator('details').filter({
+    has: page.getByText('Custom ranges', { exact: true }),
+  });
+  if (await details.getAttribute('open') === null) {
+    await details.locator('summary').click();
+  }
+}
+
 async function combine(page: Page) {
   await page.goto('/en/library');
   await openFilters(page);
   await page.getByRole('searchbox', { name: 'Search library', exact: true }).fill('Orbit');
-  await page.getByLabel('Watched status', { exact: true }).selectOption('watched');
+  await page.getByRole('dialog', { name: 'Library filters', exact: true }).getByRole('radio', { name: 'Watched', exact: true }).check();
   await page.getByLabel('Favorites only', { exact: true }).check();
+  await openCustomRanges(page);
   for (const [label, value] of [['Minimum duration','90'],['Maximum duration','120'],
     ['Minimum Film personal rating','3'],['Maximum Film personal rating','5'],['Earliest year','1999'],['Latest year','2001']])
     await page.getByRole('spinbutton', { name: label, exact: true }).fill(value);
@@ -147,6 +157,7 @@ test('empty, invalid ranges, clear all, legacy favorite and continuous browsing 
   await page.getByRole('link', { name: 'Clear all conditions', exact: true }).click();
   await expect(cards(page)).toHaveCount(40);
   await openFilters(page);
+  await openCustomRanges(page);
   for (const field of ['Minimum duration','Maximum duration','Minimum Film personal rating','Maximum Film personal rating','Earliest year','Latest year'])
     await expect(page.getByLabel(field, { exact: true })).toHaveValue('');
   await expect(page.getByLabel('Favorites only', { exact: true })).not.toBeChecked();
@@ -179,10 +190,12 @@ test('search handoff, unsubmitted drafts and consecutive applies do not show sta
   await openFilters(page);
   await expect(page.getByRole('searchbox', { name: 'Search library', exact: true })).toHaveValue('Orbit');
   await expect(cards(page)).toHaveCount(5);
+  await openCustomRanges(page);
   await page.getByLabel('Minimum duration', { exact: true }).fill('120');
   await expect(cards(page)).toHaveCount(5);
   await page.reload();
   await openFilters(page);
+  await openCustomRanges(page);
   await expect(page.getByLabel('Minimum duration', { exact: true })).toHaveValue('');
   const submissions: string[] = [];
   page.on('request', request => {
@@ -308,4 +321,79 @@ test('desktop and narrow Chinese layout preserve title/navigation and expose all
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: path.join('e2e-artifacts', 'library-filters-narrow-zh.png'), fullPage: true });
   expect(errors).toEqual([]);
+});
+
+test('quick bar, preset pills, removable chips, and collapsible custom ranges simplify everyday filtering', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/en/library');
+
+  // 0. Clearing an uncommitted draft on an unfiltered URL resets and closes the drawer
+  await openFilters(page);
+  const initialDialog = page.getByRole('dialog', { name: 'Library filters', exact: true });
+  await initialDialog.getByRole('button', { name: '4★+', exact: true }).click();
+  await expect(initialDialog.getByRole('button', { name: '4★+', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await initialDialog.getByRole('link', { name: 'Clear all conditions', exact: true }).click();
+  await expect(initialDialog).toHaveCount(0);
+  await openFilters(page);
+  await expect(page.getByRole('dialog', { name: 'Library filters', exact: true }).getByRole('button', { name: '4★+', exact: true })).toHaveAttribute('aria-pressed', 'false');
+  await page.keyboard.press('Escape');
+
+  // 1. One-click quick filter bar (Unwatched + Favorites) without opening the drawer
+  const quickBar = page.getByRole('region', { name: 'Quick filters', exact: true });
+  await quickBar.getByRole('link', { name: 'Unwatched', exact: true }).click();
+  await expect.poll(() => new URL(page.url()).searchParams.get('filter')).toBe('unwatched');
+  await quickBar.getByRole('link', { name: 'Favorites', exact: true }).click();
+  await expect.poll(() => new URL(page.url()).searchParams.get('favorite')).toBe('true');
+  await expect(cards(page)).toHaveCount(1);
+  expect(await titles(page)).toEqual(['Orbit Else']);
+
+  // 2. Drawer starts with Custom ranges and Filter rules collapsed; one-click presets fill bounds
+  await openFilters(page);
+  const dialog = page.getByRole('dialog', { name: 'Library filters', exact: true });
+  const customDetails = dialog.locator('details').filter({ has: page.getByText('Custom ranges', { exact: true }) });
+  const rulesDetails = dialog.locator('details').filter({ has: page.getByText('Filter rules', { exact: true }) });
+  await expect(customDetails).toHaveCount(1);
+  await expect(rulesDetails).toHaveCount(1);
+  await expect(customDetails).toHaveJSProperty('open', false);
+  await expect(rulesDetails).toHaveJSProperty('open', false);
+
+  // Toggle a preset on and off, then apply 3★+ and 90–120m across All favorites
+  await dialog.getByRole('radio', { name: 'All', exact: true }).check();
+  const preset2000s = dialog.getByRole('button', { name: '2000s', exact: true });
+  await preset2000s.click();
+  await expect(preset2000s).toHaveAttribute('aria-pressed', 'true');
+  await preset2000s.click();
+  await expect(preset2000s).toHaveAttribute('aria-pressed', 'false');
+
+  await dialog.getByRole('button', { name: '3★+', exact: true }).click();
+  await dialog.getByRole('button', { name: '90–120m', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Apply filters', exact: true }).click();
+
+  await expect.poll(() => new URL(page.url()).searchParams.get('rating_min')).toBe('3');
+  await expect.poll(() => new URL(page.url()).searchParams.get('duration_min')).toBe('90');
+  await expect.poll(() => new URL(page.url()).searchParams.get('duration_max')).toBe('120');
+  await expect.poll(() => titles(page)).toEqual(['Orbit Dawn', 'Orbit Echo', 'Orbit Else']);
+
+  // 3. Remove a single condition chip without clearing other conditions
+  const applied = page.getByLabel('Applied filters', { exact: true });
+  await applied.getByRole('link', { name: /Remove filter: Favorites only/ }).click();
+  await expect.poll(() => new URL(page.url()).searchParams.get('favorite')).toBeNull();
+  expect(new URL(page.url()).searchParams.get('rating_min')).toBe('3');
+  expect(new URL(page.url()).searchParams.get('duration_min')).toBe('90');
+  expect(new URL(page.url()).searchParams.get('duration_max')).toBe('120');
+
+  // 4. Narrow English and Chinese viewports (320px & 390px) have zero document or drawer overflow
+  for (const [locale, quickLabel, filterLabel] of [['en', 'Quick filters', 'Filter'], ['zh', '快捷筛选', '筛选']] as const) {
+    for (const width of [320, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.goto(`/${locale}/library?filter=unwatched&favorite=true`);
+      await expect(page.getByRole('region', { name: quickLabel, exact: true })).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      await page.getByRole('button', { name: filterLabel, exact: true }).click();
+      const narrowDialog = page.getByRole('dialog');
+      await expect(narrowDialog).toBeVisible();
+      expect(await narrowDialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      await page.keyboard.press('Escape');
+    }
+  }
 });

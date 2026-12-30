@@ -779,6 +779,45 @@
     "searchPlaceholder": "Title, person, year or keyword",
     "watched": "Watched status",
     "favorite": "Favorites only",
+    "quickBarLabel": "Quick filters",
+    "quickFavorite": "Favorites",
+    "removeChip": "Remove filter: {condition}",
+    "customRanges": "Custom ranges",
+    "rulesToggle": "Filter rules",
+    "ratingShort": "Personal rating",
+    "durationShort": "Duration",
+    "yearShort": "Release decade",
+    "presets": {
+      "rating": {
+        "5": "5★",
+        "4plus": "4★+",
+        "3plus": "3★+"
+      },
+      "duration": {
+        "short": "≤ 90m",
+        "standard": "90–120m",
+        "long": "120m+"
+      },
+      "year": {
+        "2020s": "2020s",
+        "2010s": "2010s",
+        "2000s": "2000s",
+        "1990s": "1990s",
+        "classic": "< 1990"
+      }
+    },
+    "chipRatingMin": "{min}★+",
+    "chipRatingMax": "≤ {max}★",
+    "chipRatingExact": "{value}★",
+    "chipRatingRange": "{min}–{max}★",
+    "chipDurationMin": "{min}m+",
+    "chipDurationMax": "≤ {max}m",
+    "chipDurationExact": "{value}m",
+    "chipDurationRange": "{min}–{max}m",
+    "chipYearMin": "{min}+",
+    "chipYearMax": "≤ {max}",
+    "chipYearExact": "{value}",
+    "chipYearRange": "{min}–{max}",
     "duration": "Duration · minutes",
     "durationMin": "Minimum duration",
     "durationMax": "Maximum duration",

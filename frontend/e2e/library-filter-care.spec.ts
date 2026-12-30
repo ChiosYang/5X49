@@ -21,7 +21,7 @@ async function expectFilmsRestored(page: Page) {
   await expect(cards(page).last().locator('h2,h3')).toHaveText(['Shelf 00']);
   await page.getByRole('button',{name:'Filter',exact:true}).click();
   await expect(page.getByRole('searchbox', {name:'Search library',exact:true})).toHaveValue('Shelf');
-  await expect(page.getByLabel('Watched status',{exact:true})).toHaveValue('watched');
+  await expect(page.getByRole('dialog',{name:'Library filters',exact:true}).getByRole('radio',{name:'Watched',exact:true})).toBeChecked();
   await expect(page.getByLabel('Favorites only',{exact:true})).toBeChecked();
   for (const [label,value] of [['Minimum duration','80'],['Maximum duration','80'],
     ['Minimum Film personal rating','3'],['Maximum Film personal rating','3'],['Earliest year','1980'],['Latest year','1980']])
