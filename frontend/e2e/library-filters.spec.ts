@@ -20,8 +20,10 @@ test.beforeEach(async ({ context }) => {
 });
 
 async function openFilters(page: Page) {
-  if (!await page.getByRole('dialog', {name:'Library filters',exact:true}).isVisible())
-    await page.getByRole('button', {name:'Filter',exact:true}).click();
+  if (!await page.getByRole('dialog', { name: 'Library filters', exact: true }).isVisible()) {
+    await page.getByRole('button', { name: 'Filter', exact: true }).click();
+    await page.getByRole('button', { name: 'More filters', exact: true }).click();
+  }
 }
 
 async function openCustomRanges(page: Page) {
@@ -316,18 +318,23 @@ test('desktop and narrow Chinese layout preserve title/navigation and expose all
   await expect(page.locator('h1')).toHaveClass(/type-display-editorial/);
   await page.screenshot({ path: path.join('e2e-artifacts', 'library-filters-desktop-zh.png'), fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByRole('button', {name:'筛选',exact:true}).click();
+  await page.getByRole('button', { name: '筛选', exact: true }).click();
+  await page.screenshot({ path: path.join('e2e-artifacts', 'library-filters-menu-zh-390.png'), fullPage: true });
+  await page.getByRole('button', { name: '更多筛选', exact: true }).click();
   await expect(page.getByRole('button', { name: '应用筛选', exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: path.join('e2e-artifacts', 'library-filters-narrow-zh.png'), fullPage: true });
   expect(errors).toEqual([]);
 });
 
-test('quick bar, preset pills, removable chips, and collapsible custom ranges simplify everyday filtering', async ({ page }) => {
+test('filter icon secondary menu, preset pills, removable chips, and collapsible custom ranges simplify everyday filtering', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/en/library');
 
-  // 0. Clearing an uncommitted draft on an unfiltered URL resets and closes the drawer
+  // 0. No persistent quick-filter pill bar clutters the page at rest
+  await expect(page.getByRole('group', { name: 'Quick filters', exact: true })).toHaveCount(0);
+
+  // Clearing an uncommitted draft on an unfiltered URL resets and closes the drawer
   await openFilters(page);
   const initialDialog = page.getByRole('dialog', { name: 'Library filters', exact: true });
   await initialDialog.getByRole('button', { name: '4★+', exact: true }).click();
@@ -338,14 +345,37 @@ test('quick bar, preset pills, removable chips, and collapsible custom ranges si
   await expect(page.getByRole('dialog', { name: 'Library filters', exact: true }).getByRole('button', { name: '4★+', exact: true })).toHaveAttribute('aria-pressed', 'false');
   await page.keyboard.press('Escape');
 
-  // 1. One-click quick filter bar (Unwatched + Favorites) without opening the drawer
-  const quickBar = page.getByRole('region', { name: 'Quick filters', exact: true });
-  await quickBar.getByRole('link', { name: 'Unwatched', exact: true }).click();
+  // 1. Secondary menu under the Filter icon provides one-click All / Unwatched / Watched + Favorites without opening the drawer
+  // Keyboard open -> Tab into menu -> Escape returns focus; outside click dismisses; navigation preserves trigger focus
+  const filterBtn = page.getByRole('button', { name: 'Filter', exact: true });
+  await filterBtn.focus();
+  await page.keyboard.press('Enter');
+  const quickMenu = page.getByRole('group', { name: 'Quick filters', exact: true });
+  await expect(quickMenu).toBeVisible();
+  await page.keyboard.press('Tab');
+  await expect(quickMenu.getByRole('link', { name: 'All', exact: true })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(quickMenu).toHaveCount(0);
+  await expect(filterBtn).toBeFocused();
+
+  await filterBtn.click();
+  await expect(quickMenu).toBeVisible();
+  await page.locator('h1').click();
+  await expect(quickMenu).toHaveCount(0);
+
+  await filterBtn.click();
+  await expect(quickMenu).toBeVisible();
+  await page.screenshot({ path: path.join('e2e-artifacts', 'library-filters-menu-en-1440.png') });
+  await quickMenu.getByRole('link', { name: 'Unwatched', exact: true }).click();
   await expect.poll(() => new URL(page.url()).searchParams.get('filter')).toBe('unwatched');
-  await quickBar.getByRole('link', { name: 'Favorites', exact: true }).click();
+  await expect(filterBtn).toBeFocused();
+
+  await filterBtn.click();
+  await page.getByRole('group', { name: 'Quick filters', exact: true }).getByRole('link', { name: 'Favorites', exact: true }).click();
   await expect.poll(() => new URL(page.url()).searchParams.get('favorite')).toBe('true');
   await expect(cards(page)).toHaveCount(1);
   expect(await titles(page)).toEqual(['Orbit Else']);
+  await expect(filterBtn).toBeFocused();
 
   // 2. Drawer starts with Custom ranges and Filter rules collapsed; one-click presets fill bounds
   await openFilters(page);
@@ -374,26 +404,51 @@ test('quick bar, preset pills, removable chips, and collapsible custom ranges si
   await expect.poll(() => new URL(page.url()).searchParams.get('duration_max')).toBe('120');
   await expect.poll(() => titles(page)).toEqual(['Orbit Dawn', 'Orbit Echo', 'Orbit Else']);
 
-  // 3. Remove a single condition chip without clearing other conditions
+  // 3. Quick-filter menu preserves existing ranges, query, and non-default sort; removable chips clear one condition
+  await page.goto('/en/library?sort=duration&dir=desc&q=Orbit&rating_min=3');
+  await page.getByRole('button', { name: 'Filter', exact: true }).click();
+  await page.getByRole('group', { name: 'Quick filters', exact: true }).getByRole('link', { name: 'Watched', exact: true }).click();
+  await expect.poll(() => new URL(page.url()).searchParams.get('filter')).toBe('watched');
+  expect(new URL(page.url()).searchParams.get('sort')).toBe('duration');
+  expect(new URL(page.url()).searchParams.get('q')).toBe('Orbit');
+  expect(new URL(page.url()).searchParams.get('rating_min')).toBe('3');
+
+  await page.getByRole('button', { name: 'Filter', exact: true }).click();
+  await page.getByRole('group', { name: 'Quick filters', exact: true }).getByRole('link', { name: 'Favorites', exact: true }).click();
+  await expect.poll(() => new URL(page.url()).searchParams.get('favorite')).toBe('true');
+  expect(new URL(page.url()).searchParams.get('filter')).toBe('watched');
+
   const applied = page.getByLabel('Applied filters', { exact: true });
   await applied.getByRole('link', { name: /Remove filter: Favorites only/ }).click();
   await expect.poll(() => new URL(page.url()).searchParams.get('favorite')).toBeNull();
+  expect(new URL(page.url()).searchParams.get('filter')).toBe('watched');
   expect(new URL(page.url()).searchParams.get('rating_min')).toBe('3');
-  expect(new URL(page.url()).searchParams.get('duration_min')).toBe('90');
-  expect(new URL(page.url()).searchParams.get('duration_max')).toBe('120');
 
-  // 4. Narrow English and Chinese viewports (320px & 390px) have zero document or drawer overflow
-  for (const [locale, quickLabel, filterLabel] of [['en', 'Quick filters', 'Filter'], ['zh', '快捷筛选', '筛选']] as const) {
-    for (const width of [320, 390]) {
+  // 4. Secondary menu and drawer stay within viewport bounds on narrow, tablet & desktop viewports in en and zh
+  for (const [locale, quickLabel, filterLabel, moreLabel] of [
+    ['en', 'Quick filters', 'Filter', 'More filters'],
+    ['zh', '快捷筛选', '筛选', '更多筛选'],
+  ] as const) {
+    for (const width of [320, 390, 768, 1024, 1440]) {
       await page.setViewportSize({ width, height: 844 });
       await page.goto(`/${locale}/library?filter=unwatched&favorite=true`);
-      await expect(page.getByRole('region', { name: quickLabel, exact: true })).toBeVisible();
+      await expect(page.getByRole('group', { name: quickLabel, exact: true })).toHaveCount(0);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       await page.getByRole('button', { name: filterLabel, exact: true }).click();
+      const menu = page.getByRole('group', { name: quickLabel, exact: true });
+      await expect(menu).toBeVisible();
+      const box = (await menu.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(width + 1);
+      if (locale === 'zh' && width === 1440) {
+        await page.screenshot({ path: path.join('e2e-artifacts', 'library-filters-menu-zh-1440.png') });
+      }
+      await menu.getByRole('button', { name: moreLabel, exact: true }).click();
       const narrowDialog = page.getByRole('dialog');
       await expect(narrowDialog).toBeVisible();
       expect(await narrowDialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
       await page.keyboard.press('Escape');
+      await expect(page.getByRole('button', { name: filterLabel, exact: true })).toBeFocused();
     }
   }
 });

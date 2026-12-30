@@ -116,6 +116,7 @@ test('sidebar omits Search; navigation search, history, scrolling and filters ke
   expect(paged).toBe(initial);
   expect(new URL(paged).searchParams.get('q')).toBe('Shelf');
   await page.getByRole('button', { name: 'Filter', exact: true }).click();
+  await page.getByRole('button', { name: 'More filters', exact: true }).click();
   await expect(page.getByRole('dialog').getByRole('searchbox')).toHaveValue('Shelf');
   await page.keyboard.press('Escape');
   await (await open(page)).fill('Orbit');

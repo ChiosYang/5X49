@@ -781,6 +781,7 @@
     "favorite": "Favorites only",
     "quickBarLabel": "Quick filters",
     "quickFavorite": "Favorites",
+    "moreFilters": "More filters",
     "removeChip": "Remove filter: {condition}",
     "customRanges": "Custom ranges",
     "rulesToggle": "Filter rules",

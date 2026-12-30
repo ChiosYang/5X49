@@ -147,6 +147,7 @@ test.describe('desktop with a mouse', () => {
     await expect(page.getByLabel('Applied filters', { exact: true })).toContainText('Quiet');
     await expect(filter).toHaveAccessibleDescription('3 active conditions');
     await filter.click();
+    await page.getByRole('button', { name: 'More filters', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Library filters', exact: true });
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole('button', { name: 'Close filters', exact: true })).toBeFocused();
@@ -160,6 +161,7 @@ test.describe('desktop with a mouse', () => {
     await page.keyboard.press('Escape');
     await expect(filter).toBeFocused();
     await filter.click();
+    await page.getByRole('button', { name: 'More filters', exact: true }).click();
     await expect(dialog.getByLabel('Maximum duration', { exact: true })).toHaveValue('200');
     await dialog.getByRole('button', { name: 'Apply filters', exact: true }).click();
     await expect(filter).toHaveAttribute('aria-expanded', 'false');
@@ -197,6 +199,7 @@ test('touch entry, narrow drawer, menu keyboard and Chinese layout remain usable
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/zh/library?q=Quiet&year_min=1900');
   await page.getByRole('button', { name: '筛选', exact: true }).click();
+  await page.getByRole('button', { name: '更多筛选', exact: true }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByRole('searchbox')).toHaveValue('Quiet');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
