@@ -19,7 +19,8 @@ async function expectFilmsRestored(page: Page) {
   await expect(cards(page).last()).toBeInViewport();
   await expect(cards(page).nth(-2).locator('h2,h3')).toHaveText(['Shelf 01']);
   await expect(cards(page).last().locator('h2,h3')).toHaveText(['Shelf 00']);
-  await page.getByRole('button',{name:'Filter',exact:true}).click();
+  await page.getByRole('button', { name: 'Filter', exact: true }).click();
+  await page.getByRole('button', { name: 'More filters', exact: true }).click();
   await expect(page.getByRole('searchbox', {name:'Search library',exact:true})).toHaveValue('Shelf');
   await expect(page.getByRole('dialog',{name:'Library filters',exact:true}).getByRole('radio',{name:'Watched',exact:true})).toBeChecked();
   await expect(page.getByLabel('Favorites only',{exact:true})).toBeChecked();

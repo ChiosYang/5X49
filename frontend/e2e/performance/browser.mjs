@@ -69,6 +69,7 @@ export async function measureBrowser(browser, origin, film, metrics) {
         await filter.waitFor();
         await timed(samples, `ui.${width}.open-filter`, async () => {
           await filter.click();
+          await page.getByRole('button', { name: 'More filters', exact: true }).click();
           await page.getByRole('dialog').getByRole('button', { name: 'Apply filters' }).waitFor();
         });
         await page.keyboard.press('Escape');

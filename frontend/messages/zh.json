@@ -781,6 +781,7 @@
     "favorite": "仅收藏",
     "quickBarLabel": "快捷筛选",
     "quickFavorite": "收藏",
+    "moreFilters": "更多筛选",
     "removeChip": "移除筛选条件：{condition}",
     "customRanges": "自定义精确范围",
     "rulesToggle": "筛选规则说明",

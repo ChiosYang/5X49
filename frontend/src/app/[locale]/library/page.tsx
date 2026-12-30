@@ -37,7 +37,7 @@ import { Disclosure } from "@/components/ui/Disclosure";
 import LibraryFilmGrid from "./LibraryFilmGrid";
 import LibraryActions from "./LibraryActions";
 import { LibraryInboxCare, LibraryMetadataCare, LibraryOfflineCare, LibraryOnboarding } from "./LibraryCarePanels";
-import LibraryFilters, { LibraryFilterSummary, LibraryQuickFilters } from "./LibraryFilters";
+import LibraryFilters, { LibraryFilterSummary } from "./LibraryFilters";
 import LibraryRandomPick from "./LibraryRandomPick";
 
 interface LibraryPageProps {
@@ -158,7 +158,7 @@ export default async function LibraryPage({ searchParams }: LibraryPageProps) {
               <>
                 {!invalidRanges.length && <span role="status" className="mr-1 hidden text-xs font-bold tracking-widest text-ink-subtle uppercase md:inline-block">{t("filmsCount", {count:filmPage.total})}</span>}
                 {!invalidRanges.length && filmPage.total > 0 ? <LibraryRandomPick filterQuery={randomFilterParams} /> : null}
-                <LibraryFilters key={buildLibraryHref(queryState)} state={queryState} locale={locale} />
+                <LibraryFilters state={queryState} locale={locale} />
                 <Disclosure label={t("sort")} icon={<ArrowUpDown className="h-4 w-4" />}>
                       {SORT_OPTIONS.map((option) => {
                         const Icon = option.icon;
@@ -179,9 +179,6 @@ export default async function LibraryPage({ searchParams }: LibraryPageProps) {
           </div>
         </header>
 
-        {view === "all" && (filmPage.library_total > 0 || invalidRanges.length > 0) ? (
-          <LibraryQuickFilters state={queryState} />
-        ) : null}
         {view === "all" ? <LibraryFilterSummary state={queryState} /> : null}
         {view === "all" && !invalidRanges.length && filmPage.library_total > 0 ? <p role="status" className="mt-4 text-xs text-ink-subtle md:hidden">{t("filmsCount", {count:filmPage.total})}</p> : null}
 
